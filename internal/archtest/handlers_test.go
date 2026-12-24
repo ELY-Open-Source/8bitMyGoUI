@@ -12,29 +12,26 @@ import (
 	"testing"
 )
 
-// Handlers a component owns on every element it returns.
-var owned = set("OnClick OnHover OnPress")
+// Funcs a component owns on every element it returns.
+var owned = set("OnClick OnHover OnPress OnPointerMove ObserveInput Draw DrawOver")
 
-// ownedHandlers counts library calls and finds handlers chained on them.
+// ownedHandlers counts calls; owned wants a maker's chain in sight.
 func ownedHandlers(p goPackage) (seen int, faults []string) {
-	p = p.code()
 	x := newIndex(p)
 	for _, f := range p.files {
+		called, fields := map[ast.Expr]*ast.CallExpr{}, map[ast.Expr]bool{}
 		ast.Inspect(f.ast, func(n ast.Node) bool {
-			sel, ok := n.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			if library(x.packageOf(sel.X)) {
+			switch n := n.(type) {
+			case *ast.AssignStmt:
+				for _, to := range n.Lhs {
+					fields[ast.Unparen(to)] = true
+				}
+			case *ast.CallExpr:
 				seen++
-			}
-			if !owned[sel.Sel.Name] {
-				return true
-			}
-			for _, from := range x.origins(sel.X) {
-				if fun := bare(from.Fun).(*ast.SelectorExpr); library(x.packageOf(fun.X)) {
-					faults = append(faults, fmt.Sprintf("%s: %s replaces the one %s.%s owns",
-						at(sel.Sel), sel.Sel.Name, path.Base(x.packageOf(fun.X)), fun.Sel.Name))
+				called[bare(n.Fun)] = n
+			case *ast.SelectorExpr:
+				if owned[n.Sel.Name] && !fields[n] && !x.allows(n, called[n]) {
+					faults = append(faults, fmt.Sprintf("%s: %s set on what no listed constructor made", at(n.Sel), n.Sel.Name))
 				}
 			}
 			return true
@@ -43,21 +40,15 @@ func ownedHandlers(p goPackage) (seen int, faults []string) {
 	return seen, faults
 }
 
-// library tells the module's packages below the gallery.
-func library(importPath string) bool {
-	name, ours := strings.CutPrefix(importPath, module)
-	tier, ok := tiers[name]
-	return ours && ok && tier < tiers["gallery"]
-}
-
-// Examples need a tier too, so they land here.
+// Component packages set their own; there the review looks.
 func TestNobodyChainsOwnedHandlers(t *testing.T) {
 	docs, err := documents()
 	if err != nil {
 		t.Fatal(err)
 	}
 	sweep(t, ownedHandlers, func(path string) bool {
-		return shipped(path) && !strings.HasPrefix(path, "cmd/") && tiers[path] >= tiers["gallery"]
+		top, _, _ := strings.Cut(path, "/")
+		return top == "gallery" || top == "cmd" || top == "tools"
 	}, docs)
 }
 
@@ -122,23 +113,16 @@ func TestOwnedHandlerCases(t *testing.T) {
 	}
 	runCases(t, ownedHandlers, []ruleCase{
 		one("handed in", `input.Button("Save", save, input.ButtonOptions{}).Style(s.Width(9)).OnFocus(fn)`),
-		one("MyGo's own element", `ui.ButtonBase().OnClick(fn); b := ui.Box(); b.OnHover(fn)`),
-		one("around a library element", `ui.Box().Children(func() { input.Button("Save", save, o) }).OnClick(fn)`),
-		one("an element pixel only passes on", `pixel.Shell(ui.ButtonBase()).OnClick(fn)`),
-		one("a variable named like a package", `ui := input.Knob; ui.OnClick(fn)`),
-		one("chained", `input.Button("Save", save, o).OnClick(fn)`, "a.go:14: OnClick replaces the one input.Button owns"),
-		one("further down", `(input.List[int](xs, o)).Style(s.Width(9)).Label("a").OnHover(fn)`, "OnHover replaces the one input.List owns"),
-		one("on a variable", "b := input.Toggle(on, o)\nb.OnPress(fn)", "a.go:15: OnPress replaces the one input.Toggle owns"),
-		one("on a second result", `_, field := input.Search(o); field.OnClick(fn)`, "input.Search"),
-		one("assigned later", `var b ui.Element; b = input.Toggle(on, o); b.OnClick(fn)`, "input.Toggle"),
-		one("on a field", `d.save = input.Button("Save", save, o); d.save.OnClick(fn)`, "input.Button"),
-		one("on a literal's field", `d := demo{save: input.Button("Save", save, o)}; d.save.OnClick(fn)`, "input.Button"),
-		one("through a closure", `make := func() ui.Element { return input.Button("Save", save, o) }; make().OnClick(fn)`, "input.Button"),
-		one("through a wrapped shell", `pixel.Shell(input.Button("Save", save, o)).OnClick(fn)`, "input.Button"),
-		one("handed on", `el := input.Button("Save", save, o); use(el.OnClick)`, "input.Button"),
-		{"through a helper", "gallery/a.go", "package gallery\n" + imports + `func save() ui.Element { return input.Button("Save", nil, o).Label("a") }
-func (d *demo) row() ui.Element { return save() }
-func f(d *demo) { save().OnClick(fn); d.row().OnHover(fn) }`, []string{"OnClick replaces", "OnHover replaces"}},
+		one("chained", `input.Button("Save", save, o).OnClick(fn)`, "a.go:14: OnClick set on what no listed constructor made"),
+		one("on a variable", "b := input.Toggle(on, o)\nb.OnPress(fn)", "a.go:15: OnPress set"),
+		one("a shell", `pixel.Shell(ui.ButtonBase()).OnClick(fn); shell := pixel.Shell(ui.Box()); shell.Style(s.Width(9)).Draw(fn)`),
+		one("a shell around a component", `pixel.Shell(input.Button("Save", save, o)).OnClick(fn)`, "OnClick set"),
+		one("a shell around a variable", `el := ui.Box(); pixel.Shell(el).OnClick(fn)`),
+		one("pixel's text", `pixel.Text("a", o).DrawOver(fn)`, "DrawOver set"),
+		one("pixel's list", `pixel.List(xs, key, row).OnClick(fn)`, "OnClick set"),
+		one("a variable of the package", "}\n\nvar kept = ui.Box()\n\nfunc g() {\nkept.OnClick(fn)", "a.go:19: OnClick set"),
+		one("a base", `input.SlideBase("a", v, o).Draw(fn)`, "Draw set"),
+		{"in a test", "gallery/a_test.go", body("gallery", `input.Button("Save", save, o).OnClick(fn)`), []string{"OnClick set"}},
 	})
 }
 
@@ -156,8 +140,14 @@ func TestDocumentCases(t *testing.T) {
 	for _, c := range []struct{ name, src, want string }{
 		{"snippet", fmt.Sprintf(snippet, ""), ""},
 		{"program", fmt.Sprintf(whole, ""), ""},
-		{"chained in a snippet", fmt.Sprintf(snippet, ".OnClick(fn)"), "README.md:4: OnClick replaces"},
-		{"chained in a program", fmt.Sprintf(whole, ".OnHover(fn)"), "README.md:7: OnHover replaces"},
+		{"chained in a snippet", fmt.Sprintf(snippet, ".OnClick(fn)"), "README.md:4: OnClick set"},
+		{"chained in a program", fmt.Sprintf(whole, ".OnHover(fn)"), "README.md:7: OnHover set"},
+		{"a program's variable", fmt.Sprintf(whole, "\n\nfunc f() { b.OnClick(fn) }"), "README.md:9: OnClick set"},
+		{"chained in the second block", fmt.Sprintf(snippet, "") + fmt.Sprintf(snippet, ".OnClick(fn)"), "README.md:9: OnClick set"},
+		{"a block without the library", fmt.Sprintf(snippet, "") + "```go\nx := 1\n```\n", ""},
+		{"a snippet's variable", "```go\nel := ui.ButtonBase()\nel.OnClick(fn)\n```\n", ""},
+		{"another snippet's variable", "```go\nel := ui.ButtonBase()\n```\n```go\nel.OnClick(fn)\n```\n", "README.md:5: OnClick set"},
+		{"a variable named like a package", "```go\ninput.OnClick(fn)\n```\n", "README.md:2: OnClick set"},
 		{"no Go", "```sh\ngo test ./...\n```\n", "matched nothing"},
 	} {
 		got := strings.Join(grades(c.src), "\n")

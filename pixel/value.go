@@ -6,20 +6,28 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// isNil tells nil funcs and pointers; nil slices are lists.
-func isNil(v any) bool {
+// IsNil tells nil funcs and pointers; nil slices are lists.
+func IsNil(v any) bool {
 	r := reflect.ValueOf(v)
 	return (r.Kind() == reflect.Func || r.Kind() == reflect.Pointer) && r.IsNil()
 }
 
-// Flag is a state option as memo; nil is false.
-func Flag(on func() bool) *ui.Memo[bool] {
-	return ui.NewMemo(func() bool { return on != nil && on() })
+// Flag is a state option as memo; nil is zero.
+func Flag[T comparable](on func() T) *ui.Memo[T] {
+	return ui.NewMemo(func() (v T) {
+		if on != nil {
+			v = on()
+		}
+		return v
+	})
 }
+
+// Fixed gives a fixed choice to an option that follows.
+func Fixed[T any](v T) func() T { return func() T { return v } }
 
 // Str reads any string: Peek in Draw, Get in bindings.
 func Str[V ui.StringValue](v V) *ui.Memo[string] {
-	if isNil(v) {
+	if IsNil(v) {
 		panic("pixel: Str requires non-nil value")
 	}
 	switch x := any(v).(type) {
@@ -38,7 +46,7 @@ func Str[V ui.StringValue](v V) *ui.Memo[string] {
 
 // Num reads any number value, as Str reads strings.
 func Num[V ui.FloatValue](v V) *ui.Memo[float64] {
-	if isNil(v) {
+	if IsNil(v) {
 		panic("pixel: Num requires non-nil value")
 	}
 	switch x := any(v).(type) {

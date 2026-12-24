@@ -4,7 +4,6 @@ package uitest
 import (
 	"fmt"
 	"image"
-	"strings"
 	"testing"
 	"time"
 
@@ -160,12 +159,12 @@ func (d Dots) Keep() {
 	d.Count(0, 0, b.Dx()/2, b.Dy()/2, pixel.Back)
 }
 
-// MustPanic fails unless fn panics with want in the message.
+// MustPanic fails unless fn panics with just want.
 func MustPanic(t testing.TB, want string, fn func()) {
 	t.Helper()
 	defer func() {
 		t.Helper()
-		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), want) {
+		if r := recover(); r == nil || fmt.Sprint(r) != want {
 			t.Errorf("panic %v, want %q", r, want)
 		}
 	}()

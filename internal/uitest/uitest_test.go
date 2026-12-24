@@ -1,6 +1,7 @@
 package uitest_test
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -110,12 +111,13 @@ func TestDotsAndLabelsFailWhenWrong(t *testing.T) {
 			t.Errorf("want %q, failures %q", want, got)
 		}
 	}
-	for name, fn := range map[string]func(){"no panic": func() {}, "another panic": func() { panic("other") }} {
+	for name, fn := range map[string]func(){"no panic": func() {}, "another panic": func() { panic("other") }, "a part": func() { panic("that is why") }} {
 		if got := run(t, func(t testing.TB) { uitest.MustPanic(t, "why", fn) }); len(got) != 1 {
 			t.Errorf("MustPanic on %s: %q", name, got)
 		}
 	}
-	uitest.MustPanic(t, "why", func() { panic("that is why") })
+	uitest.MustPanic(t, "that is why", func() { panic("that is why") })
+	uitest.MustPanic(t, "an error", func() { panic(errors.New("an error")) })
 }
 
 func TestWindowSettingsChange(t *testing.T) {

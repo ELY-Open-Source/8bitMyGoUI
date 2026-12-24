@@ -33,6 +33,8 @@ type painter interface {
 }
 
 func (k Kit) Canvas(p *ui.Painter, r ui.Rect) Canvas {
+	// Else MyGo replays moved paint, off the dots.
+	p.Visible()
 	d := k.e.dot
 	gx, gy := int(math.Round(float64(r.X/d))), int(math.Round(float64(r.Y/d)))
 	return Canvas{p: p, k: k, pal: k.e.palette.Peek(), gx: gx, gy: gy, W: int(r.W / d), H: int(r.H / d)}

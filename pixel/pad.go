@@ -12,7 +12,7 @@ type Cells struct{ Cols, N, W, H int }
 
 // Pad is a focusable grid: arrows move, a click picks.
 func Pad[L ui.StringValue](label L, cells func() Cells, cur *ui.Signal[int], pick func(int)) ui.Element {
-	if isNil(label) {
+	if IsNil(label) {
 		panic("pixel: Pad requires non-nil label")
 	}
 	k, name := K(), Str(label)

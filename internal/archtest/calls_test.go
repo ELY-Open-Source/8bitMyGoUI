@@ -230,7 +230,7 @@ func TestBannedNamesExist(t *testing.T) {
 	}{
 		{"ui", bannedUI, uiFuncs}, {"ui", wrappedUI, uiFuncs}, {"style", bannedStyle, styleFuncs},
 		{"method", bannedMethods, uiMethods}, {"method", bannedPaints, uiMethods},
-		{"method", set("Selected After RepaintAfter Gap OnClick OnHover OnPress"), uiMethods},
+		{"method", set("Selected After RepaintAfter Gap"), uiMethods}, {"method", owned, uiMethods},
 		{"ui", splits, uiFuncs},
 	} {
 		for name := range c.names {
@@ -283,8 +283,8 @@ var splits = set("Split SplitVertical SplitPercent SplitVerticalPercent")
 func splitsSetGap(p goPackage) (seen int, faults []string) {
 	p = p.code()
 	x := newIndex(p)
-	spaced := map[*ast.CallExpr]bool{}
-	var found []*ast.CallExpr
+	spaced := map[ast.Expr]bool{}
+	var found []ast.Expr
 	for _, f := range p.files {
 		ast.Inspect(f.ast, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
@@ -297,18 +297,18 @@ func splitsSetGap(p goPackage) (seen int, faults []string) {
 			}
 			switch path := x.packageOf(sel.X); {
 			case path == uiPath && splits[sel.Sel.Name]:
-				found = append(found, call)
+				found = append(found, sel)
 			case path == "" && sel.Sel.Name == "Gap":
-				for _, from := range x.origins(sel.X) {
-					spaced[from] = true
+				if split := x.maker(sel.X); split != nil {
+					spaced[split] = true
 				}
 			}
 			return true
 		})
 	}
-	for _, call := range found {
-		if !spaced[call] {
-			faults = append(faults, at(call)+": a split without Gap; MyGo draws its line")
+	for _, split := range found {
+		if !spaced[split] {
+			faults = append(faults, at(split)+": a split without Gap; MyGo draws its line")
 		}
 	}
 	return len(found), faults

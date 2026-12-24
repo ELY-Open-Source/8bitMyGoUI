@@ -65,7 +65,10 @@ func TestGlyphsMatchBDF(t *testing.T) {
 		}
 		var want []byte
 		for _, row := range strings.Fields(c.hexRows) {
-			b, _ := hex.DecodeString(row)
+			b, err := hex.DecodeString(row)
+			if err != nil {
+				t.Fatal(err)
+			}
 			want = append(want, b...)
 		}
 		if !slices.Equal(g.rows, want) {

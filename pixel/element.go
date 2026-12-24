@@ -20,7 +20,7 @@ type TextOptions struct {
 
 // Text is a pixel-font label that screen readers read.
 func Text[V ui.StringValue](text V, o TextOptions) ui.Element {
-	if isNil(text) {
+	if IsNil(text) {
 		panic("pixel: Text requires non-nil text")
 	}
 	k, read, scale := K(), Str(text), max(o.Scale, 1)
@@ -112,6 +112,7 @@ func Shell(el ui.Element) ui.Element {
 		panic("pixel: Shell requires live el element")
 	}
 	Park(el, K().e.inert.Get)
+	gather(el)
 	return el.FocusRing(false)
 }
 

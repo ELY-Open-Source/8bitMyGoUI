@@ -3,18 +3,40 @@ package archtest
 import (
 	"go/ast"
 	"maps"
+	"slices"
 	"strings"
 )
 
-// index knows a package's imports, assignments and funcs.
+// makers return a new element with none of owned set.
+var makers = map[string][]string{
+	uiPath: strings.Fields("Box Row Column ZStack Spacer ScrollView Button PrimaryButton ButtonBase Text Textf RichText Spans " +
+		"Badge Form Fieldset RadioGroup Themed"),
+	module + "pixel": {"Pad"},
+}
+
+// passers return the element they are given first.
+var passers = map[string][]string{module + "pixel": {"Shell"}}
+
+// index knows a package's imports, names and local variables' values.
 type index struct {
-	pkgs   map[*ast.Ident]string
-	values map[any][]ast.Expr
-	funcs  map[string][]*ast.FuncDecl
+	pkgs map[*ast.Ident]string
+	// values are the package's names that are no types.
+	values map[string]bool
+	given  map[*ast.Object][]ast.Expr
+	// shared are the names every file of the package sees.
+	shared map[*ast.Object]bool
 }
 
 func newIndex(p goPackage) *index {
-	x := &index{map[*ast.Ident]string{}, map[any][]ast.Expr{}, map[string][]*ast.FuncDecl{}}
+	x := &index{map[*ast.Ident]string{}, map[string]bool{}, map[*ast.Object][]ast.Expr{}, map[*ast.Object]bool{}}
+	for _, f := range p.files {
+		for name, obj := range f.ast.Scope.Objects {
+			x.shared[obj] = true
+			if obj.Kind != ast.Typ {
+				x.values[name] = true
+			}
+		}
+	}
 	for _, f := range p.files {
 		imported := map[string]string{}
 		if p.path == "docs" {
@@ -31,24 +53,26 @@ func newIndex(p goPackage) *index {
 		}
 		ast.Inspect(f.ast, func(n ast.Node) bool {
 			switch n := n.(type) {
-			case *ast.FuncDecl:
-				x.funcs[n.Name.Name] = append(x.funcs[n.Name.Name], n)
 			case *ast.SelectorExpr:
 				if id, ok := n.X.(*ast.Ident); ok && id.Obj == nil && imported[id.Name] != "" {
 					x.pkgs[id] = imported[id.Name]
 				}
 			case *ast.AssignStmt:
 				for i, to := range n.Lhs {
-					x.keep(to, n.Rhs, i)
+					x.give(to, n.Rhs, i)
 				}
 			case *ast.ValueSpec:
 				for i, to := range n.Names {
-					x.keep(to, n.Values, i)
+					if n.Values != nil {
+						x.give(to, n.Values, i)
+					}
 				}
-			case *ast.KeyValueExpr:
-				if id, ok := n.Key.(*ast.Ident); ok {
-					x.values["."+id.Name] = append(x.values["."+id.Name], n.Value)
-				}
+			case *ast.RangeStmt:
+				x.give(n.Key, nil, 0)
+				x.give(n.Value, nil, 0)
+			case *ast.UnaryExpr:
+				// An element has no operator but &.
+				x.give(n.X, nil, 0)
 			}
 			return true
 		})
@@ -67,109 +91,95 @@ var assumed = func() map[string]string {
 	return out
 }()
 
-// keep notes the value a variable or field takes.
-func (x *index) keep(to ast.Expr, from []ast.Expr, i int) {
-	if len(from) == 1 {
-		i = 0
-	}
-	if i >= len(from) {
+// give notes that to takes the ith value, if known.
+func (x *index) give(to ast.Expr, values []ast.Expr, i int) {
+	id, _ := ast.Unparen(to).(*ast.Ident)
+	if id == nil || id.Obj == nil || x.shared[id.Obj] {
 		return
 	}
-	var key any
-	switch to := to.(type) {
-	case *ast.Ident:
-		if to.Obj == nil {
-			return
+	// A parameter holds what its caller gave.
+	if _, param := id.Obj.Decl.(*ast.Field); param {
+		return
+	}
+	var value ast.Expr
+	if i < len(values) {
+		value = values[i]
+	}
+	x.given[id.Obj] = append(x.given[id.Obj], value)
+}
+
+// allows judges one of owned; call is nil without one.
+func (x *index) allows(sel *ast.SelectorExpr, call *ast.CallExpr) bool {
+	from := x.packageOf(sel.X)
+	switch {
+	case from != "":
+		// Only other modules have such funcs, as image/draw's Draw.
+		return !strings.HasPrefix(from, module)
+	case call == nil || x.isType(sel.X):
+		return false
+	case len(call.Args) != 1:
+		return true // no Element method: a chart's axis takes two
+	}
+	maker := x.maker(sel.X)
+	return maker != nil && slices.Contains(makers[x.packageOf(maker.X)], maker.Sel.Name)
+}
+
+// maker is the package's func that began e's chain.
+func (x *index) maker(e ast.Expr) *ast.SelectorExpr {
+	e = x.root(e)
+	if id, ok := e.(*ast.Ident); ok && len(x.given[id.Obj]) == 1 {
+		e = x.root(x.given[id.Obj][0])
+	}
+	if call, ok := e.(*ast.CallExpr); ok {
+		sel, _ := bare(call.Fun).(*ast.SelectorExpr)
+		return sel
+	}
+	return nil
+}
+
+// root drops a chain's methods and the passers around it.
+func (x *index) root(e ast.Expr) ast.Expr {
+	for {
+		e = ast.Unparen(e)
+		call, ok := e.(*ast.CallExpr)
+		if !ok {
+			return e
 		}
-		key = to.Obj
-	case *ast.SelectorExpr:
-		key = "." + to.Sel.Name
-	default:
-		return
+		sel, ok := bare(call.Fun).(*ast.SelectorExpr)
+		if !ok {
+			return e
+		}
+		from := x.packageOf(sel.X)
+		switch {
+		case from == "":
+			e = sel.X
+		case slices.Contains(passers[from], sel.Sel.Name) && len(call.Args) > 0:
+			e = call.Args[0]
+		default:
+			return e
+		}
 	}
-	x.values[key] = append(x.values[key], from[i])
+}
+
+// isType tells the type in ui.Element.OnClick(e, fn).
+func (x *index) isType(e ast.Expr) bool {
+	switch e := bare(e).(type) {
+	case *ast.StarExpr:
+		return x.isType(e.X)
+	case *ast.InterfaceType, *ast.StructType:
+		return true
+	case *ast.SelectorExpr:
+		return x.packageOf(e.X) != ""
+	case *ast.Ident:
+		return e.Obj == nil && !x.values[e.Name] || e.Obj != nil && e.Obj.Kind == ast.Typ
+	}
+	return false
 }
 
 // packageOf is the path of the package e names.
 func (x *index) packageOf(e ast.Expr) string {
 	id, _ := e.(*ast.Ident)
 	return x.pkgs[id]
-}
-
-// origins are the package calls e's value may come from.
-func (x *index) origins(e ast.Expr) []*ast.CallExpr {
-	return x.follow(e, map[any]bool{})
-}
-
-func (x *index) follow(e ast.Expr, seen map[any]bool) (out []*ast.CallExpr) {
-	// all follows each value once, so cycles end.
-	all := func(key any, from []ast.Expr) {
-		if seen[key] {
-			return
-		}
-		seen[key] = true
-		for _, v := range from {
-			out = append(out, x.follow(v, seen)...)
-		}
-	}
-	switch e := e.(type) {
-	case *ast.ParenExpr:
-		return x.follow(e.X, seen)
-	case *ast.Ident:
-		if e.Obj != nil {
-			all(e.Obj, x.values[e.Obj])
-		}
-	case *ast.SelectorExpr:
-		all("."+e.Sel.Name, x.values["."+e.Sel.Name])
-	case *ast.CallExpr:
-		switch fun := bare(e.Fun).(type) {
-		case *ast.FuncLit:
-			all(fun, returns(fun.Body))
-		case *ast.Ident:
-			if fun.Obj != nil {
-				for _, v := range x.values[fun.Obj] {
-					if lit, ok := v.(*ast.FuncLit); ok {
-						all(lit, returns(lit.Body))
-					}
-				}
-			}
-			for _, fn := range x.funcs[fun.Name] {
-				all(fn, returns(fn.Body))
-			}
-		case *ast.SelectorExpr:
-			switch x.packageOf(fun.X) {
-			case "":
-				out = x.follow(fun.X, seen)
-				for _, fn := range x.funcs[fun.Sel.Name] {
-					all(fn, returns(fn.Body))
-				}
-			case module + "pixel":
-				// Shell hands back the element it was given.
-				if fun.Sel.Name == "Shell" && len(e.Args) > 0 {
-					return x.follow(e.Args[0], seen)
-				}
-				return []*ast.CallExpr{e}
-			default:
-				return []*ast.CallExpr{e}
-			}
-		}
-	}
-	return out
-}
-
-// returns are the results of body, inner funcs aside.
-func returns(body *ast.BlockStmt) (out []ast.Expr) {
-	if body == nil {
-		return nil
-	}
-	ast.Inspect(body, func(n ast.Node) bool {
-		if r, ok := n.(*ast.ReturnStmt); ok {
-			out = append(out, r.Results...)
-		}
-		_, inner := n.(*ast.FuncLit)
-		return !inner
-	})
-	return out
 }
 
 // bare strips parentheses and type arguments.

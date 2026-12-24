@@ -274,7 +274,7 @@ func TestValuesOfEveryKind(t *testing.T) {
 	w := uitest.Open(t, 10, 10, uitest.Options{}, func() {
 		strs = []ui.Reader[string]{pixel.Str("a"), pixel.Str(name("a")), pixel.Str(str), pixel.Str(str.Get), pixel.Str(ui.NewMemo(str.Get))}
 		nums = []ui.Reader[float64]{pixel.Num(2), pixel.Num(float32(1.5)), pixel.Num(num), pixel.Num(num.Get), pixel.Num(ui.NewMemo(num.Get))}
-		off, on = pixel.Flag(nil), pixel.Flag(func() bool { return str.Get() == "c" })
+		off, on = pixel.Flag[bool](nil), pixel.Flag(func() bool { return str.Get() == "c" })
 	})
 	read := func() string {
 		out := fmt.Sprint(off.Peek(), on.Peek())
@@ -293,5 +293,33 @@ func TestValuesOfEveryKind(t *testing.T) {
 	uitest.Set(w, num, 4)
 	if got := read(); got != "false true a a c c c 2 1.5 4 4 4" {
 		t.Fatal(got)
+	}
+}
+
+func TestFlagTakesEveryKindOfOption(t *testing.T) {
+	art, slot := pixel.MustSprite("a"), ui.NewSignal(pixel.Ink)
+	var none, fixed ui.Reader[*pixel.Sprite]
+	var zero, follows ui.Reader[pixel.Slot]
+	w := uitest.Open(t, 10, 10, uitest.Options{}, func() {
+		none, fixed = pixel.Flag[*pixel.Sprite](nil), pixel.Flag(pixel.Fixed(art))
+		zero, follows = pixel.Flag[pixel.Slot](nil), pixel.Flag(slot.Get)
+	})
+	if none.Peek() != nil || fixed.Peek() != art || zero.Peek() != 0 || follows.Peek() != pixel.Ink {
+		t.Fatalf("nil %v and %v, fixed %v, followed %v", none.Peek(), zero.Peek(), fixed.Peek(), follows.Peek())
+	}
+	if uitest.Set(w, slot, pixel.Bad); follows.Peek() != pixel.Bad {
+		t.Fatalf("a changed option reads %v", follows.Peek())
+	}
+}
+
+func TestFixedKeepsItsValue(t *testing.T) {
+	n := 3
+	get := pixel.Fixed(n)
+	if n = 4; get() != 3 {
+		t.Fatalf("a fixed 3 became %d", get())
+	}
+	// Slices, which Go cannot compare, are fine too.
+	if got := pixel.Fixed([]string{"a"})(); len(got) != 1 || got[0] != "a" {
+		t.Fatalf("a fixed slice reads %q", got)
 	}
 }

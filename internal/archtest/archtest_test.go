@@ -195,27 +195,33 @@ func runCases(t *testing.T, r rule, cases []ruleCase) {
 func TestAFilterMatchingNothingFails(t *testing.T) {
 	for _, c := range []struct {
 		test, sub string
-		fails     bool
+		empty     bool
 	}{
 		{"TestImportsPointDown", "pixel", false},
 		{"TestImportsPointDown", "pixle", true},
 		{"TestNobodyChainsOwnedHandlers", "docs", false},
+		{"TestNobodyChainsOwnedHandlers", "gallery", false},
+		{"TestNobodyChainsOwnedHandlers", "cmd/gallery", false},
+		{"TestNobodyChainsOwnedHandlers", "cmd/web", false},
+		{"TestNobodyChainsOwnedHandlers", "tools/fontpack", false},
 		{"TestNobodyChainsOwnedHandlers", "dosc", true},
+		{"TestNobodyChainsOwnedHandlers", "input", true},
 		{"TestNoBannedCalls", "pixel", false},
 		{"TestNoBannedCalls", "pixle", true},
 		{"TestSplitsSetGap", "pixle", true},
 		{"TestImportCases", "down", false},
 		{"TestImportCases", "dwon", true},
+		{"TestOwnedForms", "field", false},
+		{"TestOwnedForms", "feild", true},
 		{"TestScriptCases", "short", false},
 		{"TestScriptCases", "shrot", true},
 	} {
-		want := "--- PASS: " + c.test + "/" + c.sub
-		if c.fails {
-			want = c.test + ": the check matched nothing"
-		}
 		out, err := exec.Command(os.Args[0], "-test.v", "-test.run=^"+c.test+"$/^"+c.sub+"$").CombinedOutput()
-		if (err != nil) != c.fails || !strings.Contains(string(out), want) {
-			t.Errorf("%s/%s: %v, want %q in:\n%s", c.test, c.sub, err, want, out)
+		// A subtest's own faults are its test's to report.
+		ran := strings.Contains(string(out), "=== RUN   "+c.test+"/"+c.sub+"\n")
+		empty := err != nil && strings.Contains(string(out), c.test+": the check matched nothing")
+		if ran == c.empty || empty != c.empty {
+			t.Errorf("%s/%s: %v, ran %v, matched nothing %v, in:\n%s", c.test, c.sub, err, ran, empty, out)
 		}
 	}
 }
