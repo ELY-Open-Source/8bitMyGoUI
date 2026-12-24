@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 d=web/dist
 rm -rf $d
 mkdir -p $d/a
-GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o $d/app.wasm ./cmd/web
+GOOS=js GOARCH=wasm go build -trimpath -tags mygo_noinspector -ldflags="-s -w" -o $d/app.wasm ./cmd/web
 cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" $d/
 size=$(wc -c < $d/app.wasm | tr -d ' ')
 sed "s/__SIZE__/$size/g" web/main.js > $d/main.js

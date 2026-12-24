@@ -3,6 +3,7 @@ package gallery
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
@@ -11,12 +12,13 @@ import (
 
 func TestEveryFocusHasAName(t *testing.T) {
 	for _, e := range Entries() {
-		tt := ui.NewTester(func(c *ui.Context) {
-			pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay})
+		tt := ui.NewTester(func() {
+			pixel.Use(pixel.Settings{Palette: pixel.Fixed(pixel.SpringDay)})
 			// A named start, so Tab always lands and laps.
-			input.Button(c, "SENTINEL", input.ButtonOptions{})
-			ui.Column(c).Fill().Children(func() { e.Demo(c, func(string) {}) })
+			input.Button("SENTINEL", func() {}, input.ButtonOptions{})
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { e.Demo(func(string) {}) })
 		}, 640, 480)
+		clean(t, tt)
 		tt.Key(0, ui.KeyTab)
 		for i := range 12 {
 			tt.Key(0, ui.KeyTab)

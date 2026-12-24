@@ -3,11 +3,10 @@ package gallery
 import (
 	"log/slog"
 	"strings"
-	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
@@ -17,20 +16,23 @@ const Dot = 2
 // App is the gallery that native and web share.
 type App struct {
 	router  *ui.Router
-	palette int
-	locale  pixel.Locale
-	started bool
-	query   string
-	search  input.TextInputResult
+	palette *ui.Signal[int]
+	locale  *ui.Signal[pixel.Locale]
+	started *ui.Signal[bool]
+	query   *ui.Signal[string]
 	logs    map[string][]string
-	now     func() time.Time
+	// logged counts the events, for the log panel to follow.
+	logged *ui.Signal[int]
+	// relang gives the remade language button the focus back.
+	relang bool
 }
 
 // New starts at path; the boot screen shows first.
 func New(path string) *App {
 	r := ui.NewRouter(path)
-	r.Transition = ui.TransitionNone
-	return &App{router: r, logs: map[string][]string{}}
+	r.Transition = ui.PageNone
+	return &App{router: r, palette: ui.NewSignal(0), locale: ui.NewSignal(pixel.Locale(0)),
+		started: ui.NewSignal(false), query: ui.NewSignal(""), logs: map[string][]string{}, logged: ui.NewSignal(0)}
 }
 
 // Path is the page shown, for the web address bar.
@@ -38,56 +40,51 @@ func (a *App) Path() string { return a.router.Location() }
 
 // Go opens path, skipping boot and clearing search.
 func (a *App) Go(path string) {
-	a.started, a.query = true, ""
+	a.started.Set(true)
+	a.query.Set("")
 	if path != a.router.Location() {
 		slog.Debug("8bit: gallery go", "path", path)
 		a.router.Push(path)
 	}
 }
 
-// SetClock gives the components a clock other than the frame's.
-func (a *App) SetClock(now func() time.Time) { a.now = now }
-
-func (a *App) View(c *ui.Context) {
-	pixel.Use(c, pixel.Settings{Palette: pixel.Palettes[a.palette], Dot: Dot, Locale: a.locale, Now: a.now})
-	if !a.started {
-		a.boot(c)
-		return
-	}
-	ui.Column(c).Fill().Children(func() {
-		a.topBar(c)
-		ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
-			a.sidebar(c)
-			ui.Column(c).Grow(1).Children(func() { a.content(c) })
-		})
-		a.statusBar(c)
+// View is the window's content.
+func (a *App) View() {
+	pixel.Use(pixel.Settings{Palette: func() *pixel.Palette { return pixel.Palettes[a.palette.Get()] }, Dot: Dot})
+	// Locale is read once, so a switch remakes the view.
+	pixel.DynamicOn(a.locale.Get, func(l pixel.Locale) {
+		pixel.Scope(pixel.Settings{Locale: l}, func() { pixel.Show(a.started.Get, a.frame, a.boot) })
 	})
-	a.keys(c)
 }
 
-// keys leaves single keys to a field being typed in.
-func (a *App) keys(c *ui.Context) {
-	if pixel.Typing(c) {
-		return
-	}
-	switch {
-	case c.Shortcut(0, ui.KeySlash):
-		a.search.Input.Focus()
-	case c.Shortcut(0, ui.KeyP):
-		a.setPalette(a.palette + 1)
-	case c.Shortcut(ui.Shift, ui.KeyP):
-		a.setPalette(a.palette - 1)
-	case c.Shortcut(0, ui.KeyBracketLeft):
-		a.step(-1)
-	case c.Shortcut(0, ui.KeyBracketRight):
-		a.step(1)
-	}
+// frame is the gallery around its pages.
+func (a *App) frame() {
+	var search ui.Element
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		search = a.topBar()
+		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
+			a.sidebar()
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(a.content)
+		})
+		a.statusBar()
+	})
+	a.keys(search)
+}
+
+// keys are window shortcuts, which leave typing to a field.
+func (a *App) keys(search ui.Element) {
+	ui.Shortcut(0, ui.KeySlash, func() { search.Focus() })
+	ui.Shortcut(0, ui.KeyP, func() { a.setPalette(a.palette.Peek() + 1) })
+	ui.Shortcut(ui.Shift, ui.KeyP, func() { a.setPalette(a.palette.Peek() - 1) })
+	ui.Shortcut(0, ui.KeyBracketLeft, func() { a.step(-1) })
+	ui.Shortcut(0, ui.KeyBracketRight, func() { a.step(1) })
 }
 
 func (a *App) setPalette(i int) {
 	n := len(pixel.Palettes)
-	a.palette = (i%n + n) % n
-	slog.Debug("8bit: gallery palette", "name", pixel.Palettes[a.palette].Name)
+	i = (i%n + n) % n
+	a.palette.Set(i)
+	slog.Debug("8bit: gallery palette", "name", pixel.Palettes[i].Name)
 }
 
 // step moves to the previous or next entry.
@@ -108,6 +105,7 @@ func (a *App) logger(e Entry) func(string) {
 		slog.Debug("8bit: demo", "entry", e.Slug())
 		l := append(a.logs[e.Slug()], ev)
 		a.logs[e.Slug()] = l[max(0, len(l)-8):]
+		a.logged.Set(a.logged.Peek() + 1)
 	}
 }
 

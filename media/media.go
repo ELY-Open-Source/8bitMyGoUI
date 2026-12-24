@@ -55,9 +55,9 @@ func check(fn func()) {
 func reader[T any, V ui.ListValue[T]](items V) func() []T {
 	switch x := any(items).(type) {
 	case []T:
-		return func() []T { return x }
+		return ui.NewMemoFunc(func() []T { return x }, nil).Get
 	case func() []T:
-		return x
+		return ui.NewMemoFunc(x, nil).Get
 	}
 	return any(items).(interface{ Get() []T }).Get
 }

@@ -3,11 +3,11 @@ package gallery
 import (
 	"fmt"
 
-	"github.com/egoist/mygo/ui"
-
 	"github.com/ELY-Open-Source/8bitMyGoUI/account"
 	"github.com/ELY-Open-Source/8bitMyGoUI/display"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 var playerEntries = []Entry{
@@ -23,110 +23,83 @@ var playerEntries = []Entry{
 	{405, "FeedbackForm", "反馈表", "account", "Stars and words. SEND waits until you rate.", demoFeedbackForm},
 }
 
-type playerDemo struct {
-	palette, difficulty, slot, players, rating int
-	mix                                        account.Mix
-	access                                     account.Access
-	code, words                                string
-}
-
-func playerState(c *ui.Context) *playerDemo {
-	return ui.Local(c.Root(), demoKey("player"), func() playerDemo {
-		return playerDemo{difficulty: 1, players: 1, mix: account.Mix{BGM: 0.8, SE: 0.6, Voice: 0.9}, access: account.Access{Dot: 2}}
-	})
-}
-
-func demoPalettePicker(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := playerState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		if account.PalettePicker(c, "Palette", &s.palette, account.PalettePickerOptions{}).Changed {
-			log("palette " + pixel.Palettes[s.palette].Name)
-		}
+func demoPalettePicker(log func(string)) {
+	k := pixel.K()
+	palette := ui.NewSignal(0)
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		account.PalettePicker("Palette", palette).OnChange(func() { log("palette " + pixel.Palettes[palette.Peek()].Name) })
 		// Choosing applies: the sample draws in the chosen palette.
-		in := pixel.Current(c)
-		in.Palette = pixel.Palettes[s.palette]
-		pixel.Scope(c, in, func() {
-			display.Sprite(c, slime, display.SpriteOptions{FPS: 4, Scale: 3})
+		pixel.Scope(pixel.Settings{Palette: func() *pixel.Palette { return pixel.Palettes[palette.Get()] }}, func() {
+			display.Sprite(slime, display.SpriteOptions{FPS: 4, Scale: 3})
 		})
 	})
 }
 
-func demoVolumeMixer(c *ui.Context, log func(string)) {
-	s := playerState(c)
-	if account.VolumeMixer(c, "Mixer", &s.mix, account.VolumeMixerOptions{}).Changed {
-		log(fmt.Sprintf("mix %.2f %.2f %.2f", s.mix.BGM, s.mix.SE, s.mix.Voice))
-	}
+func demoVolumeMixer(log func(string)) {
+	mix := ui.NewSignal(account.Mix{BGM: 0.8, SE: 0.6, Voice: 0.9})
+	account.VolumeMixer("Mixer", mix).OnChange(func() {
+		m := mix.Peek()
+		log(fmt.Sprintf("mix %.2f %.2f %.2f", m.BGM, m.SE, m.Voice))
+	})
 }
 
-func demoDifficultySelect(c *ui.Context, log func(string)) {
-	s := playerState(c)
-	if account.DifficultySelect(c, "Difficulty", &s.difficulty, account.DifficultySelectOptions{}).Changed {
-		log(fmt.Sprintf("difficulty %d", s.difficulty+1))
-	}
+func demoDifficultySelect(log func(string)) {
+	difficulty := ui.NewSignal(1)
+	account.DifficultySelect("Difficulty", difficulty).OnChange(func() { log(fmt.Sprintf("difficulty %d", difficulty.Peek()+1)) })
 }
 
-func demoAccessibilityOptions(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := playerState(c)
-	ui.Column(c).Gap(k.D(8)).Children(func() {
-		if account.AccessibilityOptions(c, "Access", &s.access, account.AccessibilityOptionsOptions{}).Changed {
-			log(fmt.Sprintf("reduce %v, dot %d", s.access.Reduce, s.access.Dot))
-		}
-		in := pixel.Current(c)
-		in.Dot, in.Reduce = s.access.Dot, s.access.Reduce
-		pixel.Scope(c, in, func() {
-			display.Sprite(c, slime, display.SpriteOptions{FPS: 4, Scale: 2})
+func demoAccessibilityOptions(log func(string)) {
+	k := pixel.K()
+	access := ui.NewSignal(account.Access{Dot: 2})
+	ui.Column().Style(style.Gap(k.D(8))).Children(func() {
+		account.AccessibilityOptions("Access", access).OnChange(func() {
+			log(fmt.Sprintf("reduce %v, dot %d", access.Peek().Reduce, access.Peek().Dot))
+		})
+		// Dot is read once: a new one remakes this.
+		pixel.DynamicOn(func() int { return access.Get().Dot }, func(dot int) {
+			pixel.Scope(pixel.Settings{Dot: dot, Reduce: func() bool { return access.Get().Reduce }}, func() {
+				display.Sprite(slime, display.SpriteOptions{FPS: 4, Scale: 2})
+			})
 		})
 	})
 }
 
-func demoAccountSwitcher(c *ui.Context, log func(string)) {
-	s := playerState(c)
-	if account.AccountSwitcher(c, "Players", [4]string{"Aria", "Brom", "", ""}, &s.slot, account.AccountSwitcherOptions{}).Changed {
-		log(fmt.Sprintf("P%d", s.slot+1))
-	}
+func demoAccountSwitcher(log func(string)) {
+	slot := ui.NewSignal(0)
+	account.AccountSwitcher("Players", [4]string{"Aria", "Brom", "", ""}, slot).OnChange(func() { log(fmt.Sprintf("P%d", slot.Peek()+1)) })
 }
 
-func demoPlayerSelect(c *ui.Context, log func(string)) {
-	s := playerState(c)
-	r := account.PlayerSelect(c, "Players", &s.players, account.PlayerSelectOptions{})
-	if r.Changed {
-		log(fmt.Sprintf("%d players", s.players))
-	}
-	if r.Chosen {
-		log(fmt.Sprintf("start %dP", s.players))
-	}
+func demoPlayerSelect(log func(string)) {
+	players := ui.NewSignal(1)
+	account.PlayerSelect("Players", players, account.PlayerSelectOptions{OnChoose: func() {
+		log(fmt.Sprintf("start %dP", players.Peek()))
+	}}).OnChange(func() { log(fmt.Sprintf("%d players", players.Peek())) })
 }
 
-func demoTwoFactor(c *ui.Context, log func(string)) {
-	s := playerState(c)
-	r := account.TwoFactor(c, "Login code", &s.code, account.TwoFactorOptions{})
-	if r.Changed {
-		log(fmt.Sprintf("%d digits", len(s.code)))
-	}
-	if r.Submitted {
-		log("code sent")
-	}
+func demoTwoFactor(log func(string)) {
+	code := ui.NewSignal("")
+	account.TwoFactor("Login code", code, account.TwoFactorOptions{OnSubmit: func(string) { log("code sent") }}).
+		OnChange(func() { log(fmt.Sprintf("%d digits", len(code.Peek()))) })
 }
 
-func demoAbout(c *ui.Context, log func(string)) {
-	account.About(c, "8BIT", "1.0.0", account.AboutOptions{Credits: []account.Credit{
+func demoAbout(log func(string)) {
+	account.About("8BIT", "1.0.0", account.AboutOptions{Credits: []account.Credit{
 		{Role: "Pixels and code", Name: "The 8bit team"}, {Role: "Native UI", Name: "MyGo"}, {Role: "Font", Name: "Ark Pixel"},
 	}})
 }
 
-func demoPatchNotes(c *ui.Context, log func(string)) {
-	account.PatchNotes(c, "Patch notes", []account.Patch{
+func demoPatchNotes(log func(string)) {
+	account.PatchNotes("Patch notes", []account.Patch{
 		{Version: "v1.1.0", Added: []string{"Palette cycling waterfalls"}, Fixed: []string{"The ghost in level 3 now leaves"}, Changed: []string{"Jump height +1 dot"}},
 		{Version: "v1.0.0", Added: []string{"Everything"}},
 	}, account.PatchNotesOptions{})
 }
 
-func demoFeedbackForm(c *ui.Context, log func(string)) {
-	s := playerState(c)
-	if account.FeedbackForm(c, "Feedback", &s.rating, &s.words, account.FeedbackFormOptions{}).Sent {
-		log(fmt.Sprintf("sent %d stars", s.rating))
-		s.rating, s.words = 0, ""
-	}
+func demoFeedbackForm(log func(string)) {
+	rating, words := ui.NewSignal(0), ui.NewSignal("")
+	account.FeedbackForm("Feedback", rating, words, func() {
+		log(fmt.Sprintf("sent %d stars", rating.Peek()))
+		rating.Set(0)
+		words.Set("")
+	}, account.FeedbackFormOptions{})
 }

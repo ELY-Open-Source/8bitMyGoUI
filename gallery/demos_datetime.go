@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/datetime"
@@ -24,103 +25,64 @@ var datetimeEntries = []Entry{
 	{205, "Stopwatch", "秒表", "datetime", "START, STOP, LAP, RESET. Speedrunners, warm up.", demoStopwatch},
 }
 
-type timeDemo struct {
-	date, due, wake, from, to, month time.Time
-	year, hour                       int
-	season                           pixel.Season
-	deadline                         time.Time
-	week                             time.Time
-	alarms                           []datetime.AlarmEntry
-	egg                              time.Duration
+func demoCalendar(log func(string)) {
+	date := ui.NewSignal(ui.Current().Now())
+	o := datetime.CalendarOptions{OnPick: func() { log("picked " + date.Peek().Format("2006-01-02")) }}
+	datetime.Calendar("Date", date, o).OnChange(func() { log(date.Peek().Format("2006-01-02")) })
 }
 
-func timeState(c *ui.Context) *timeDemo {
-	now := pixel.K(c).Now()
-	return ui.Local(c.Root(), demoKey("datetime"), func() timeDemo {
-		return timeDemo{date: now, due: now.AddDate(0, 0, 7), wake: time.Date(now.Year(), now.Month(), now.Day(), 7, 30, 0, 0, now.Location()),
-			from: now, to: now.AddDate(0, 0, 4), month: now, year: now.Year(), hour: now.Hour(), season: pixel.Autumn,
-			deadline: now.Add(30 * time.Second), week: now, egg: 3 * time.Minute,
-			alarms: []datetime.AlarmEntry{{Hour: 7, Minute: 30, Days: [7]bool{1: true, 2: true, 3: true, 4: true, 5: true}, On: true}, {Hour: 10, Days: [7]bool{0: true, 6: true}}}}
+func demoDateInput(log func(string)) {
+	due := ui.NewSignal(ui.Current().Now().AddDate(0, 0, 7))
+	datetime.DateInput("Quest due", due).OnChange(func() { log("due " + due.Peek().Format("2006-01-02")) })
+}
+
+func demoTimeInput(log func(string)) {
+	now := ui.Current().Now()
+	wake := ui.NewSignal(time.Date(now.Year(), now.Month(), now.Day(), 7, 30, 0, 0, now.Location()))
+	datetime.TimeInput("Wake up", wake).OnChange(func() { log("wake at " + wake.Peek().Format("15:04")) })
+}
+
+func demoDateRange(log func(string)) {
+	now := ui.Current().Now()
+	from, to := ui.NewSignal(now), ui.NewSignal(now.AddDate(0, 0, 4))
+	datetime.DateRange("Vacation", from, to).OnChange(func() { log(from.Peek().Format("01-02") + " to " + to.Peek().Format("01-02")) })
+}
+
+func demoMonthPicker(log func(string)) {
+	month := ui.NewSignal(ui.Current().Now())
+	datetime.MonthPicker("Month", month).OnChange(func() { log(month.Peek().Format("2006-01")) })
+}
+
+func demoYearPicker(log func(string)) {
+	year := ui.NewSignal(ui.Current().Now().Year())
+	datetime.YearPicker("Year", year).OnChange(func() { log(fmt.Sprint(year.Peek())) })
+}
+
+func demoAnalogClock(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(8))).Children(func() {
+		datetime.AnalogClock(datetime.AnalogClockOptions{Size: 64})
+		datetime.AnalogClock(datetime.AnalogClockOptions{Size: 32})
 	})
 }
 
-func demoCalendar(c *ui.Context, log func(string)) {
-	s := timeState(c)
-	r := datetime.Calendar(c, "Date", &s.date, datetime.CalendarOptions{})
-	if r.Changed {
-		log(s.date.Format("2006-01-02"))
-	}
-	if r.Picked {
-		log("picked " + s.date.Format("2006-01-02"))
-	}
+func demoDigitalClock(log func(string)) {
+	datetime.DigitalClock(datetime.DigitalClockOptions{})
 }
 
-func demoDateInput(c *ui.Context, log func(string)) {
-	s := timeState(c)
-	if datetime.DateInput(c, "Quest due", &s.due, datetime.DateInputOptions{}).Changed {
-		log("due " + s.due.Format("2006-01-02"))
-	}
-}
-
-func demoTimeInput(c *ui.Context, log func(string)) {
-	s := timeState(c)
-	if datetime.TimeInput(c, "Wake up", &s.wake, datetime.TimeInputOptions{}).Changed {
-		log("wake at " + s.wake.Format("15:04"))
-	}
-}
-
-func demoDateRange(c *ui.Context, log func(string)) {
-	s := timeState(c)
-	if datetime.DateRange(c, "Vacation", &s.from, &s.to, datetime.DateRangeOptions{}).Changed {
-		log(s.from.Format("01-02") + " to " + s.to.Format("01-02"))
-	}
-}
-
-func demoMonthPicker(c *ui.Context, log func(string)) {
-	s := timeState(c)
-	if datetime.MonthPicker(c, "Month", &s.month, datetime.MonthPickerOptions{}).Changed {
-		log(s.month.Format("2006-01"))
-	}
-}
-
-func demoYearPicker(c *ui.Context, log func(string)) {
-	s := timeState(c)
-	if datetime.YearPicker(c, "Year", &s.year, datetime.YearPickerOptions{}).Changed {
-		log(fmt.Sprint(s.year))
-	}
-}
-
-func demoAnalogClock(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(8)).Children(func() {
-		datetime.AnalogClock(c, datetime.AnalogClockOptions{Size: 64})
-		datetime.AnalogClock(c, datetime.AnalogClockOptions{Size: 32})
-	})
-}
-
-func demoDigitalClock(c *ui.Context, log func(string)) {
-	datetime.DigitalClock(c, datetime.DigitalClockOptions{})
-}
-
-func demoCountdown(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := timeState(c)
-	ui.Row(c).Gap(k.D(8)).AlignItems(ui.Center).Children(func() {
-		if datetime.Countdown(c, "Bomb", s.deadline, datetime.CountdownOptions{}).Done {
-			log("boom")
-		}
-		if input.Button(c, "DEFUSE", input.ButtonOptions{Size: input.Small}).Clicked {
-			s.deadline = k.Now().Add(30 * time.Second)
+func demoCountdown(log func(string)) {
+	k, c := pixel.K(), ui.Current()
+	deadline := ui.NewSignal(c.Now().Add(30 * time.Second))
+	ui.Row().Style(s.Gap(k.D(8)), s.Align(s.Center)).Children(func() {
+		datetime.Countdown("Bomb", deadline.Get, datetime.CountdownOptions{OnDone: func() { log("boom") }})
+		input.Button("DEFUSE", func() {
+			deadline.Set(c.Now().Add(30 * time.Second))
 			log("thirty more seconds")
-		}
+		}, input.ButtonOptions{Size: input.Small})
 	})
 }
 
-func demoStopwatch(c *ui.Context, log func(string)) {
-	r := datetime.Stopwatch(c, "Speedrun", datetime.StopwatchOptions{})
-	for name, on := range map[string]bool{"start": r.Started, "stop": r.Stopped, "lap": r.Lapped, "reset": r.Reset} {
-		if on {
-			log(name)
-		}
-	}
+func demoStopwatch(log func(string)) {
+	said := func(name string) func() { return func() { log(name) } }
+	datetime.Stopwatch("Speedrun", datetime.StopwatchOptions{OnStart: said("start"), OnStop: said("stop"), OnLap: said("lap"), OnReset: said("reset")})
 }

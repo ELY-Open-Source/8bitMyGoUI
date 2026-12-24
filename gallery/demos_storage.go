@@ -1,13 +1,14 @@
 package gallery
 
 import (
+	"slices"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/files"
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 var storageEntries = []Entry{
@@ -20,105 +21,85 @@ var storageEntries = []Entry{
 	{420, "QuotaMeter", "配额", "files", "Storage as gems, like hearts in an old adventure. Low turns gold, then red.", demoQuotaMeter},
 }
 
-type storageDemo struct {
-	recent, entry, kind int
-	access              files.Access
-}
-
-func storageState(c *ui.Context) *storageDemo {
-	return ui.Local(c.Root(), demoKey("storage"), func() storageDemo { return storageDemo{recent: -1, entry: -1} })
-}
-
-func demoRecentFiles(c *ui.Context, log func(string)) {
-	s := storageState(c)
-	now := pixel.K(c).Now()
+func demoRecentFiles(log func(string)) {
+	now := ui.Current().Now()
 	recent := []files.File{
-		{Name: "SAVE1.SAV", Kind: files.Archive, Modified: now.Add(-20 * time.Second)},
-		{Name: "CHEATS.TXT", Kind: files.Text, Modified: now.Add(-12 * time.Minute)},
-		{Name: "MAP.PNG", Kind: files.Image, Modified: now.Add(-5 * time.Hour)},
-		{Name: "THEME.MID", Kind: files.Audio, Modified: now.Add(-30 * time.Hour)},
-		{Name: "MAIN.GO", Kind: files.Code, Modified: now.Add(-9 * 24 * time.Hour)},
+		{ID: "SAVE1.SAV", Name: "SAVE1.SAV", Kind: files.Archive, Modified: now.Add(-20 * time.Second)},
+		{ID: "CHEATS.TXT", Name: "CHEATS.TXT", Kind: files.Text, Modified: now.Add(-12 * time.Minute)},
+		{ID: "MAP.PNG", Name: "MAP.PNG", Kind: files.Image, Modified: now.Add(-5 * time.Hour)},
+		{ID: "THEME.MID", Name: "THEME.MID", Kind: files.Audio, Modified: now.Add(-30 * time.Hour)},
+		{ID: "MAIN.GO", Name: "MAIN.GO", Kind: files.Code, Modified: now.Add(-9 * 24 * time.Hour)},
 	}
-	r := files.RecentFiles(c, "Recent", recent, &s.recent, files.RecentFilesOptions{})
-	if r.Changed {
-		log("chose " + recent[s.recent].Name)
-	}
-	if r.Opened {
-		log("open " + recent[s.recent].Name)
-	}
+	chosen := ui.NewSignal("")
+	list := files.RecentFiles("Recent", recent, chosen, files.RecentFilesOptions{OnOpen: func(id string) { log("open " + id) }})
+	list.OnChange(func() { log("chose " + chosen.Peek()) })
 }
 
 const cheats = "UP UP DOWN DOWN LEFT RIGHT LEFT RIGHT B A START.\n\nWorks on the title screen. Thirty lives, or so the playground said. Hold SELECT for the level select, but only on Tuesdays."
 
-func demoFilePreview(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := storageState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		if input.Segmented(c, "File", []string{"CHEATS.TXT", "SUNSET.PNG", "THEME.MID"}, &s.kind, input.SegmentedOptions{}).Changed {
-			log([]string{"text", "picture", "no preview"}[s.kind])
-		}
-		switch s.kind {
-		case 0:
-			files.FilePreview(c, "CHEATS.TXT", files.Preview{Text: cheats}, files.FilePreviewOptions{H: 80})
-		case 1:
-			files.FilePreview(c, "SUNSET.PNG", files.Preview{Picture: sunset}, files.FilePreviewOptions{H: 80})
-		default:
-			files.FilePreview(c, "THEME.MID", files.Preview{}, files.FilePreviewOptions{H: 80})
-		}
+func demoFilePreview(log func(string)) {
+	k := pixel.K()
+	names := []string{"CHEATS.TXT", "SUNSET.PNG", "THEME.MID"}
+	kind := ui.NewSignal(names[0])
+	options := []input.Option{{ID: names[0], Label: names[0]}, {ID: names[1], Label: names[1]}, {ID: names[2], Label: names[2]}}
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		input.Segmented("File", options, kind).OnChange(func() {
+			log([]string{"text", "picture", "no preview"}[slices.Index(names, kind.Peek())])
+		})
+		pixel.DynamicOn(kind.Get, func(name string) {
+			var shown files.Preview
+			switch name {
+			case names[0]:
+				shown.Text = cheats
+			case names[1]:
+				shown.Picture = sunset
+			}
+			files.FilePreview(name, pixel.Fixed(shown), files.FilePreviewOptions{H: 80})
+		})
 	})
 }
 
-func demoArchiveViewer(c *ui.Context, log func(string)) {
-	s := storageState(c)
+func demoArchiveViewer(log func(string)) {
 	entries := []files.Entry{
-		{Path: "LEVELS/1-1.MAP", Size: 18_432, Packed: 3_120},
-		{Path: "LEVELS/1-2.MAP", Size: 20_480, Packed: 3_604},
-		{Path: "MUSIC/THEME.MID", Size: 21_504, Packed: 19_800},
-		{Path: "SPRITES.PNG", Size: 65_536, Packed: 64_900},
-		{Path: "README.TXT", Size: 2_048, Packed: 900},
+		{ID: "LEVELS/1-1.MAP", Path: "LEVELS/1-1.MAP", Size: 18_432, Packed: 3_120},
+		{ID: "LEVELS/1-2.MAP", Path: "LEVELS/1-2.MAP", Size: 20_480, Packed: 3_604},
+		{ID: "MUSIC/THEME.MID", Path: "MUSIC/THEME.MID", Size: 21_504, Packed: 19_800},
+		{ID: "SPRITES.PNG", Path: "SPRITES.PNG", Size: 65_536, Packed: 64_900},
+		{ID: "README.TXT", Path: "README.TXT", Size: 2_048, Packed: 900},
 	}
-	r := files.ArchiveViewer(c, "LOOT.ZIP", entries, &s.entry, files.ArchiveViewerOptions{Height: 80})
-	if r.Changed {
-		log("chose " + entries[s.entry].Path)
-	}
-	if r.Sorted {
-		log("sorted")
-	}
+	chosen := ui.NewSignal("")
+	view := files.ArchiveViewer("LOOT.ZIP", entries, chosen, files.ArchiveViewerOptions{Height: 80, OnSort: func() { log("sorted") }})
+	view.OnChange(func() { log("chose " + chosen.Peek()) })
 }
 
-func demoFileDetails(c *ui.Context, log func(string)) {
-	files.FileDetails(c, files.File{
-		Name: "BOSS FIGHT.PNG", Kind: files.Image, Size: 1_234_567,
+func demoFileDetails(log func(string)) {
+	files.FileDetails(pixel.Fixed(files.File{
+		ID: "BOSS FIGHT.PNG", Name: "BOSS FIGHT.PNG", Kind: files.Image, Size: 1_234_567,
 		Created:  time.Date(1998, 11, 21, 9, 30, 0, 0, time.UTC),
 		Modified: time.Date(2026, 4, 1, 23, 59, 0, 0, time.UTC),
-	}, files.FileDetailsOptions{})
+	}), files.FileDetailsOptions{})
 }
 
-func demoSharePanel(c *ui.Context, log func(string)) {
-	s := storageState(c)
-	r := files.SharePanel(c, "Share", "https://8bit.example/s/UUDDLRLRBA", &s.access, files.SharePanelOptions{})
-	if r.Copied {
-		log("link copied")
-	}
-	if r.Changed {
-		log([]string{"view", "comment", "edit"}[s.access])
-	}
+func demoSharePanel(log func(string)) {
+	access := ui.NewSignal(files.CanView)
+	panel := files.SharePanel("Share", "https://8bit.example/s/UUDDLRLRBA", access, files.SharePanelOptions{OnCopy: func() { log("link copied") }})
+	panel.OnChange(func() { log([]string{"view", "comment", "edit"}[access.Peek()]) })
 }
 
-func demoSyncStatus(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
+func demoSyncStatus(log func(string)) {
+	k := pixel.K()
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
 		for _, st := range []files.SyncState{files.Synced, files.Syncing, files.SyncFailed} {
-			files.SyncStatus(c, st, files.SyncStatusOptions{})
+			files.SyncStatus(pixel.Fixed(st), files.SyncStatusOptions{})
 		}
 	})
 }
 
-func demoQuotaMeter(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Column(c).Gap(k.D(8)).Children(func() {
+func demoQuotaMeter(log func(string)) {
+	k := pixel.K()
+	ui.Column().Style(style.Gap(k.D(8))).Children(func() {
 		for _, used := range []int64{3 << 30, 13 << 30, 16 << 30} {
-			files.QuotaMeter(c, "Storage", used, 15<<30, files.QuotaMeterOptions{})
+			files.QuotaMeter("Storage", pixel.Fixed(used), pixel.Fixed(int64(15<<30)), files.QuotaMeterOptions{})
 		}
 	})
 }

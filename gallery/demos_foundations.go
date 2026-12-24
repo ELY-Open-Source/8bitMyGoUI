@@ -3,6 +3,7 @@ package gallery
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -22,17 +23,15 @@ var foundationEntries = []Entry{
 	{0, "Focus", "焦点", "foundations", "Tab to see the focus ring and the pointing hand. Disabled controls dither out.", demoFocus},
 }
 
-func demoPalettes(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Grid(c).Columns(2).Gap(k.D(6)).Children(func() {
+func demoPalettes(log func(string)) {
+	k := pixel.K()
+	ui.Box().Style(s.Columns(s.Repeat(2, s.Fr(1))), s.Gap(k.D(6))).Children(func() {
 		for _, pal := range pixel.Palettes {
-			s := pixel.Current(c)
-			s.Palette = pal
-			pixel.Scope(c, s, func() {
-				kp := pixel.K(c)
-				shell, base, st := pixel.Shell(c, func() ui.Element { return ui.ButtonBase(c).Label(pal.Name) })
-				shell.Height(kp.D(52)).Draw(func(p *ui.Painter, r ui.Rect) {
-					g := kp.Canvas(p, r)
+			pixel.Scope(pixel.Settings{Palette: pixel.Fixed(pal)}, func() {
+				kp := pixel.K()
+				tile := pixel.Shell(ui.ButtonBase().Label(pal.Name)).OnClick(func() { log("palette " + pal.Name) }).
+					Style(s.Height(kp.D(52)))
+				pixel.Paint(kp, tile, func(g pixel.Canvas) {
 					g.Frame(0, 0, g.W, g.H, pixel.Window, pixel.Face)
 					g.Text(6, 4, pal.Name+" "+pal.Zh, pixel.Ink, 1)
 					g.Rect(5, 23, pixel.Slots*5+2, 10, pixel.Edge)
@@ -43,23 +42,20 @@ func demoPalettes(c *ui.Context, log func(string)) {
 					g.Sprite(g.W-32, 4, icon.Star, 0, pixel.Warn, 1)
 					g.Sprite(g.W-18, 4, icon.Coin, 0, pixel.Ink, 1)
 					g.Text(6, 34, "HP 99 · 你好", pixel.Accent, 1)
-					if st.Focus {
+					if g.State(tile).Focus {
 						g.FocusMark(0, 0, g.W, g.H)
 					}
-				})
-				if base.Clicked() {
-					log("palette " + pal.Name)
-				}
+				}, nil)
 			})
 		}
 	})
 }
 
-func demoCanvas(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
+func demoCanvas(log func(string)) {
+	k := pixel.K()
 	styles := []string{"RAISED", "SUNKEN", "FLAT", "DOUBLE", "WINDOW", "NOTCHED"}
-	ui.Box(c).Height(k.D(132)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	box := ui.Box().Style(s.Height(k.D(132)), s.NoShrink(true))
+	pixel.Paint(k, box, func(g pixel.Canvas) {
 		for i, name := range styles {
 			x := (i % 3) * 64
 			y := (i / 3) * 34
@@ -74,13 +70,13 @@ func demoCanvas(c *ui.Context, log func(string)) {
 		g.Disc(90, 104, 12, pixel.Warn)
 		g.Circle(90, 104, 16, pixel.Bad)
 		g.Bevel(120, 84, 40, 40, pixel.Lit, pixel.Shade)
-	})
+	}, nil)
 }
 
-func demoDither(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Box(c).Height(k.D(118)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+func demoDither(log func(string)) {
+	k := pixel.K()
+	box := ui.Box().Style(s.Height(k.D(118)), s.NoShrink(true))
+	pixel.Paint(k, box, func(g pixel.Canvas) {
 		for level := range 17 {
 			g.Dither(level*12, 0, 12, 24, pixel.Face, pixel.Accent, level)
 			g.Micro(level*12+2, 27, fmt.Sprint(level), pixel.Faint, 1)
@@ -91,30 +87,30 @@ func demoDither(c *ui.Context, log func(string)) {
 		g.Sprite(220, 44, icon.Chest, 0, pixel.Ink, 3)
 		g.Checker(220, 44, 36, 36, pixel.Face)
 		g.Micro(220, 84, "VEIL", pixel.Faint, 1)
+	}, nil)
+}
+
+func demoFont(log func(string)) {
+	k := pixel.K()
+	ui.Column().Style(s.Gap(k.D(4))).Children(func() {
+		pixel.Text("The quick brown fox jumps over the lazy dog.", pixel.TextOptions{})
+		pixel.Text("在限制中创造丰富。每个点都经过认真摆放。", pixel.TextOptions{})
+		pixel.Text("LEVEL 99", pixel.TextOptions{Scale: 2, Slot: pixel.Accent})
+		pixel.Text("像素", pixel.TextOptions{Scale: 3, Slot: pixel.Magic})
+		micro := ui.Box().Style(s.Height(k.D(7)), s.NoShrink(true))
+		pixel.Paint(k, micro, func(g pixel.Canvas) {
+			g.Micro(0, 0, "0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ +-.:/%!", pixel.Ink, 1)
+		}, nil)
+		pixel.Text("Long text wraps at the width the layout gives it, and Chinese 中文也会按字断行，标点不会出现在行首。", pixel.TextOptions{Wrap: true, Slot: pixel.Faint})
 	})
 }
 
-func demoFont(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Column(c).Gap(k.D(4)).Children(func() {
-		pixel.Text(c, "The quick brown fox jumps over the lazy dog.", pixel.TextOptions{})
-		pixel.Text(c, "在限制中创造丰富。每个点都经过认真摆放。", pixel.TextOptions{})
-		pixel.Text(c, "LEVEL 99", pixel.TextOptions{Scale: 2, Slot: pixel.Accent})
-		pixel.Text(c, "像素", pixel.TextOptions{Scale: 3, Slot: pixel.Magic})
-		ui.Box(c).Height(k.D(7)).Draw(func(p *ui.Painter, r ui.Rect) {
-			k.Canvas(p, r).Micro(0, 0, "0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ +-.:/%!", pixel.Ink, 1)
-		})
-		pixel.Text(c, "Long text wraps at the width the layout gives it, and Chinese 中文也会按字断行，标点不会出现在行首。", pixel.TextOptions{Wrap: true, Slot: pixel.Faint})
-	})
-}
-
-func demoIcons(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Wrap().Gap(k.D(2)).Children(func() {
+func demoIcons(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Wrap(true), s.Gap(k.D(2))).Children(func() {
 		for _, n := range icon.All {
-			if input.IconButton(c, n.Sprite, n.Name, input.IconButtonOptions{Variant: input.Ghost}).Clicked {
-				log("icon " + n.Name)
-			}
+			input.IconButton(pixel.Fixed(n.Sprite), n.Name, func() { log("icon " + n.Name) },
+				input.IconButtonOptions{Variant: pixel.Fixed(input.Ghost)})
 		}
 	})
 }
@@ -149,63 +145,50 @@ var slime = pixel.MustSprite(`
 
 var slimeLeft = slime.Mirror()
 
-type demoKey string
-
-func demoSprites(c *ui.Context, log func(string)) {
-	left := ui.Local(c.Root(), demoKey("sprites"), func() bool { return false })
-	sp := slime
-	if *left {
-		sp = slimeLeft
-	}
-	k := pixel.K(c)
-	shell, base, st := pixel.Shell(c, func() ui.Element { return ui.ButtonBase(c).Label("slime") })
-	shell.Size(k.D(120), k.D(48)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+func demoSprites(log func(string)) {
+	k := pixel.K()
+	left := ui.NewSignal(false)
+	tile := pixel.Shell(ui.ButtonBase().Label("slime")).OnClick(func() {
+		left.Set(!left.Peek())
+		log(fmt.Sprintf("turned, facing left %v", left.Peek()))
+	}).Style(s.Size(k.D(120), s.Length(k.D(48))), s.NoShrink(true))
+	pixel.Paint(k, tile, func(g pixel.Canvas) {
+		sp := slime
+		if left.Peek() {
+			sp = slimeLeft
+		}
 		g.Rect(0, 40, g.W, 8, pixel.Good)
 		g.Dither(0, 40, g.W, 8, pixel.Good, pixel.Shade, 4)
 		step := g.Step(4)
 		g.Sprite(8+step%8*2, 16, sp, step/2, pixel.Ink, 2)
-		if st.Focus {
+		if g.State(tile).Focus {
 			g.FocusMark(0, 0, g.W, g.H)
 		}
-	})
-	if base.Clicked() {
-		*left = !*left
-		log(fmt.Sprintf("turned, facing left %v", *left))
-	}
+	}, func() { left.Get() })
 }
 
-type editorDemo struct{ name, secret, notes string }
-
-func demoEditor(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	st := ui.Local(c.Root(), demoKey("editor"), func() editorDemo { return editorDemo{notes: "Two lines\nof notes"} })
-	field := func(v *string, o pixel.EditorOptions) {
-		layout.Panel(c, layout.PanelOptions{Style: pixel.Sunken, Fill: pixel.Well, Padding: 1}, func() {
-			e := pixel.Editor(c, v, o)
-			if e.Changed {
-				log(o.Label + " changed")
-			}
-			if e.Submitted {
-				log(o.Label + " submitted")
-			}
+func demoEditor(log func(string)) {
+	k := pixel.K()
+	name, secret, notes := ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal("Two lines\nof notes")
+	field := func(v *ui.Signal[string], o pixel.EditorOptions) {
+		o.OnSubmit = func(string) { log(o.Label + " submitted") }
+		layout.Panel(layout.PanelOptions{Style: pixel.Sunken, Fill: pixel.Well, Padding: 1}, func() {
+			pixel.Editor(v, o).OnChange(func() { log(o.Label + " changed") })
 		})
 	}
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		field(&st.name, pixel.EditorOptions{Label: "Name", Placeholder: "Your name 你的名字"})
-		field(&st.secret, pixel.EditorOptions{Label: "Password", Placeholder: "Password", Mask: '★'})
-		field(&st.notes, pixel.EditorOptions{Label: "Notes", Multiline: true})
+	ui.Column().Style(s.Gap(k.D(6))).Children(func() {
+		field(name, pixel.EditorOptions{Label: "Name", Placeholder: "Your name 你的名字"})
+		field(secret, pixel.EditorOptions{Label: "Password", Placeholder: "Password", Mask: pixel.Fixed('★')})
+		field(notes, pixel.EditorOptions{Label: "Notes", Multiline: true})
 	})
 }
 
-func demoFocus(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(16)).Padding(0, k.D(14)).Children(func() {
+func demoFocus(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(16)), s.Padding(0, k.D(14))).Children(func() {
 		for _, name := range []string{"ATTACK", "MAGIC", "ITEM"} {
-			if input.Button(c, name, input.ButtonOptions{}).Clicked {
-				log(name)
-			}
+			input.Button(name, func() { log(name) }, input.ButtonOptions{})
 		}
-		input.Button(c, "RUN", input.ButtonOptions{Disabled: true})
+		input.Button("RUN", func() {}, input.ButtonOptions{}).Disabled(true)
 	})
 }

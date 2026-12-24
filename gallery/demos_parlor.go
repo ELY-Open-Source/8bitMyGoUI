@@ -2,10 +2,11 @@ package gallery
 
 import (
 	"fmt"
+	"slices"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 	"github.com/ELY-Open-Source/8bitMyGoUI/tabletop"
 )
@@ -20,108 +21,89 @@ var parlorEntries = []Entry{
 	{500, "Meeple", "棋子", "tabletop", "A player's token in its slot. Number five hundred: thank you for scrolling!", demoMeeple},
 }
 
-type parlorDemo struct {
-	spins, result, flips int
-	heads                bool
-	marked               [25]bool
-	scores               []int
-	turn                 int
-}
-
 // prizes ring the demo wheel; the house takes the first.
 var prizes = []string{"HOUSE", "50", "100", "1UP", "200", "LOSE", "500", "x2", "300", "BOMB", "1000", "?"}
 
-func parlorState(c *ui.Context) *parlorDemo {
-	return ui.Local(c.Root(), demoKey("parlor"), func() parlorDemo {
-		return parlorDemo{result: 3, heads: true, scores: []int{12, 7, 12}}
+func demoDomino(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(style.Gap(k.D(6)), style.Align(style.Center)).Children(func() {
+		tabletop.Domino(6, 6, tabletop.DominoOptions{})
+		tabletop.Domino(3, 5, tabletop.DominoOptions{})
+		tabletop.Domino(0, 1, tabletop.DominoOptions{Vertical: true})
+		tabletop.Domino(2, 4, tabletop.DominoOptions{Vertical: true})
 	})
 }
 
-func demoDomino(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(6)).AlignItems(ui.Center).Children(func() {
-		tabletop.Domino(c, 6, 6, tabletop.DominoOptions{})
-		tabletop.Domino(c, 3, 5, tabletop.DominoOptions{})
-		tabletop.Domino(c, 0, 1, tabletop.DominoOptions{Vertical: true})
-		tabletop.Domino(c, 2, 4, tabletop.DominoOptions{Vertical: true})
+func demoRoulette(log func(string)) {
+	k := pixel.K()
+	rng := tableDice()
+	result, spins := ui.NewSignal(3), ui.NewSignal(0)
+	ui.Row().Style(style.Gap(k.D(8)), style.Align(style.Center)).Children(func() {
+		tabletop.Roulette("Wheel", prizes, result.Get, tabletop.RouletteOptions{Cue: spins.Get})
+		small("SPIN", func() {
+			result.Set(rng.IntN(len(prizes)))
+			spins.Set(spins.Peek() + 1)
+			log("landed on " + prizes[result.Peek()])
+		}, nil)
 	})
 }
 
-func demoRoulette(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := parlorState(c)
-	rng := tableState(c).rng
-	ui.Row(c).Gap(k.D(8)).AlignItems(ui.Center).Children(func() {
-		tabletop.Roulette(c, "Wheel", prizes, s.result, tabletop.RouletteOptions{Cue: s.spins})
-		if input.Button(c, "SPIN", input.ButtonOptions{Size: input.Small}).Clicked {
-			s.result, s.spins = rng.IntN(len(prizes)), s.spins+1
-			log("landed on " + prizes[s.result])
-		}
+func demoCoinFlip(log func(string)) {
+	k := pixel.K()
+	rng := tableDice()
+	heads, flips := ui.NewSignal(true), ui.NewSignal(0)
+	ui.Row().Style(style.Gap(k.D(8)), style.Align(style.Center)).Children(func() {
+		tabletop.CoinFlip("Coin", heads, tabletop.CoinFlipOptions{Cue: flips.Get})
+		small("FLIP", func() {
+			heads.Set(rng.IntN(2) == 0)
+			flips.Set(flips.Peek() + 1)
+			log(fmt.Sprintf("heads %v", heads.Peek()))
+		}, nil)
 	})
 }
 
-func demoCoinFlip(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := parlorState(c)
-	rng := tableState(c).rng
-	ui.Row(c).Gap(k.D(8)).AlignItems(ui.Center).Children(func() {
-		tabletop.CoinFlip(c, "Coin", s.heads, tabletop.CoinFlipOptions{Cue: s.flips})
-		if input.Button(c, "FLIP", input.ButtonOptions{Size: input.Small}).Clicked {
-			s.heads, s.flips = rng.IntN(2) == 0, s.flips+1
-			log(fmt.Sprintf("heads %v", s.heads))
-		}
-	})
-}
-
-func demoBingoCard(c *ui.Context, log func(string)) {
-	s := parlorState(c)
+func demoBingoCard(log func(string)) {
+	marked := ui.NewSignal([25]bool{})
 	numbers := [25]int{}
 	for i := range numbers {
 		numbers[i] = i%5*15 + 1 + (i/5*7)%15
 	}
-	r := tabletop.BingoCard(c, "Card", numbers, &s.marked, tabletop.BingoCardOptions{})
-	if r.Changed {
-		log("marked")
-	}
-	if r.Bingo {
-		log("BINGO!")
-	}
+	tabletop.BingoCard("Card", numbers, marked, tabletop.BingoCardOptions{OnBingo: func() { log("BINGO!") }}).
+		OnChange(func() { log("marked") })
 }
 
-func demoTicTacToe(c *ui.Context, log func(string)) {
-	r := tabletop.TicTacToe(c, "Grid", tabletop.TicTacToeOptions{})
-	if r.Played >= 0 {
-		log(fmt.Sprintf("X takes %d", r.Played))
-	}
-	if r.Over {
-		log([]string{"a draw", "you won", "the computer won"}[r.Winner])
-	}
-	if r.Restarted {
-		log("a new game")
-	}
-}
-
-func demoScoreTrack(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := parlorState(c)
-	rng := tableState(c).rng
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		tabletop.ScoreTrack(c, "Scores", s.scores, tabletop.ScoreTrackOptions{})
-		if input.Button(c, "TAKE A TURN", input.ButtonOptions{Size: input.Small}).Clicked {
-			gain := rng.IntN(6) + 1
-			s.scores[s.turn] += gain
-			log(fmt.Sprintf("player %d +%d", s.turn+1, gain))
-			s.turn = (s.turn + 1) % len(s.scores)
-		}
+func demoTicTacToe(log func(string)) {
+	tabletop.TicTacToe("Grid", tabletop.TicTacToeOptions{
+		OnPlay:    func(cell int) { log(fmt.Sprintf("X takes %d", cell)) },
+		OnOver:    func(winner int) { log([]string{"a draw", "you won", "the computer won"}[winner]) },
+		OnRestart: func() { log("a new game") },
 	})
 }
 
-func demoMeeple(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(4)).Children(func() {
+func demoScoreTrack(log func(string)) {
+	k := pixel.K()
+	rng := tableDice()
+	scores := ui.NewSignalFunc([]int{12, 7, 12}, nil)
+	turn := 0
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		tabletop.ScoreTrack("Scores", scores, tabletop.ScoreTrackOptions{})
+		small("TAKE A TURN", func() {
+			gain := rng.IntN(6) + 1
+			next := slices.Clone(scores.Peek())
+			next[turn] += gain
+			scores.Set(next)
+			log(fmt.Sprintf("player %d +%d", turn+1, gain))
+			turn = (turn + 1) % len(next)
+		}, nil)
+	})
+}
+
+func demoMeeple(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(style.Gap(k.D(4))).Children(func() {
 		for i := range 6 {
-			tabletop.Meeple(c, fmt.Sprintf("Player %d", i+1), tabletop.MeepleOptions{Player: i})
+			tabletop.Meeple(fmt.Sprintf("Player %d", i+1), tabletop.MeepleOptions{Player: i})
 		}
-		tabletop.Meeple(c, "Open seat", tabletop.MeepleOptions{Empty: true})
+		tabletop.Meeple("Open seat", tabletop.MeepleOptions{Empty: pixel.Fixed(true)})
 	})
 }

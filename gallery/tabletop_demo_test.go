@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestTabletopDemosLogTheirActions(t *testing.T) {
@@ -33,7 +35,7 @@ func TestTabletopDemosLogTheirActions(t *testing.T) {
 				if !ok || err != nil {
 					t.Fatalf("no board, or square %q: %v", sq, err)
 				}
-				tt.ClickAt(r.X+float32(32*(i%8)+16), r.Y+float32(32*(i/8)+16))
+				tt.ClickAt(ui.Point{X: r.X + float32(32*(i%8)+16), Y: r.Y + float32(32*(i/8)+16)})
 			} else {
 				click(t, tt, step)
 			}

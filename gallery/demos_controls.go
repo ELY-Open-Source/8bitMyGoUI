@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
@@ -34,258 +35,231 @@ var controlEntries = []Entry{
 	{105, "SlotPicker", "转轮选择", "input", "Reels that spin by drag, wheel or arrows. Line up three for the jackpot.", demoSlotPicker},
 }
 
-type controlDemo struct {
-	class, item, spell, hero, call, guild string
-	party, tags                           []string
-	mode, banner, stars, lives            int
-	reel1, reel2, reel3                   int
-	volume, bass                          float64
-	pin, initials, message                string
-	cape                                  pixel.Slot
-	dir                                   input.Direction
+// options pairs each ID with its label.
+func options(pairs ...string) []input.Option {
+	out := make([]input.Option, len(pairs)/2)
+	for i := range out {
+		out[i] = input.Option{ID: pairs[2*i], Label: pairs[2*i+1]}
+	}
+	return out
 }
 
-func controlState(c *ui.Context) *controlDemo {
-	return ui.Local(c.Root(), demoKey("controls"), func() controlDemo {
-		return controlDemo{class: "Knight", hero: "Pixel Knight", tags: []string{"retro", "pixel"}, mode: 1, stars: 4, lives: 3,
-			volume: 0.7, bass: 0.3, cape: pixel.Accent, reel2: 1, reel3: 2}
+// labelOf is the label of the option with id.
+func labelOf(opts []input.Option, id string) string {
+	return opts[slices.IndexFunc(opts, func(o input.Option) bool { return o.ID == id })].Label
+}
+
+// labelsOf are the labels of ids, in their order.
+func labelsOf(opts []input.Option, ids []string) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = labelOf(opts, id)
+	}
+	return out
+}
+
+// listSignal holds a slice of comparable items.
+func listSignal[T comparable](v ...T) *ui.Signal[[]T] {
+	return ui.NewSignalFunc(v, slices.Equal[[]T])
+}
+
+func demoSelect(log func(string)) {
+	class := ui.NewSignal("knight")
+	classes := options("knight", "Knight", "mage", "Mage", "thief", "Thief", "bard", "Bard")
+	input.Select("Class", class, classes, input.SelectOptions{}).OnChange(func() {
+		log("class " + labelOf(classes, class.Peek()))
 	})
 }
 
-func demoSelect(c *ui.Context, log func(string)) {
-	s := controlState(c)
-	if input.Select(c, "Class", &s.class, []string{"Knight", "Mage", "Thief", "Bard"}, input.SelectOptions{}).Changed {
-		log("class " + s.class)
-	}
+func demoMultiSelect(log func(string)) {
+	party := listSignal[string]()
+	jobs := options("warrior", "Warrior", "healer", "Healer", "rogue", "Rogue", "wizard", "Wizard")
+	input.MultiSelect("Party", party, jobs, input.MultiSelectOptions{}).OnChange(func() {
+		log(fmt.Sprintf("party %v", labelsOf(jobs, party.Peek())))
+	})
 }
 
-func demoMultiSelect(c *ui.Context, log func(string)) {
-	s := controlState(c)
-	if input.MultiSelect(c, "Party", &s.party, []string{"Warrior", "Healer", "Rogue", "Wizard"}, input.MultiSelectOptions{}).Changed {
-		log(fmt.Sprintf("party %v", s.party))
-	}
-}
-
-func demoCombobox(c *ui.Context, log func(string)) {
-	s := controlState(c)
+func demoCombobox(log func(string)) {
+	item := ui.NewSignal("")
 	items := []string{"Potion", "Hi-Potion", "Ether", "Elixir", "Antidote", "Phoenix Down"}
-	r := input.Combobox(c, "Item", &s.item, items, input.ComboboxOptions{Placeholder: "Use an item…", Width: 140})
-	if r.Changed {
-		log("item " + s.item)
-	}
-	if r.Chosen {
-		log("used " + s.item)
-	}
+	input.Combobox("Item", item, items, input.ComboboxOptions{Placeholder: "Use an item…", Width: 140,
+		OnChoose: func(v string) { log("used " + v) }}).OnChange(func() { log("item " + item.Peek()) })
 }
 
-func demoAutocomplete(c *ui.Context, log func(string)) {
-	s := controlState(c)
+func demoAutocomplete(log func(string)) {
+	spell := ui.NewSignal("")
 	spells := []string{"Fire", "Fira", "Firaga", "Blizzard", "Thunder", "Cure", "Curaga"}
-	r := input.Autocomplete(c, "Spell", &s.spell, spells, input.AutocompleteOptions{Placeholder: "Cast…"})
-	if r.Changed {
-		log("spell " + s.spell)
-	}
-	if r.Accepted {
-		log("cast " + s.spell)
-	}
-	if r.Submitted {
-		log("fizzle: " + s.spell)
-	}
+	input.Autocomplete("Spell", spell, spells, input.AutocompleteOptions{Placeholder: "Cast…",
+		OnAccept: func(v string) { log("cast " + v) },
+		OnSubmit: func(v string) { log("fizzle: " + v) }}).OnChange(func() { log("spell " + spell.Peek()) })
 }
 
-func demoTokenField(c *ui.Context, log func(string)) {
-	s := controlState(c)
-	if input.TokenField(c, "Tags", &s.tags, input.TokenFieldOptions{Placeholder: "add tag"}).Changed {
-		log(fmt.Sprintf("tags %v", s.tags))
-	}
-}
-
-func demoSegmented(c *ui.Context, log func(string)) {
-	s := controlState(c)
-	modes := []string{"EASY", "NORMAL", "HARD"}
-	if input.Segmented(c, "Difficulty", modes, &s.mode, input.SegmentedOptions{}).Changed {
-		log("difficulty " + modes[s.mode])
-	}
-}
-
-func demoRating(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := controlState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		if input.Rating(c, "Dungeon", &s.stars, input.RatingOptions{}).Changed {
-			log(fmt.Sprintf("%d stars", s.stars))
-		}
-		if input.Rating(c, "Lives", &s.lives, input.RatingOptions{Max: 3, Hearts: true}).Changed {
-			log(fmt.Sprintf("%d lives", s.lives))
-		}
+func demoTokenField(log func(string)) {
+	tags := listSignal("retro", "pixel")
+	input.TokenField("Tags", tags, input.TokenFieldOptions{Placeholder: "add tag"}).OnChange(func() {
+		log(fmt.Sprintf("tags %v", tags.Peek()))
 	})
 }
 
-func demoKnob(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := controlState(c)
-	ui.Row(c).Gap(k.D(12)).AlignItems(ui.Center).Children(func() {
+func demoSegmented(log func(string)) {
+	mode := ui.NewSignal("normal")
+	modes := options("easy", "EASY", "normal", "NORMAL", "hard", "HARD")
+	input.Segmented("Difficulty", modes, mode).OnChange(func() {
+		log("difficulty " + labelOf(modes, mode.Peek()))
+	})
+}
+
+func demoRating(log func(string)) {
+	k := pixel.K()
+	stars, lives := ui.NewSignal(4), ui.NewSignal(3)
+	ui.Column().Style(s.Gap(k.D(6))).Children(func() {
+		input.Rating("Dungeon", stars, input.RatingOptions{}).OnChange(func() {
+			log(fmt.Sprintf("%d stars", stars.Peek()))
+		})
+		input.Rating("Lives", lives, input.RatingOptions{Max: 3, Hearts: true}).OnChange(func() {
+			log(fmt.Sprintf("%d lives", lives.Peek()))
+		})
+	})
+}
+
+func demoKnob(log func(string)) {
+	k := pixel.K()
+	volume, bass := ui.NewSignal(0.7), ui.NewSignal(0.3)
+	ui.Row().Style(s.Gap(k.D(12)), s.Align(s.Center)).Children(func() {
 		for _, kn := range []struct {
 			name string
-			v    *float64
-		}{{"VOL", &s.volume}, {"BASS", &s.bass}} {
-			ui.Column(c).Gap(k.D(2)).AlignItems(ui.Center).Children(func() {
-				if input.Knob(c, kn.name, kn.v, input.KnobOptions{Step: 0.05}).Changed {
-					log(fmt.Sprintf("%s %.2f", kn.name, *kn.v))
-				}
-				pixel.Text(c, fmt.Sprintf("%s %d", kn.name, int(*kn.v*100+0.5)), pixel.TextOptions{Slot: pixel.Faint})
+			v    *ui.Signal[float64]
+		}{{"VOL", volume}, {"BASS", bass}} {
+			ui.Column().Style(s.Gap(k.D(2)), s.Align(s.Center)).Children(func() {
+				input.Knob(kn.name, kn.v, input.KnobOptions{Step: 0.05}).OnChange(func() {
+					log(fmt.Sprintf("%s %.2f", kn.name, kn.v.Peek()))
+				})
+				pixel.Text(func() string { return fmt.Sprintf("%s %d", kn.name, int(kn.v.Get()*100+0.5)) }, pixel.TextOptions{Slot: pixel.Faint})
 			})
 		}
 	})
 }
 
-func demoPinInput(c *ui.Context, log func(string)) {
-	s := controlState(c)
-	r := input.PinInput(c, "Vault code", &s.pin, input.PinInputOptions{})
-	if r.Changed {
-		log(fmt.Sprintf("%d digits", len(s.pin)))
-	}
-	if r.Complete {
-		if s.pin == "0451" {
+func demoPinInput(log func(string)) {
+	pin := ui.NewSignal("")
+	input.PinInput("Vault code", pin, input.PinInputOptions{OnComplete: func(code string) {
+		if code == "0451" {
 			log("ACCESS GRANTED")
 		} else {
 			log("WRONG CODE")
 		}
-	}
+	}}).OnChange(func() { log(fmt.Sprintf("%d digits", len(pin.Peek()))) })
 }
 
-func demoNameEntry(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := controlState(c)
-	ui.Column(c).Gap(k.D(4)).AlignItems(ui.Center).Children(func() {
-		pixel.Text(c, "NEW HIGH SCORE  99999", pixel.TextOptions{Slot: pixel.Accent})
-		r := input.NameEntry(c, "Initials", &s.initials, input.NameEntryOptions{})
-		if r.Changed {
-			log("initials " + s.initials)
-		}
-		if r.Confirmed {
-			log("1ST " + s.initials + " 99999")
-		}
+func demoNameEntry(log func(string)) {
+	k := pixel.K()
+	initials := ui.NewSignal("")
+	ui.Column().Style(s.Gap(k.D(4)), s.Align(s.Center)).Children(func() {
+		pixel.Text("NEW HIGH SCORE  99999", pixel.TextOptions{Slot: pixel.Accent})
+		input.NameEntry("Initials", initials, input.NameEntryOptions{OnConfirm: func(name string) {
+			log("1ST " + name + " 99999")
+		}}).OnChange(func() { log("initials " + initials.Peek()) })
 	})
 }
 
-func demoVirtualKeyboard(c *ui.Context, log func(string)) {
-	s := controlState(c)
-	r := input.VirtualKeyboard(c, "Message", &s.message, input.VirtualKeyboardOptions{})
-	if r.Changed {
-		log("message " + s.message)
-	}
-	if r.Submitted {
-		log("sent " + s.message)
-		s.message = ""
-	}
+func demoVirtualKeyboard(log func(string)) {
+	message := ui.NewSignal("")
+	input.VirtualKeyboard("Message", message, input.VirtualKeyboardOptions{OnSubmit: func(text string) {
+		log("sent " + text)
+		message.Set("")
+	}}).OnChange(func() { log("message " + message.Peek()) })
 }
 
-func demoDPad(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := controlState(c)
-	ui.Row(c).Gap(k.D(12)).AlignItems(ui.Center).Children(func() {
-		if d := input.DPad(c, "Pad", input.DPadOptions{}).Pressed; d != input.None {
-			s.dir = d
+func demoDPad(log func(string)) {
+	k := pixel.K()
+	dir := ui.NewSignal(input.None)
+	ui.Row().Style(s.Gap(k.D(12)), s.Align(s.Center)).Children(func() {
+		input.DPad("Pad", func(d input.Direction) {
+			dir.Set(d)
 			log(d.String())
-		}
-		pixel.Text(c, "last: "+s.dir.String(), pixel.TextOptions{Slot: pixel.Faint})
-	})
-}
-
-func demoHoldButton(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(6)).Children(func() {
-		if input.HoldButton(c, "SKIP CUTSCENE", input.HoldButtonOptions{}).Confirmed {
-			log("cutscene skipped")
-		}
-		if input.HoldButton(c, "DELETE SAVE", input.HoldButtonOptions{Duration: 2 * time.Second, Danger: true}).Confirmed {
-			log("save deleted (not really)")
-		}
-	})
-}
-
-func demoEditableText(c *ui.Context, log func(string)) {
-	s := controlState(c)
-	if input.EditableText(c, "Hero name", &s.hero, input.EditableTextOptions{Placeholder: "Nameless"}).Changed {
-		log("renamed to " + s.hero)
-	}
-}
-
-func demoField(c *ui.Context, log func(string)) {
-	s := controlState(c)
-	o := input.FieldOptions{Description: "Shown on the leaderboard."}
-	if s.call == "" {
-		o.Error = "A hero needs a call sign!"
-	}
-	input.Field(c, "Call sign", o, func() {
-		r := input.TextInput(c, "Call sign", &s.call, input.TextInputOptions{MaxLength: 10})
-		if r.Changed {
-			log("call sign " + s.call)
-		}
-		if r.Submitted {
-			log("signed " + s.call)
-		}
-	})
-}
-
-func demoFieldset(c *ui.Context, log func(string)) {
-	s := controlState(c)
-	input.Fieldset(c, "Guild", input.FieldsetOptions{}, func() {
-		input.Field(c, "Name", input.FieldOptions{}, func() {
-			r := input.TextInput(c, "Guild name", &s.guild, input.TextInputOptions{Placeholder: "The Dot Matrix"})
-			if r.Changed {
-				log("guild " + s.guild)
-			}
-			if r.Submitted {
-				log("founded " + s.guild)
-			}
 		})
-		banners := []string{"RED", "BLUE", "GOLD"}
-		if input.Segmented(c, "Banner", banners, &s.banner, input.SegmentedOptions{}).Changed {
-			log("banner " + banners[s.banner])
-		}
+		pixel.Text(func() string { return "last: " + dir.Get().String() }, pixel.TextOptions{Slot: pixel.Faint})
 	})
 }
 
-func demoColorSlot(c *ui.Context, log func(string)) {
-	s := controlState(c)
-	if input.ColorSlot(c, "Cape", &s.cape, input.ColorSlotOptions{}).Changed {
-		log("cape " + s.cape.String())
-	}
-}
-
-func demoJoystick(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(12)).AlignItems(ui.Center).Children(func() {
-		r := input.Joystick(c, "Stick", input.JoystickOptions{})
-		if r.Moved {
-			log(fmt.Sprintf("x %+.2f y %+.2f", r.X, r.Y))
-		}
-		pixel.Text(c, fmt.Sprintf("X %+.2f  Y %+.2f", r.X, r.Y), pixel.TextOptions{Slot: pixel.Faint})
+func demoHoldButton(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(6))).Children(func() {
+		input.HoldButton("SKIP CUTSCENE", func() { log("cutscene skipped") }, input.HoldButtonOptions{})
+		input.HoldButton("DELETE SAVE", func() { log("save deleted (not really)") }, input.HoldButtonOptions{Duration: 2 * time.Second, Danger: true})
 	})
 }
 
-func demoCheatCode(c *ui.Context, log func(string)) {
-	if input.CheatCode(c, "Cheat", input.CheatCodeOptions{}).Unlocked {
-		log("30 LIVES!")
-	}
+func demoEditableText(log func(string)) {
+	hero := ui.NewSignal("Pixel Knight")
+	input.EditableText("Hero name", hero, input.EditableTextOptions{Placeholder: "Nameless"}).OnChange(func() {
+		log("renamed to " + hero.Peek())
+	})
 }
 
-func demoSlotPicker(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := controlState(c)
-	fruit := []string{"Cherry", "Bell", "Seven", "Melon", "BAR"}
-	ui.Row(c).Gap(k.D(4)).Children(func() {
-		changed := false
-		for i, v := range []*int{&s.reel1, &s.reel2, &s.reel3} {
-			if input.SlotPicker(c, fmt.Sprintf("Reel %d", i+1), v, fruit, input.SlotPickerOptions{}).Changed {
-				changed = true
-				log(fmt.Sprintf("reel %d %s", i+1, fruit[*v]))
-			}
+func demoField(log func(string)) {
+	call := ui.NewSignal("")
+	o := input.FieldOptions{Description: "Shown on the leaderboard.", Error: func() string {
+		if call.Get() == "" {
+			return "A hero needs a call sign!"
 		}
-		if all := []int{s.reel1, s.reel2, s.reel3}; changed && slices.Max(all) == slices.Min(all) {
-			log("JACKPOT! " + fruit[s.reel1])
+		return ""
+	}}
+	input.Field("Call sign", o, func() {
+		root, _ := input.TextInput("Call sign", call, input.TextInputOptions{MaxLength: 10,
+			OnSubmit: func(v string) { log("signed " + v) }})
+		root.OnChange(func() { log("call sign " + call.Peek()) })
+	})
+}
+
+func demoFieldset(log func(string)) {
+	guild, banner := ui.NewSignal(""), ui.NewSignal("red")
+	input.Fieldset("Guild", input.FieldsetOptions{}, func() {
+		input.Field("Name", input.FieldOptions{}, func() {
+			root, _ := input.TextInput("Guild name", guild, input.TextInputOptions{Placeholder: "The Dot Matrix",
+				OnSubmit: func(v string) { log("founded " + v) }})
+			root.OnChange(func() { log("guild " + guild.Peek()) })
+		})
+		banners := options("red", "RED", "blue", "BLUE", "gold", "GOLD")
+		input.Segmented("Banner", banners, banner).OnChange(func() {
+			log("banner " + labelOf(banners, banner.Peek()))
+		})
+	})
+}
+
+func demoColorSlot(log func(string)) {
+	cape := ui.NewSignal(pixel.Accent)
+	input.ColorSlot("Cape", cape).OnChange(func() { log("cape " + cape.Peek().String()) })
+}
+
+func demoJoystick(log func(string)) {
+	k := pixel.K()
+	at := ui.NewSignal([2]float64{})
+	ui.Row().Style(s.Gap(k.D(12)), s.Align(s.Center)).Children(func() {
+		input.Joystick("Stick", func(x, y float64) {
+			at.Set([2]float64{x, y})
+			log(fmt.Sprintf("x %+.2f y %+.2f", x, y))
+		})
+		pixel.Text(func() string { return fmt.Sprintf("X %+.2f  Y %+.2f", at.Get()[0], at.Get()[1]) }, pixel.TextOptions{Slot: pixel.Faint})
+	})
+}
+
+func demoCheatCode(log func(string)) {
+	input.CheatCode("Cheat", func() { log("30 LIVES!") }, input.CheatCodeOptions{})
+}
+
+func demoSlotPicker(log func(string)) {
+	k := pixel.K()
+	fruit := options("cherry", "Cherry", "bell", "Bell", "seven", "Seven", "melon", "Melon", "bar", "BAR")
+	reels := []*ui.Signal[string]{ui.NewSignal("cherry"), ui.NewSignal("bell"), ui.NewSignal("seven")}
+	ui.Row().Style(s.Gap(k.D(4))).Children(func() {
+		for i, v := range reels {
+			input.SlotPicker(fmt.Sprintf("Reel %d", i+1), v, fruit).OnChange(func() {
+				log(fmt.Sprintf("reel %d %s", i+1, labelOf(fruit, v.Peek())))
+				if a := reels[0].Peek(); a == reels[1].Peek() && a == reels[2].Peek() {
+					log("JACKPOT! " + labelOf(fruit, a))
+				}
+			})
 		}
 	})
 }

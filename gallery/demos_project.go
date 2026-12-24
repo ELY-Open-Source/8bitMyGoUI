@@ -4,10 +4,11 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
+	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 	"github.com/ELY-Open-Source/8bitMyGoUI/project"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 var projectEntries = []Entry{
@@ -21,93 +22,80 @@ var projectEntries = []Entry{
 	{428, "AssigneePicker", "指派", "project", "The party lines up. Pick who takes the quest, or nobody.", demoAssigneePicker},
 }
 
-type projectDemo struct {
-	board             [3][]string
-	task              project.Task
-	tasks             []project.Task
-	assignee, changes int
-}
-
-func projectState(c *ui.Context) *projectDemo {
-	return ui.Local(c.Root(), demoKey("project"), func() projectDemo {
-		return projectDemo{
-			board: [3][]string{{"SLAY DRAGON", "FIND THE KEY", "SAVE VILLAGE"}, {"GRIND XP"}, {"TALK TO OLD MAN"}},
-			task:  project.Task{Title: "Fix the save bug", Priority: project.High, Assignee: "Brom"},
-			tasks: []project.Task{
-				{Title: "Feed the slime", Priority: project.Low, Assignee: "Aria"},
-				{Title: "Fix the save bug", Priority: project.High, Assignee: "Brom", Done: true},
-				{Title: "Ship it", Priority: project.Critical},
-				{Title: "Draw the map", Priority: project.Medium, Assignee: "Cass"},
-			},
-			assignee: -1,
+func demoQuestBoard(log func(string)) {
+	quests := func(titles ...string) []input.Option {
+		var out []input.Option
+		for _, t := range titles {
+			out = append(out, input.Option{ID: t, Label: t})
 		}
+		return out
+	}
+	board := ui.NewSignalFunc([3][]input.Option{quests("SLAY DRAGON", "FIND THE KEY", "SAVE VILLAGE"), quests("GRIND XP"), quests("TALK TO OLD MAN")}, nil)
+	project.QuestBoard("Quests", board, project.QuestBoardOptions{}).OnChange(func() {
+		b := board.Peek()
+		log(fmt.Sprintf("moved: %d to do, %d doing, %d done", len(b[0]), len(b[1]), len(b[2])))
 	})
 }
 
-func demoQuestBoard(c *ui.Context, log func(string)) {
-	s := projectState(c)
-	if project.QuestBoard(c, "Quests", &s.board, project.QuestBoardOptions{}).Moved {
-		log(fmt.Sprintf("moved: %d to do, %d doing, %d done", len(s.board[0]), len(s.board[1]), len(s.board[2])))
-	}
+func demoTaskItem(log func(string)) {
+	task := ui.NewSignal(project.Task{ID: "save", Title: "Fix the save bug", Priority: project.High, Assignee: "Brom"})
+	project.TaskItem(task).OnChange(func() { log(fmt.Sprintf("done: %v", task.Peek().Done)) })
 }
 
-func demoTaskItem(c *ui.Context, log func(string)) {
-	s := projectState(c)
-	if project.TaskItem(c, &s.task, project.TaskItemOptions{}).Changed {
-		log(fmt.Sprintf("done: %v", s.task.Done))
-	}
+func demoTaskList(log func(string)) {
+	tasks := ui.NewSignalFunc([]project.Task{
+		{ID: "slime", Title: "Feed the slime", Priority: project.Low, Assignee: "Aria"},
+		{ID: "save", Title: "Fix the save bug", Priority: project.High, Assignee: "Brom", Done: true},
+		{ID: "ship", Title: "Ship it", Priority: project.Critical},
+		{ID: "map", Title: "Draw the map", Priority: project.Medium, Assignee: "Cass"},
+	}, nil)
+	changes := 0
+	project.TaskList("Tasks", tasks, project.TaskListOptions{}).OnChange(func() {
+		changes++
+		log(fmt.Sprintf("change %d", changes))
+	})
 }
 
-func demoTaskList(c *ui.Context, log func(string)) {
-	s := projectState(c)
-	if project.TaskList(c, "Tasks", s.tasks, project.TaskListOptions{}).Changed {
-		s.changes++
-		log(fmt.Sprintf("change %d", s.changes))
-	}
-}
-
-func demoMilestones(c *ui.Context, log func(string)) {
-	now := pixel.K(c).Now()
+func demoMilestones(log func(string)) {
+	now := ui.Current().Now()
 	d := func(days int) time.Time { return now.AddDate(0, 0, days) }
-	project.Milestones(c, "Road", []project.Milestone{
-		{Title: "ALPHA", Date: d(-40), Done: true}, {Title: "BETA", Date: d(-12), Done: true},
-		{Title: "DEMO", Date: d(9)}, {Title: "LAUNCH", Date: d(30)}, {Title: "DLC", Date: d(60)},
+	project.Milestones("Road", []project.Milestone{
+		{ID: "ALPHA", Title: "ALPHA", Date: d(-40), Done: true}, {ID: "BETA", Title: "BETA", Date: d(-12), Done: true},
+		{ID: "DEMO", Title: "DEMO", Date: d(9)}, {ID: "LAUNCH", Title: "LAUNCH", Date: d(30)}, {ID: "DLC", Title: "DLC", Date: d(60)},
 	}, project.MilestonesOptions{})
 }
 
-func demoBurndown(c *ui.Context, log func(string)) {
-	project.Burndown(c, "Sprint 7", 40, 10, []float64{40, 37, 35, 30, 28, 22}, project.BurndownOptions{})
+func demoBurndown(log func(string)) {
+	project.Burndown("Sprint 7", 40, 10, []float64{40, 37, 35, 30, 28, 22}, project.BurndownOptions{})
 }
 
-func demoPomodoro(c *ui.Context, log func(string)) {
-	r := project.Pomodoro(c, "Tomato", project.PomodoroOptions{})
-	if r.Changed {
-		log("button")
-	}
-	if r.Rang {
-		log("ring")
-	}
+func demoPomodoro(log func(string)) {
+	project.Pomodoro("Tomato", project.PomodoroOptions{OnRang: func() { log("ring") }}).OnChange(func() { log("button") })
 }
 
-func demoPriority(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Column(c).Gap(k.D(4)).Children(func() {
+func demoPriority(log func(string)) {
+	k := pixel.K()
+	ui.Column().Style(style.Gap(k.D(4))).Children(func() {
 		for _, l := range []project.Level{project.Low, project.Medium, project.High, project.Critical} {
-			ui.Row(c).Gap(k.D(6)).AlignItems(ui.Center).Children(func() {
-				project.Priority(c, l, project.PriorityOptions{Scale: 2})
-				pixel.Text(c, k.Msg([]string{"low", "medium", "high", "critical"}[l]), pixel.TextOptions{})
+			ui.Row().Style(style.Gap(k.D(6)), style.Align(style.Center)).Children(func() {
+				project.Priority(pixel.Fixed(l), project.PriorityOptions{Scale: 2})
+				pixel.Text(k.Msg([]string{"low", "medium", "high", "critical"}[l]), pixel.TextOptions{})
 			})
 		}
 	})
 }
 
-func demoAssigneePicker(c *ui.Context, log func(string)) {
-	s := projectState(c)
-	if project.AssigneePicker(c, "Party", party[:4], &s.assignee, project.AssigneePickerOptions{}).Changed {
-		who := "nobody"
-		if s.assignee >= 0 {
-			who = party[s.assignee]
+func demoAssigneePicker(log func(string)) {
+	var members []input.Option
+	for _, name := range party[:4] {
+		members = append(members, input.Option{ID: name, Label: name})
+	}
+	assignee := ui.NewSignal("")
+	project.AssigneePicker("Party", members, assignee).OnChange(func() {
+		who := assignee.Peek()
+		if who == "" {
+			who = "nobody"
 		}
 		log("assigned to " + who)
-	}
+	})
 }

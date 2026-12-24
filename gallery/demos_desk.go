@@ -2,12 +2,14 @@ package gallery
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/desk"
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
-	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
@@ -24,18 +26,6 @@ var deskEntries = []Entry{
 	{475, "TrayIcons", "托盘图标", "desk", "Small icons by the clock. Hover or focus one for its tip.", demoTrayIcons},
 }
 
-type deskDemo struct {
-	chosen, active, wx, wy int
-	note                   string
-	shut                   bool
-}
-
-func deskState(c *ui.Context) *deskDemo {
-	return ui.Local(c.Root(), demoKey("desk"), func() deskDemo {
-		return deskDemo{chosen: -1, wx: 70, wy: 12, note: "Dear diary,\ntoday I defragged."}
-	})
-}
-
 // icons sit on the demo desktops.
 var icons = []struct {
 	name string
@@ -44,143 +34,134 @@ var icons = []struct {
 
 // programs fill the demo START menus.
 var programs = []desk.Program{
-	{Name: "PROGRAMS", Icon: icon.Folder, Programs: []desk.Program{
-		{Name: "ACCESSORIES", Icon: icon.Folder, Programs: []desk.Program{{Name: "NOTEPAD", Icon: icon.FileText}, {Name: "CALCULATOR", Icon: icon.Grid}}},
-		{Name: "GAMES", Icon: icon.Gamepad, Programs: []desk.Program{{Name: "MINESWEEPER", Icon: icon.Flag}, {Name: "SNAKE", Icon: icon.Bolt}}},
+	{ID: "programs", Name: "PROGRAMS", Icon: icon.Folder, Programs: []desk.Program{
+		{ID: "accessories", Name: "ACCESSORIES", Icon: icon.Folder, Programs: []desk.Program{{ID: "notepad", Name: "NOTEPAD", Icon: icon.FileText}, {ID: "calculator", Name: "CALCULATOR", Icon: icon.Grid}}},
+		{ID: "games", Name: "GAMES", Icon: icon.Gamepad, Programs: []desk.Program{{ID: "minesweeper", Name: "MINESWEEPER", Icon: icon.Flag}, {ID: "snake", Name: "SNAKE", Icon: icon.Bolt}}},
 	}},
-	{Name: "DOCUMENTS", Icon: icon.FileText},
-	{Name: "SETTINGS", Icon: icon.Settings, Programs: []desk.Program{{Name: "CONTROL PANEL", Icon: icon.Settings}, {Name: "WALLPAPER", Icon: icon.Image}}},
-	{Name: "RUN...", Icon: icon.Terminal},
-	{Name: "SHUT DOWN", Icon: icon.Power},
+	{ID: "documents", Name: "DOCUMENTS", Icon: icon.FileText},
+	{ID: "settings", Name: "SETTINGS", Icon: icon.Settings, Programs: []desk.Program{{ID: "control-panel", Name: "CONTROL PANEL", Icon: icon.Settings}, {ID: "wallpaper", Name: "WALLPAPER", Icon: icon.Image}}},
+	{ID: "run", Name: "RUN...", Icon: icon.Terminal},
+	{ID: "shut-down", Name: "SHUT DOWN", Icon: icon.Power},
 }
 
-func demoDesktop(c *ui.Context, log func(string)) {
-	s := deskState(c)
-	desk.Desktop(c, "Desktop", desk.DesktopOptions{Width: 300, Height: 150}, func() {
+func demoDesktop(log func(string)) {
+	chosen := ui.NewSignal(-1)
+	desk.Desktop("Desktop", desk.DesktopOptions{Width: 300, Height: 150}, func() {
 		for i, it := range icons {
-			r := desk.DesktopIcon(c, it.name, it.sp, desk.DesktopIconOptions{Chosen: s.chosen == i})
-			if r.Clicked {
-				s.chosen = i
-				log("chose " + it.name)
-			}
-			if r.Opened {
-				log("opened " + it.name)
-			}
+			desk.DesktopIcon(it.name, it.sp, desk.DesktopIconOptions{
+				Chosen: func() bool { return chosen.Get() == i },
+				OnClick: func() {
+					chosen.Set(i)
+					log("chose " + it.name)
+				},
+				OnOpen: func() { log("opened " + it.name) },
+			})
 		}
 	})
 }
 
-func demoDesktopIcon(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := deskState(c)
-	ui.Row(c).Gap(k.D(4)).Children(func() {
+func demoDesktopIcon(log func(string)) {
+	k := pixel.K()
+	chosen := ui.NewSignal(-1)
+	ui.Row().Style(style.Gap(k.D(4))).Children(func() {
 		for i, it := range icons[:3] {
-			r := desk.DesktopIcon(c, it.name, it.sp, desk.DesktopIconOptions{Chosen: s.chosen == i})
-			if r.Clicked {
-				s.chosen = i
-				log("chose " + it.name)
-			}
-			if r.Opened {
-				log("opened " + it.name)
-			}
+			desk.DesktopIcon(it.name, it.sp, desk.DesktopIconOptions{
+				Chosen: func() bool { return chosen.Get() == i },
+				OnClick: func() {
+					chosen.Set(i)
+					log("chose " + it.name)
+				},
+				OnOpen: func() { log("opened " + it.name) },
+			})
 		}
 	})
 }
 
 // tray sits by the demo taskbars' clocks.
-var tray = []desk.TrayIcon{{Icon: icon.Wifi, Tip: "ONLINE"}, {Icon: icon.Volume, Tip: "VOLUME 80%"}, {Icon: icon.Battery, Tip: "BATTERY 99%"}}
+var tray = []desk.TrayIcon{{ID: "wifi", Icon: icon.Wifi, Tip: "ONLINE"}, {ID: "volume", Icon: icon.Volume, Tip: "VOLUME 80%"}, {ID: "battery", Icon: icon.Battery, Tip: "BATTERY 99%"}}
 
-func demoTaskbar(c *ui.Context, log func(string)) {
-	s := deskState(c)
-	windows := []string{"NOTEPAD", "CALC", "MINES"}
-	r := desk.Taskbar(c, "Taskbar", windows, &s.active, desk.TaskbarOptions{Programs: programs, Tray: tray})
-	if r.Changed {
-		log(fmt.Sprintf("active window %d", s.active))
-	}
-	if r.Launched != "" {
-		log("launched " + r.Launched)
-	}
-	if r.Tray >= 0 {
-		log("tray: " + tray[r.Tray].Tip)
-	}
+// trayTip is the tip of an ID's tray icon.
+func trayTip(id string) string {
+	return tray[slices.IndexFunc(tray, func(t desk.TrayIcon) bool { return t.ID == id })].Tip
 }
 
-func demoStartMenu(c *ui.Context, log func(string)) {
-	if r := desk.StartMenu(c, "Start", programs, desk.StartMenuOptions{}); r.Launched != "" {
-		log("launched " + r.Launched)
-	}
-}
-
-func demoAppWindow(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := deskState(c)
-	ui.Column(c).Gap(k.D(4)).Children(func() {
-		desk.Desktop(c, "Desktop", desk.DesktopOptions{Wallpaper: desk.Dots, Width: 320, Height: 170}, func() {
-			if !s.shut {
-				r := desk.AppWindow(c, "HELLO.TXT", &s.wx, &s.wy, desk.AppWindowOptions{Width: 120, Height: 48, Room: [2]int{320, 170}}, func() {
-					pixel.Text(c, "Drag me around!", pixel.TextOptions{})
-				})
-				if r.Moved {
-					log(fmt.Sprintf("window at %d, %d", s.wx, s.wy))
-				}
-				if r.Closed {
-					s.shut = true
-					log("window closed")
-				}
-			}
-		})
-		if s.shut && input.Button(c, "REOPEN", input.ButtonOptions{Size: input.Small}).Clicked {
-			s.shut = false
-			log("window reopened")
-		}
+func demoTaskbar(log func(string)) {
+	windows := []desk.TaskWindow{{ID: "notepad", Title: "NOTEPAD"}, {ID: "calc", Title: "CALC"}, {ID: "mines", Title: "MINES"}}
+	active := ui.NewSignal(windows[0].ID)
+	desk.Taskbar("Taskbar", windows, active, desk.TaskbarOptions{
+		Programs: pixel.Fixed(programs), Tray: pixel.Fixed(tray),
+		OnLaunch: func(path string) { log("launched " + path) },
+		OnTray:   func(id string) { log("tray: " + trayTip(id)) },
+	}).OnChange(func() {
+		// A minimized window leaves none active: -1.
+		i := slices.IndexFunc(windows, func(w desk.TaskWindow) bool { return w.ID == active.Peek() })
+		log(fmt.Sprintf("active window %d", i))
 	})
 }
 
-func demoCalculator(c *ui.Context, log func(string)) {
-	if desk.Calculator(c, "Pocket calculator", desk.CalculatorOptions{}).Changed {
-		log("key pressed")
-	}
+func demoStartMenu(log func(string)) {
+	desk.StartMenu("Start", programs, func(path string) { log("launched " + path) })
 }
 
-func demoNotepad(c *ui.Context, log func(string)) {
-	s := deskState(c)
-	r := desk.Notepad(c, "Notepad", &s.note, desk.NotepadOptions{})
-	if r.Changed {
-		log(fmt.Sprintf("%d runes", len([]rune(s.note))))
-	}
-	if r.Saved {
-		log("saved")
-	}
+func demoAppWindow(log func(string)) {
+	k := pixel.K()
+	wx, wy, shut := ui.NewSignal(70), ui.NewSignal(12), ui.NewSignal(false)
+	ui.Column().Style(style.Gap(k.D(4))).Children(func() {
+		desk.Desktop("Desktop", desk.DesktopOptions{Wallpaper: pixel.Fixed(desk.Dots), Width: 320, Height: 170}, func() {
+			pixel.Show(func() bool { return !shut.Get() }, func() {
+				desk.AppWindow("HELLO.TXT", wx, wy, desk.AppWindowOptions{Width: 120, Height: 48, Room: [2]int{320, 170}, OnClose: func() {
+					shut.Set(true)
+					log("window closed")
+				}}, func() {
+					pixel.Text("Drag me around!", pixel.TextOptions{})
+				}).OnChange(func() { log(fmt.Sprintf("window at %d, %d", wx.Peek(), wy.Peek())) })
+			})
+		})
+		pixel.Show(shut, func() {
+			small("REOPEN", func() {
+				shut.Set(false)
+				log("window reopened")
+			}, nil)
+		})
+	})
 }
 
-func demoMinesweeper(c *ui.Context, log func(string)) {
-	r := desk.Minesweeper(c, "Minesweeper", desk.MinesweeperOptions{})
-	if r.Flagged {
-		log("flag")
-	}
-	if r.Restarted {
-		log("new game")
-	}
-	if r.Won {
-		log("cleared the field")
-	}
-	if r.Lost {
-		log("boom")
-	}
+func demoCalculator(log func(string)) {
+	desk.Calculator("Pocket calculator").OnChange(func() { log("key pressed") })
 }
 
-func demoControlPanel(c *ui.Context, log func(string)) {
-	applets := []desk.Applet{
-		{Name: "DISPLAY", Icon: icon.Image}, {Name: "SOUND", Icon: icon.Volume}, {Name: "CLOCK", Icon: icon.Clock}, {Name: "NETWORK", Icon: icon.Wifi},
-		{Name: "POWER", Icon: icon.Power}, {Name: "USERS", Icon: icon.Users}, {Name: "FONTS", Icon: icon.FileText}, {Name: "GAMEPAD", Icon: icon.Gamepad},
-	}
-	if i := desk.ControlPanel(c, "Control panel", applets, desk.ControlPanelOptions{}).Opened; i >= 0 {
-		log("opened " + applets[i].Name)
-	}
+func demoNotepad(log func(string)) {
+	note := ui.NewSignal("Dear diary,\ntoday I defragged.")
+	desk.Notepad("Notepad", note, desk.NotepadOptions{OnSave: func() { log("saved") }}).
+		OnChange(func() { log(fmt.Sprintf("%d runes", len([]rune(note.Peek())))) })
 }
 
-func demoTrayIcons(c *ui.Context, log func(string)) {
-	if i := desk.TrayIcons(c, "Tray", tray, desk.TrayIconsOptions{}).Clicked; i >= 0 {
-		log("clicked " + tray[i].Tip)
+func demoMinesweeper(log func(string)) {
+	desk.Minesweeper("Minesweeper", desk.MinesweeperOptions{
+		OnFlag:    func() { log("flag") },
+		OnRestart: func() { log("new game") },
+		OnEnd: func(won bool) {
+			if won {
+				log("cleared the field")
+			} else {
+				log("boom")
+			}
+		},
+	})
+}
+
+func demoControlPanel(log func(string)) {
+	var applets []desk.Applet
+	for _, a := range []struct {
+		name string
+		sp   *pixel.Sprite
+	}{{"DISPLAY", icon.Image}, {"SOUND", icon.Volume}, {"CLOCK", icon.Clock}, {"NETWORK", icon.Wifi},
+		{"POWER", icon.Power}, {"USERS", icon.Users}, {"FONTS", icon.FileText}, {"GAMEPAD", icon.Gamepad}} {
+		applets = append(applets, desk.Applet{ID: strings.ToLower(a.name), Name: a.name, Icon: a.sp})
 	}
+	desk.ControlPanel("Control panel", applets, func(id string) { log("opened " + strings.ToUpper(id)) })
+}
+
+func demoTrayIcons(log func(string)) {
+	desk.TrayIcons("Tray", tray, func(id string) { log("clicked " + trayTip(id)) })
 }

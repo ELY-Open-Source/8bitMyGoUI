@@ -3,13 +3,14 @@ package gallery
 import (
 	"fmt"
 	"math"
+	"slices"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/media"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 var mediaEntries = []Entry{
@@ -25,192 +26,174 @@ var mediaEntries = []Entry{
 	{355, "Vinyl", "黑胶", "media", "Turns in eight frames; the arm swings onto the groove.", demoVinyl},
 }
 
-type mediaDemo struct {
-	player             media.Player
-	track, pick        int
-	deck               string
-	seek               time.Duration
-	level              int
-	muted              bool
-	gains              []float64
-	tape, spin, video  bool
-	tapeAt, videoAt    time.Duration
-	notes              []string
-	beat               bool
-	pattern            [][16]bool
-	rows               []media.Row
-	row, chosen        int
-	split, mhz         float64
-	rec                bool
-	ran, taped, filmed time.Time
-}
-
 var tracks = []media.Track{
-	{Title: "Overworld Theme", Artist: "The Square Waves", Length: 2*time.Minute + 47*time.Second},
-	{Title: "Boss Battle", Artist: "Chip Wizards", Length: 3*time.Minute + 12*time.Second},
-	{Title: "Save Point Lullaby", Artist: "Triangle Wave", Length: 1*time.Minute + 58*time.Second},
-	{Title: "Credits Roll", Artist: "Pulse & Noise", Length: 4*time.Minute + 5*time.Second},
+	{ID: "overworld", Title: "Overworld Theme", Artist: "The Square Waves", Length: 2*time.Minute + 47*time.Second},
+	{ID: "boss", Title: "Boss Battle", Artist: "Chip Wizards", Length: 3*time.Minute + 12*time.Second},
+	{ID: "lullaby", Title: "Save Point Lullaby", Artist: "Triangle Wave", Length: 1*time.Minute + 58*time.Second},
+	{ID: "credits", Title: "Credits Roll", Artist: "Pulse & Noise", Length: 4*time.Minute + 5*time.Second},
 }
 
-func mediaState(c *ui.Context) *mediaDemo {
-	return ui.Local(c.Root(), demoKey("media"), func() mediaDemo {
-		return mediaDemo{
-			player: media.Player{Level: 6}, pick: 1, deck: "STOPPED", seek: 72 * time.Second, level: 5,
-			gains:   []float64{6, 2, 0, 3, 5},
-			pattern: [][16]bool{beat("x...x...x...x..."), beat("....x.......x..."), beat("x.x.x.x.x.x.x.xx"), beat("............x...")},
-			rows:    melody(), split: 0.5, mhz: 98.3,
+// spin hands move the time played, like an audio engine.
+func spin(playing func() bool, move func(d time.Duration)) {
+	c := ui.Current()
+	now := pixel.At(func(now time.Time) time.Time {
+		if !playing() {
+			return time.Time{}
+		}
+		return now.Add(time.Second / 4)
+	})
+	var last time.Time
+	ui.Watch(now.Get, func(time.Time, time.Time) {
+		if !last.IsZero() {
+			// A clock stepping back plays nothing backward.
+			move(max(0, c.Now().Sub(last)))
+		}
+		last = time.Time{}
+		if ui.Untrack(playing) {
+			last = c.Now()
 		}
 	})
 }
 
-// beat reads a pattern: x hits, . rests.
-func beat(s string) [16]bool {
-	var b [16]bool
-	for i, r := range s {
-		b[i] = r == 'x'
-	}
-	return b
-}
-
-// spin moves *at while playing, as an audio engine would.
-func spin(c *ui.Context, last *time.Time, playing bool, at *time.Duration, length time.Duration) {
-	k := pixel.K(c)
-	if playing && !last.IsZero() {
-		// A clock stepping back plays nothing backward.
-		*at = (*at + max(0, k.Now().Sub(*last))) % length
-	}
-	*last = time.Time{}
-	if playing {
-		*last = k.Now()
-		k.Tick(c, 4)
-	}
-}
-
-func demoAudioPlayer(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := mediaState(c)
-	t := tracks[s.track]
-	spin(c, &s.ran, s.player.Playing, &s.player.At, t.Length)
-	ui.Box(c).Width(k.D(240)).Children(func() {
-		res := media.AudioPlayer(c, "Now playing", t, &s.player, media.AudioPlayerOptions{})
-		switch {
-		case res.Previous:
-			s.track = (s.track + len(tracks) - 1) % len(tracks)
-		case res.Next:
-			s.track = (s.track + 1) % len(tracks)
+func demoAudioPlayer(log func(string)) {
+	k := pixel.K()
+	player := ui.NewSignal(media.Player{Level: 6})
+	track := ui.NewSignal(0)
+	current := func() media.Track { return tracks[track.Get()] }
+	spin(func() bool { return player.Get().Playing }, func(d time.Duration) {
+		p := player.Peek()
+		p.At = (p.At + d) % tracks[track.Peek()].Length
+		player.Set(p)
+	})
+	turn := func(by int) func() {
+		return func() {
+			track.Set((track.Peek() + by) % len(tracks))
+			p := player.Peek()
+			p.At = 0
+			player.Set(p)
+			log("♪ " + tracks[track.Peek()].Title)
 		}
-		if res.Previous || res.Next {
-			s.player.At = 0
-			log("♪ " + tracks[s.track].Title)
-		}
-		if res.Changed {
-			log(fmt.Sprintf("playing %v at %s, volume %d, muted %v", s.player.Playing, s.player.At.Truncate(time.Second), s.player.Level, s.player.Muted))
-		}
+	}
+	ui.Box().Style(style.Width(k.D(240))).Children(func() {
+		deck := media.AudioPlayer("Now playing", current, player, media.AudioPlayerOptions{OnPrevious: turn(len(tracks) - 1), OnNext: turn(1)})
+		deck.OnChange(func() {
+			p := player.Peek()
+			log(fmt.Sprintf("playing %v at %s, volume %d, muted %v", p.Playing, p.At.Truncate(time.Second), p.Level, p.Muted))
+		})
 	})
 }
 
-func demoTransport(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := mediaState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		playing := s.deck == "PLAYING"
-		res := media.Transport(c, "Deck", &playing, media.TransportOptions{})
-		switch {
-		case res.Stopped:
-			s.deck = "STOPPED"
-		case res.Changed && playing:
-			s.deck = "PLAYING"
-		case res.Changed:
-			s.deck = "PAUSED"
-		case res.Previous:
-			log("PREVIOUS")
-		case res.Next:
-			log("NEXT")
-		}
-		if res.Changed || res.Stopped {
-			log(s.deck)
-		}
-		pixel.Text(c, s.deck, pixel.TextOptions{Slot: pixel.Faint})
+func demoTransport(log func(string)) {
+	k := pixel.K()
+	playing, deck := ui.NewSignal(false), ui.NewSignal("STOPPED")
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		keys := media.Transport("Deck", playing, media.TransportOptions{
+			OnStop: func() {
+				deck.Set("STOPPED")
+				log(deck.Peek())
+			},
+			OnPrevious: func() { log("PREVIOUS") },
+			OnNext:     func() { log("NEXT") },
+		})
+		keys.OnChange(func() {
+			switch {
+			case playing.Peek():
+				deck.Set("PLAYING")
+			case deck.Peek() == "STOPPED":
+				// OnStop has told it.
+				return
+			default:
+				deck.Set("PAUSED")
+			}
+			log(deck.Peek())
+		})
+		pixel.Text(deck, pixel.TextOptions{Slot: pixel.Faint})
 	})
 }
 
-func demoScrubber(c *ui.Context, log func(string)) {
-	s := mediaState(c)
-	if media.Scrubber(c, "Seek", &s.seek, tracks[1].Length, media.ScrubberOptions{Width: 120}).Changed {
-		log("seek " + s.seek.String())
-	}
+func demoScrubber(log func(string)) {
+	seek := ui.NewSignal(72 * time.Second)
+	media.Scrubber("Seek", seek, pixel.Fixed(tracks[1].Length), media.ScrubberOptions{Width: 120}).OnChange(func() {
+		log("seek " + seek.Peek().String())
+	})
 }
 
-func demoVolume(c *ui.Context, log func(string)) {
-	s := mediaState(c)
-	if media.Volume(c, "Volume", &s.level, &s.muted, media.VolumeOptions{}).Changed {
-		log(fmt.Sprintf("volume %d of 8, muted %v", s.level, s.muted))
-	}
+func demoVolume(log func(string)) {
+	level, muted := ui.NewSignal(5), ui.NewSignal(false)
+	media.Volume("Volume", level, muted, media.VolumeOptions{}).OnChange(func() {
+		log(fmt.Sprintf("volume %d of 8, muted %v", level.Peek(), muted.Peek()))
+	})
 }
 
-func demoEqualizer(c *ui.Context, log func(string)) {
-	s := mediaState(c)
-	bands := []string{"60", "250", "1K", "4K", "12K"}
-	if b := media.Equalizer(c, "Equalizer", bands, s.gains, media.EqualizerOptions{}).Band; b >= 0 {
-		log(fmt.Sprintf("%s Hz %+.1f dB", bands[b], s.gains[b]))
+func demoEqualizer(log func(string)) {
+	names := []string{"60", "250", "1K", "4K", "12K"}
+	var bands []input.Option
+	for _, n := range names {
+		bands = append(bands, input.Option{ID: n, Label: n})
 	}
+	gains := ui.NewSignalFunc([]float64{6, 2, 0, 3, 5}, nil)
+	media.Equalizer("Equalizer", bands, gains, media.EqualizerOptions{OnBand: func(id string) {
+		log(fmt.Sprintf("%s Hz %+.1f dB", id, gains.Peek()[slices.Index(names, id)]))
+	}})
 }
 
-func demoVisualizer(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
+func demoVisualizer(log func(string)) {
+	k := pixel.K()
+	tick := pixel.Tick(12)
 	// A made-up song: each bar sways at its own pace.
-	t := 0.0
-	if !k.Reduce() {
-		t = float64(k.Tick(c, 12)) / 12
+	levels := func() []float64 {
+		t := 0.0
+		if !k.Reduce().Get() {
+			t = float64(tick.Get()) / 12
+		}
+		out := make([]float64, 24)
+		for i := range out {
+			f := float64(i)
+			out[i] = (0.55 + 0.45*math.Sin(t*(2+f/5)+f)) * (1 - f/32)
+		}
+		return out
 	}
-	levels := make([]float64, 24)
-	for i := range levels {
-		f := float64(i)
-		levels[i] = (0.55 + 0.45*math.Sin(t*(2+f/5)+f)) * (1 - f/32)
-	}
-	media.Visualizer(c, "Visualizer", levels, media.VisualizerOptions{Height: 40})
+	media.Visualizer("Visualizer", levels, media.VisualizerOptions{Height: 40})
 }
 
-func demoPlaylist(c *ui.Context, log func(string)) {
-	s := mediaState(c)
-	res := media.Playlist(c, "Playlist", tracks, s.track, &s.pick, media.PlaylistOptions{Height: 80})
-	if res.Submitted {
-		s.track, s.player.At = s.pick, 0
-		log("♪ " + tracks[s.track].Title)
-	} else if res.Changed {
-		log("picked " + tracks[s.pick].Title)
+func demoPlaylist(log func(string)) {
+	track, pick := ui.NewSignal(tracks[0].ID), ui.NewSignal(tracks[1].ID)
+	title := func(id string) string {
+		return tracks[slices.IndexFunc(tracks, func(t media.Track) bool { return t.ID == id })].Title
 	}
+	list := media.Playlist("Playlist", tracks, track.Get, pick, media.PlaylistOptions{Height: 80, OnSubmit: func(t media.Track) {
+		track.Set(t.ID)
+		log("♪ " + t.Title)
+	}})
+	list.OnChange(func() { log("picked " + title(pick.Peek())) })
 }
 
-func demoCassette(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := mediaState(c)
+func demoCassette(log func(string)) {
+	k := pixel.K()
 	const side = 45 * time.Second
-	spin(c, &s.taped, s.tape, &s.tapeAt, side)
-	ui.Row(c).Gap(k.D(8)).AlignItems(ui.Center).Children(func() {
-		media.Cassette(c, "Mixtape, side A", media.CassetteOptions{Title: "Mixtape 86", Playing: s.tape, Progress: float64(s.tapeAt) / float64(side)})
-		if input.Toggle(c, "PLAY", &s.tape, input.ToggleOptions{}).Changed {
-			log(fmt.Sprintf("tape playing %v", s.tape))
-		}
+	tape, at := ui.NewSignal(false), ui.NewSignal(time.Duration(0))
+	spin(tape.Get, func(d time.Duration) { at.Set((at.Peek() + d) % side) })
+	ui.Row().Style(style.Gap(k.D(8)), style.Align(style.Center)).Children(func() {
+		media.Cassette("Mixtape, side A", media.CassetteOptions{Title: "Mixtape 86", Playing: tape.Get,
+			Progress: func() float64 { return float64(at.Get()) / float64(side) }})
+		input.Toggle("PLAY", tape, input.ToggleOptions{}).OnChange(func() { log(fmt.Sprintf("tape playing %v", tape.Peek())) })
 	})
 }
 
-func demoCartridge(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(8)).Children(func() {
-		media.Cartridge(c, "Pixel Quest cartridge", media.CartridgeOptions{Title: "Pixel Quest", Art: scene(pixel.Warn, pixel.Info, pixel.Good, 8, 4)})
-		media.Cartridge(c, "Night Run cartridge", media.CartridgeOptions{Title: "Night Run 2", Art: scene(pixel.Lit, pixel.Magic, pixel.Shade, 26, 3)})
+func demoCartridge(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(style.Gap(k.D(8))).Children(func() {
+		media.Cartridge("Pixel Quest cartridge", media.CartridgeOptions{Title: "Pixel Quest", Art: scene(pixel.Warn, pixel.Info, pixel.Good, 8, 4)})
+		media.Cartridge("Night Run cartridge", media.CartridgeOptions{Title: "Night Run 2", Art: scene(pixel.Lit, pixel.Magic, pixel.Shade, 26, 3)})
 	})
 }
 
-func demoVinyl(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := mediaState(c)
-	ui.Row(c).Gap(k.D(8)).AlignItems(ui.Center).Children(func() {
-		media.Vinyl(c, "Record", media.VinylOptions{Playing: s.spin})
-		if input.Toggle(c, "PLAY", &s.spin, input.ToggleOptions{}).Changed {
-			log(fmt.Sprintf("record playing %v", s.spin))
-		}
+func demoVinyl(log func(string)) {
+	k := pixel.K()
+	on := ui.NewSignal(false)
+	ui.Row().Style(style.Gap(k.D(8)), style.Align(style.Center)).Children(func() {
+		media.Vinyl("Record", media.VinylOptions{Playing: on.Get})
+		input.Toggle("PLAY", on, input.ToggleOptions{}).OnChange(func() { log(fmt.Sprintf("record playing %v", on.Peek())) })
 	})
 }
 

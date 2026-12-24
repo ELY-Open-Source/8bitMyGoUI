@@ -11,10 +11,8 @@ import (
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type TreasureChestOptions struct{}
-
 // TreasureChest opens in frames when pressed; the item rises out.
-func TreasureChest(text string, it func() data.Item, open *ui.Signal[bool], o TreasureChestOptions) ui.Element {
+func TreasureChest(text string, it func() data.Item, open *ui.Signal[bool]) ui.Element {
 	k, c := pixel.K(), ui.Current()
 	need("TreasureChest", text, "non-nil it", it)
 	need("TreasureChest", text, "non-nil open signal", open)

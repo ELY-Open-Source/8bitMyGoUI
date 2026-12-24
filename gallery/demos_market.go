@@ -2,15 +2,16 @@ package gallery
 
 import (
 	"fmt"
+	"slices"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/data"
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 	"github.com/ELY-Open-Source/8bitMyGoUI/shop"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 var marketEntries = []Entry{
@@ -23,79 +24,61 @@ var marketEntries = []Entry{
 	{450, "VendingMachine", "自动售货机", "shop", "Type a code like B3 and press OK. Credit first, snacks after.", demoVendingMachine},
 }
 
-type marketDemo struct {
-	qty, tier, credit int
-	days              []bool
-	mine              []data.Item
-	trade             shop.Trade
-}
-
-func marketState(c *ui.Context) *marketDemo {
-	return ui.Local(c.Root(), demoKey("market"), func() marketDemo {
-		return marketDemo{qty: 1, tier: -1, credit: 100, days: []bool{true, false, true, false, false, false, false}, mine: []data.Item{{Sprite: icon.Sword, Name: "Sword"}}}
+func demoQuantity(log func(string)) {
+	qty := ui.NewSignal(1)
+	shop.Quantity("Potions", qty, shop.QuantityOptions{Min: 1, Max: pixel.Fixed(9)}).OnChange(func() {
+		log(fmt.Sprintf("%d potions", qty.Peek()))
 	})
 }
 
-func demoQuantity(c *ui.Context, log func(string)) {
-	s := marketState(c)
-	if shop.Quantity(c, "Potions", &s.qty, shop.QuantityOptions{Min: 1, Max: 9}).Changed {
-		log(fmt.Sprintf("%d potions", s.qty))
-	}
-}
-
-func demoPricingTiers(c *ui.Context, log func(string)) {
-	s := marketState(c)
-	if shop.PricingTiers(c, "Plans", [3]shop.Tier{
+func demoPricingTiers(log func(string)) {
+	tier := ui.NewSignal(-1)
+	shop.PricingTiers("Plans", [3]shop.Tier{
 		{Price: 0, Perks: []string{"1 SAVE SLOT", "ADS"}},
 		{Price: 5, Perks: []string{"3 SAVE SLOTS", "NO ADS"}},
 		{Price: 9, Perks: []string{"99 SLOTS", "NO ADS", "A HAT"}},
-	}, &s.tier, shop.PricingTiersOptions{Currency: shop.Gems}).Changed {
-		log([]string{"bronze", "silver", "gold"}[s.tier])
-	}
+	}, tier, shop.PricingTiersOptions{Currency: shop.Gems}).OnChange(func() {
+		log([]string{"bronze", "silver", "gold"}[tier.Peek()])
+	})
 }
 
-func demoCoupon(c *ui.Context, log func(string)) {
-	if shop.Coupon(c, "10% OFF", "UPUPDOWNDOWN", shop.CouponOptions{}).Copied {
-		log("code copied")
-	}
+func demoCoupon(log func(string)) {
+	shop.Coupon("10% OFF", "UPUPDOWNDOWN", shop.CouponOptions{OnCopy: func() { log("code copied") }})
 }
 
-func demoDailyReward(c *ui.Context, log func(string)) {
-	s := marketState(c)
-	if shop.DailyReward(c, "Rewards", 4, s.days, shop.DailyRewardOptions{}).Claimed {
-		log("claimed day 4")
-	}
+func demoDailyReward(log func(string)) {
+	days := ui.NewSignalFunc([]bool{true, false, true, false, false, false, false}, nil)
+	shop.DailyReward("Rewards", 4, days).OnChange(func() { log("claimed day 4") })
 }
 
-func demoBidTicker(c *ui.Context, log func(string)) {
-	now := pixel.K(c).Now()
-	shop.BidTicker(c, "Bids", []shop.Bid{
-		{Bidder: "Aria", Amount: 120, At: now.Add(-9 * time.Minute)},
-		{Bidder: "Brom", Amount: 150, At: now.Add(-6 * time.Minute)},
-		{Bidder: "Cass", Amount: 140, At: now.Add(-40 * time.Second)},
+func demoBidTicker(log func(string)) {
+	now := ui.Current().Now()
+	shop.BidTicker("Bids", []shop.Bid{
+		{ID: "1", Bidder: "Aria", Amount: 120, At: now.Add(-9 * time.Minute)},
+		{ID: "2", Bidder: "Brom", Amount: 150, At: now.Add(-6 * time.Minute)},
+		{ID: "3", Bidder: "Cass", Amount: 140, At: now.Add(-40 * time.Second)},
 	}, shop.BidTickerOptions{})
 }
 
-func demoTradeWindow(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := marketState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		r := shop.TradeWindow(c, "Trade", "Brom", s.mine, []data.Item{{Sprite: icon.Gem, Name: "Gem", Count: 3}}, &s.trade, shop.TradeWindowOptions{})
-		if r.Changed {
-			log(fmt.Sprintf("you %v, Brom %v", s.trade.Mine, s.trade.Theirs))
-		}
-		if r.Traded {
-			log("traded")
-		}
-		ui.Row(c).Gap(k.D(6)).Children(func() {
-			if input.Button(c, "BROM CONFIRMS", input.ButtonOptions{Size: input.Small}).Clicked {
-				s.trade.Theirs = true
+func demoTradeWindow(log func(string)) {
+	k := pixel.K()
+	mine := ui.NewSignalFunc([]data.Item{{Sprite: icon.Sword, Name: "Sword"}}, nil)
+	trade := ui.NewSignal(shop.Trade{})
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		window := shop.TradeWindow("Trade", "Brom", mine, []data.Item{{Sprite: icon.Gem, Name: "Gem", Count: 3}}, trade,
+			shop.TradeWindowOptions{OnTrade: func() { log("traded") }})
+		window.OnChange(func() { log(fmt.Sprintf("you %v, Brom %v", trade.Peek().Mine, trade.Peek().Theirs)) })
+		ui.Row().Style(style.Gap(k.D(6))).Children(func() {
+			input.Button("BROM CONFIRMS", func() {
+				t := trade.Peek()
+				t.Theirs = true
+				trade.Set(t)
 				log("Brom confirms")
-			}
-			if input.Button(c, "ADD POTION", input.ButtonOptions{Size: input.Small}).Clicked {
-				s.mine = append(s.mine, data.Item{Sprite: icon.Potion, Name: "Potion"})
+			}, input.ButtonOptions{Size: input.Small})
+			input.Button("ADD POTION", func() {
+				mine.Set(append(slices.Clone(mine.Peek()), data.Item{Sprite: icon.Potion, Name: "Potion"}))
 				log("you add a potion")
-			}
+			}, input.ButtonOptions{Size: input.Small})
 		})
 	})
 }
@@ -110,16 +93,16 @@ var snacks = func() (out [16]shop.Snack) {
 	return out
 }()
 
-func demoVendingMachine(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := marketState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		if i := shop.VendingMachine(c, "Machine", snacks, &s.credit, shop.VendingMachineOptions{}).Vended; i >= 0 {
-			log(fmt.Sprintf("vended %s, credit %d", snacks[i].Name, s.credit))
-		}
-		if input.Button(c, "INSERT COIN", input.ButtonOptions{Size: input.Small}).Clicked {
-			s.credit += 10
-			log(fmt.Sprintf("credit %d", s.credit))
-		}
+func demoVendingMachine(log func(string)) {
+	k := pixel.K()
+	credit := ui.NewSignal(100)
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		shop.VendingMachine("Machine", pixel.Fixed(snacks), credit, shop.VendingMachineOptions{OnVend: func(i int) {
+			log(fmt.Sprintf("vended %s, credit %d", snacks[i].Name, credit.Peek()))
+		}})
+		input.Button("INSERT COIN", func() {
+			credit.Set(credit.Peek() + 10)
+			log(fmt.Sprintf("credit %d", credit.Peek()))
+		}, input.ButtonOptions{Size: input.Small})
 	})
 }

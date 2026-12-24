@@ -103,6 +103,20 @@ func TestTaskItemTicksAndShowsWho(t *testing.T) {
 	if !task.Peek().Done || changed != 1 {
 		t.Fatalf("clicking the task did not tick it: %d", changed)
 	}
+	// The check follows the task, ticked or not.
+	ticked := func() bool {
+		x, y, _, _ := dots(tt.Find("Slay"))
+		return count(tt, x+1, y+5, 6, 6, pixel.Accent) > 0
+	}
+	if !ticked() {
+		t.Fatal("the ticked task shows no check")
+	}
+	open := task.Peek()
+	open.Done = false
+	uitest.Set(tt, task, open)
+	if ticked() || changed != 1 {
+		t.Fatalf("set open from outside: ticked %v, changed %d", ticked(), changed)
+	}
 	next := task.Peek()
 	next.Assignee, next.Priority, next.Title = "", project.Low, "Rest"
 	uitest.Set(tt, task, next)
@@ -178,6 +192,11 @@ func TestChecklistCountsAndCheers(t *testing.T) {
 	if !tt.HasText("0/2") || tt.HasText("QUEST COMPLETE!") {
 		t.Fatalf("set from outside: %q", tt.Texts())
 	}
+	uitest.MustPanic(t, "project: Checklist has 0 items and 0 marks", func() {
+		view(t, 500, 300, func() {
+			project.Checklist("P", []input.Option{}, ui.NewSignalFunc([]string(nil), nil), project.ChecklistOptions{})
+		})
+	})
 	uitest.MustPanic(t, `project: Checklist "P" duplicate key A (keys must be unique)`, func() {
 		view(t, 500, 300, func() {
 			project.Checklist("P", opts("A", "A"), done, project.ChecklistOptions{})
@@ -241,6 +260,11 @@ func TestLabelPickerTogglesSlots(t *testing.T) {
 	if !checked() {
 		t.Fatal("BUG set from outside shows no check")
 	}
+	uitest.MustPanic(t, "project: LabelPicker has 0 labels and 0 marks", func() {
+		view(t, 600, 200, func() {
+			project.LabelPicker("L", []project.Label{}, ui.NewSignalFunc([]string(nil), nil), project.LabelPickerOptions{})
+		})
+	})
 	uitest.MustPanic(t, "project: LabelPicker has a label with no name", func() {
 		view(t, 600, 200, func() {
 			project.LabelPicker("L", []project.Label{{}}, on, project.LabelPickerOptions{})
@@ -256,8 +280,6 @@ func TestPickersIgnoreKeysAsTheyTurnOff(t *testing.T) {
 		})
 		tt.Key(0, ui.KeyTab)
 		tt.Key(0, ui.KeyRight)
-		who.Set("")
-		tt.Frame()
 		// Space, sent while on, lands as the picker turns off.
 		if inert {
 			tt.Inert.Set(true)

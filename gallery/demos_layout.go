@@ -3,6 +3,7 @@ package gallery
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/display"
@@ -37,288 +38,285 @@ var layoutEntries = []Entry{
 
 var monsters = []string{"Slime", "Bat", "Goblin", "Mimic", "Ghost", "Golem", "Drake", "Imp"}
 
-func demoScreen(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	on := ui.Local(c.Root(), demoKey("screen"), func() bool { return true })
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		ui.Box(c).FillWidth().Height(k.D(96)).Children(func() {
-			layout.Screen(c, layout.ScreenOptions{Vignette: *on, Padding: 12}, func() {
-				pixel.Text(c, "A NEW SAVE FILE", pixel.TextOptions{})
-				pixel.Text(c, "Day 1. The cartridge starts.", pixel.TextOptions{Slot: pixel.Faint})
+// fill takes the whole of its parent.
+var fill = s.Size(s.Fill, s.Fill)
+
+// painted is a box drawn on the dot grid.
+func painted(k pixel.Kit, draw func(g pixel.Canvas)) ui.Element {
+	el := ui.Box()
+	pixel.Paint(k, el, draw, nil)
+	return el
+}
+
+func demoScreen(log func(string)) {
+	k := pixel.K()
+	on := ui.NewSignal(true)
+	ui.Column().Style(s.Gap(k.D(6))).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(k.D(96))).Children(func() {
+			layout.Screen(layout.ScreenOptions{Vignette: on.Get, Padding: 12}, func() {
+				pixel.Text("A NEW SAVE FILE", pixel.TextOptions{})
+				pixel.Text("Day 1. The cartridge starts.", pixel.TextOptions{Slot: pixel.Faint})
 			})
 		})
-		if input.Button(c, "VIGNETTE", input.ButtonOptions{}).Clicked {
-			*on = !*on
-			log(fmt.Sprintf("vignette %v", *on))
-		}
+		input.Button("VIGNETTE", func() {
+			on.Set(!on.Peek())
+			log(fmt.Sprintf("vignette %v", on.Peek()))
+		}, input.ButtonOptions{})
 	})
 }
 
-func demoWindow(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(8)).AlignItems(ui.Start).Children(func() {
-		layout.Window(c, layout.WindowOptions{Title: "ITEMS"}, func() {
-			for _, s := range []string{"Potion x3", "Ether  x1", "Key    x2"} {
-				pixel.Text(c, s, pixel.TextOptions{})
+func demoWindow(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(8)), s.Align(s.Start)).Children(func() {
+		layout.Window(layout.WindowOptions{Title: pixel.Fixed("ITEMS")}, func() {
+			for _, line := range []string{"Potion x3", "Ether  x1", "Key    x2"} {
+				pixel.Text(line, pixel.TextOptions{})
 			}
 		})
-		layout.Window(c, layout.WindowOptions{}, func() {
-			pixel.Text(c, "HP 32/40", pixel.TextOptions{})
-			pixel.Text(c, "MP 12/18", pixel.TextOptions{})
+		layout.Window(layout.WindowOptions{}, func() {
+			pixel.Text("HP 32/40", pixel.TextOptions{})
+			pixel.Text("MP 12/18", pixel.TextOptions{})
 		})
 	})
 }
 
-func demoPanel(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Wrap().Gap(k.D(6)).Children(func() {
+func demoPanel(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Wrap(true), s.Gap(k.D(6))).Children(func() {
 		for i, name := range []string{"RAISED", "SUNKEN", "FLAT", "DOUBLE", "WINDOW", "NOTCHED"} {
-			layout.Panel(c, layout.PanelOptions{Style: pixel.FrameStyle(i)}, func() { pixel.Text(c, name, pixel.TextOptions{}) })
+			layout.Panel(layout.PanelOptions{Style: pixel.FrameStyle(i)}, func() { pixel.Text(name, pixel.TextOptions{}) })
 		}
 	})
 }
 
-func demoCard(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Box(c).Width(k.D(200)).Children(func() {
-		layout.Card(c, layout.CardOptions{Title: "QUEST", Icon: icon.Scroll, Footer: func() {
-			if input.Button(c, "ACCEPT", input.ButtonOptions{}).Clicked {
-				log("quest accepted")
-			}
-			if input.Button(c, "LATER", input.ButtonOptions{}).Clicked {
-				log("quest saved for later")
-			}
+func demoCard(log func(string)) {
+	k := pixel.K()
+	ui.Box().Style(s.Width(k.D(200))).Children(func() {
+		layout.Card(layout.CardOptions{Title: pixel.Fixed("QUEST"), Icon: icon.Scroll, Footer: func() {
+			input.Button("ACCEPT", func() { log("quest accepted") }, input.ButtonOptions{})
+			input.Button("LATER", func() { log("quest saved for later") }, input.ButtonOptions{})
 		}}, func() {
-			pixel.Text(c, "Find the lost cartridge.", pixel.TextOptions{})
-			pixel.Text(c, "Reward: 300 G", pixel.TextOptions{Slot: pixel.Faint})
+			pixel.Text("Find the lost cartridge.", pixel.TextOptions{})
+			pixel.Text("Reward: 300 G", pixel.TextOptions{Slot: pixel.Faint})
 		})
 	})
 }
 
-func demoSection(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Box(c).Width(k.D(220)).Children(func() {
-		layout.Section(c, "Sound", layout.SectionOptions{}, func() {
-			pixel.Text(c, "Music   8", pixel.TextOptions{})
-			pixel.Text(c, "Effects 5", pixel.TextOptions{})
+func demoSection(log func(string)) {
+	k := pixel.K()
+	ui.Box().Style(s.Width(k.D(220))).Children(func() {
+		layout.Section("Sound", layout.SectionOptions{}, func() {
+			pixel.Text("Music   8", pixel.TextOptions{})
+			pixel.Text("Effects 5", pixel.TextOptions{})
 		})
 	})
 }
 
-func demoDivider(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
+func demoDivider(log func(string)) {
+	k := pixel.K()
 	names := []string{"SOLID", "DOTTED", "DASHED", "DOUBLE", "ORNAMENT"}
-	ui.Row(c).Gap(k.D(12)).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Grow(1).Gap(k.D(4)).Children(func() {
+	ui.Row().Style(s.Gap(k.D(12)), s.Align(s.Stretch)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Gap(k.D(4))).Children(func() {
 			for i, n := range names {
-				pixel.Text(c, n, pixel.TextOptions{Slot: pixel.Faint})
-				layout.Divider(c, layout.DividerOptions{Style: layout.DividerStyle(i)})
+				pixel.Text(n, pixel.TextOptions{Slot: pixel.Faint})
+				layout.Divider(layout.DividerOptions{Style: layout.DividerStyle(i)})
 			}
 		})
 		for i := range names {
-			layout.Divider(c, layout.DividerOptions{Vertical: true, Style: layout.DividerStyle(i), Slot: pixel.Accent})
+			layout.Divider(layout.DividerOptions{Vertical: true, Style: layout.DividerStyle(i), Slot: pixel.Accent})
 		}
 	})
 }
 
-func demoScrollArea(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := ui.Local(c.Root(), demoKey("scroll"), func() ui.ScrollState { return ui.ScrollState{} })
-	ui.Column(c).Gap(k.D(4)).Children(func() {
-		r := layout.ScrollArea(c, s, layout.ScrollAreaOptions{Label: "Bestiary"}, func() {
+func demoScrollArea(log func(string)) {
+	k := pixel.K()
+	at := ui.NewScrollState()
+	ui.Column().Style(s.Gap(k.D(4))).Children(func() {
+		layout.ScrollArea(at, layout.ScrollAreaOptions{Label: "Bestiary"}, func() {
 			for i := range 40 {
-				pixel.Text(c, fmt.Sprintf("No.%03d %s", i+1, monsters[i%len(monsters)]), pixel.TextOptions{})
+				pixel.Text(fmt.Sprintf("No.%03d %s", i+1, monsters[i%len(monsters)]), pixel.TextOptions{})
 			}
+		}).Style(s.Width(k.D(200)), s.Height(k.D(112)))
+		first := true
+		ui.Watch(at.Y, func(y, _ float32) {
+			if !first {
+				log(fmt.Sprintf("scrolled to %d dots", int(y/k.Dot())))
+			}
+			first = false
 		})
-		r.Element.Size(k.D(200), k.D(112))
-		if r.Changed {
-			log(fmt.Sprintf("scrolled to %d dots", int(s.Y/k.Dot())))
-		}
-		pixel.Text(c, fmt.Sprintf("Y %d of %d dots", int(s.Y/k.Dot()), int(s.MaxY/k.Dot())), pixel.TextOptions{Slot: pixel.Faint})
+		pixel.Text(func() string { return fmt.Sprintf("Y %d of %d dots", int(at.Y()/k.Dot()), int(at.MaxY()/k.Dot())) }, pixel.TextOptions{Slot: pixel.Faint})
 	})
 }
 
-func demoSplit(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	size := ui.Local(c.Root(), demoKey("split"), func() int { return 120 })
+func demoSplit(log func(string)) {
+	k := pixel.K()
+	size := ui.NewSignal(120)
 	pane := func(name string) func() {
 		return func() {
-			layout.Panel(c, layout.PanelOptions{Style: pixel.Sunken, Fill: pixel.Well}, func() { pixel.Text(c, name, pixel.TextOptions{}) }).Fill()
+			layout.Panel(layout.PanelOptions{Style: pixel.Sunken, Fill: pixel.Well}, func() { pixel.Text(name, pixel.TextOptions{}) }).Style(fill)
 		}
 	}
-	ui.Box(c).FillWidth().Height(k.D(96)).Children(func() {
-		r := layout.Split(c, size, layout.SplitOptions{Label: "Map and log"}, pane("MAP"), pane("LOG"))
-		r.Element.Fill()
-		if r.Changed {
-			log(fmt.Sprintf("split %d dots", *size))
-		}
+	ui.Box().Style(s.Width(s.Fill), s.Height(k.D(96))).Children(func() {
+		root := layout.Split(size, layout.SplitOptions{Label: "Map and log"}, pane("MAP"), pane("LOG")).Style(fill)
+		root.OnChange(func() { log(fmt.Sprintf("split %d dots", size.Peek())) })
 	})
 }
 
-func demoGrid(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
+func demoGrid(log func(string)) {
+	k := pixel.K()
 	items := []*pixel.Sprite{icon.Sword, icon.Shield, icon.Potion, icon.Gem, icon.Key, icon.Coin}
-	ui.Row(c).Gap(k.D(12)).AlignItems(ui.Start).Children(func() {
+	self := func(sp *pixel.Sprite) *pixel.Sprite { return sp }
+	ui.Row().Style(s.Gap(k.D(12)), s.Align(s.Start)).Children(func() {
 		for _, lines := range []layout.GridLines{layout.SolidLines, layout.DottedLines} {
-			layout.Grid(c, len(items), layout.GridOptions{Columns: 3, Lines: lines}, func(i int) {
-				display.Icon(c, items[i], display.IconOptions{Scale: 2})
+			layout.Grid(items, self, layout.GridOptions{Columns: pixel.Fixed(3), Lines: lines}, func(sp *pixel.Sprite) {
+				display.Icon(sp, display.IconOptions{Scale: 2})
 			})
 		}
 	})
 }
 
-func demoTiles(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
+func demoTiles(log func(string)) {
+	k := pixel.K()
 	items := []*pixel.Sprite{icon.Sun, icon.Moon, icon.Cloud, icon.Snowflake, icon.Leaf, icon.Flower, icon.Flame, icon.Drop, icon.Bolt, icon.Star}
-	layout.Tiles(c, len(items), layout.TilesOptions{W: 28}, func(i int) {
-		ui.Box(c).Fill().Center().Draw(func(p *ui.Painter, r ui.Rect) {
-			k.Canvas(p, r).Frame(0, 0, 28, 28, pixel.Raised, pixel.Face)
-		}).Children(func() { display.Icon(c, items[i], display.IconOptions{}) })
-	}).Width(k.D(160))
+	self := func(sp *pixel.Sprite) *pixel.Sprite { return sp }
+	layout.Tiles(items, self, layout.TilesOptions{W: 28}, func(sp *pixel.Sprite) {
+		painted(k, func(g pixel.Canvas) { g.Frame(0, 0, 28, 28, pixel.Raised, pixel.Face) }).
+			Style(fill, s.Align(s.Center), s.Justify(s.Center)).Children(func() { display.Icon(sp, display.IconOptions{}) })
+	}).Style(s.Width(k.D(160)))
 }
 
-func demoMasonry(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	heights := []int{40, 24, 56, 32, 24, 48, 32, 40}
+func demoMasonry(log func(string)) {
+	k := pixel.K()
+	type brick struct{ n, h int }
+	var bricks []brick
+	for i, h := range []int{40, 24, 56, 32, 24, 48, 32, 40} {
+		bricks = append(bricks, brick{i + 1, h})
+	}
 	slots := []pixel.Slot{pixel.Accent, pixel.Good, pixel.Info, pixel.Warn, pixel.Magic}
-	layout.Masonry(c, heights, layout.MasonryOptions{}, func(i int) {
-		ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
-			g.Frame(0, 0, g.W, g.H, pixel.Flat, slots[i%len(slots)])
-			g.Micro(3, 3, fmt.Sprint(i+1), pixel.Ink, 1)
-		})
-	}).Width(k.D(180))
+	layout.Masonry(bricks, func(b brick) int { return b.n }, func(b brick) int { return b.h }, layout.MasonryOptions{}, func(b brick) {
+		painted(k, func(g pixel.Canvas) {
+			g.Frame(0, 0, g.W, g.H, pixel.Flat, slots[(b.n-1)%len(slots)])
+			g.Micro(3, 3, fmt.Sprint(b.n), pixel.Ink, 1)
+		}).Style(fill)
+	}).Style(s.Width(k.D(180)))
 }
 
-func demoAspectBox(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Box(c).Width(k.D(160)).Children(func() {
-		layout.AspectBox(c, layout.AspectBoxOptions{W: 16, H: 9}, func() {
-			ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
-				g := k.Canvas(p, r)
+func demoAspectBox(log func(string)) {
+	k := pixel.K()
+	ui.Box().Style(s.Width(k.D(160))).Children(func() {
+		layout.AspectBox(layout.AspectBoxOptions{W: 16, H: 9}, func() {
+			painted(k, func(g pixel.Canvas) {
 				for i := range 17 {
 					g.Dither(0, i*g.H/17, g.W, g.H/17+1, pixel.Back, pixel.Info, i)
 				}
 				g.Text(4, 2, fmt.Sprintf("16:9  %d×%d", g.W, g.H), pixel.Ink, 1)
-			})
+			}).Style(fill)
 		})
 	})
 }
 
-func demoLayers(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	layout.Layers(c, layout.LayersOptions{}, func() {
-		ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
-			g.Dither(0, 0, g.W, g.H, pixel.Well, pixel.Info, 6)
-		})
+func demoLayers(log func(string)) {
+	k := pixel.K()
+	layout.Layers(layout.LayersOptions{}, func() {
+		painted(k, func(g pixel.Canvas) { g.Dither(0, 0, g.W, g.H, pixel.Well, pixel.Info, 6) }).Style(fill)
 	}, func() {
-		ui.Box(c).Fill().Center().Children(func() { display.Icon(c, icon.Chest, display.IconOptions{Scale: 3}) })
+		ui.Box().Style(fill, s.Align(s.Center), s.Justify(s.Center)).Children(func() { display.Icon(icon.Chest, display.IconOptions{Scale: 3}) })
 	}, func() {
-		ui.Box(c).Padding(k.D(3)).Children(func() { pixel.Text(c, "LAYER 3", pixel.TextOptions{}) })
-	}).Size(k.D(120), k.D(64))
+		ui.Box().Style(s.Padding(k.D(3))).Children(func() { pixel.Text("LAYER 3", pixel.TextOptions{}) })
+	}).Style(s.Width(k.D(120)), s.Height(k.D(64)))
 }
 
-func demoViewport(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Box(c).FillWidth().Height(k.D(100)).Children(func() {
-		layout.Viewport(c, layout.ViewportOptions{W: 64, H: 40}, func() {
-			kv := pixel.K(c)
-			ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
-				g := kv.Canvas(p, r)
+func demoViewport(log func(string)) {
+	k := pixel.K()
+	ui.Box().Style(s.Width(s.Fill), s.Height(k.D(100))).Children(func() {
+		layout.Viewport(layout.ViewportOptions{W: 64, H: 40}, func() {
+			painted(pixel.K(), func(g pixel.Canvas) {
 				g.Rect(0, 0, g.W, g.H, pixel.Info)
 				g.Rect(0, 30, g.W, 10, pixel.Good)
 				g.Disc(50, 10, 5, pixel.Warn)
 				g.Micro(3, 3, "64X40", pixel.Ink, 1)
-			})
+			}).Style(fill)
 		})
 	})
 }
 
-func demoTitleBar(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Box(c).Width(k.D(220)).Children(func() {
-		r := layout.TitleBar(c, "Untitled", layout.TitleBarOptions{})
-		if r.Close {
-			log("close")
-		}
-		if r.Minimize {
-			log("minimize")
-		}
-	})
-}
-
-func demoStatusBar(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Box(c).Width(k.D(260)).Children(func() {
-		layout.StatusBar(c, []string{"Ready", "Ln 1, Col 1", "UTF-8"}, layout.StatusBarOptions{})
-	})
-}
-
-func demoResizable(c *ui.Context, log func(string)) {
-	w := ui.Local(c.Root(), demoKey("resize-w"), func() int { return 120 })
-	h := ui.Local(c.Root(), demoKey("resize-h"), func() int { return 56 })
-	r := layout.Resizable(c, w, h, layout.ResizableOptions{MinW: 48, MinH: 32, MaxW: 240, MaxH: 120}, func() {
-		layout.Panel(c, layout.PanelOptions{Style: pixel.Sunken, Fill: pixel.Well}, func() {
-			pixel.Text(c, fmt.Sprintf("%d×%d", *w, *h), pixel.TextOptions{})
-		}).Fill()
-	})
-	if r.Changed {
-		log(fmt.Sprintf("size %d×%d", *w, *h))
-	}
-}
-
-func demoHandheld(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	at := ui.Local(c.Root(), demoKey("handheld"), func() [2]int { return [2]int{36, 20} })
-	r := layout.Handheld(c, layout.HandheldOptions{ScreenW: 80, ScreenH: 56, Brand: "8BIT POCKET", Label: "Pocket console"}, func() {
-		ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
-			g.Rect(0, 0, g.W, g.H, pixel.Well)
-			g.Sprite(at[0], at[1], slime, g.Step(4)/2, pixel.Ink, 1)
+func demoTitleBar(log func(string)) {
+	k := pixel.K()
+	ui.Box().Style(s.Width(k.D(220))).Children(func() {
+		layout.TitleBar("Untitled", layout.TitleBarOptions{
+			OnClose:    func() { log("close") },
+			OnMinimize: func() { log("minimize") },
 		})
 	})
+}
+
+func demoStatusBar(log func(string)) {
+	k := pixel.K()
+	ui.Box().Style(s.Width(k.D(260))).Children(func() {
+		layout.StatusBar([]layout.Segment{{ID: "state", Text: "Ready"}, {ID: "place", Text: "Ln 1, Col 1"}, {ID: "encoding", Text: "UTF-8"}}, layout.StatusBarOptions{})
+	})
+}
+
+func demoResizable(log func(string)) {
+	w, h := ui.NewSignal(120), ui.NewSignal(56)
+	root := layout.Resizable(w, h, layout.ResizableOptions{MinW: 48, MinH: 32, MaxW: 240, MaxH: 120}, func() {
+		layout.Panel(layout.PanelOptions{Style: pixel.Sunken, Fill: pixel.Well}, func() {
+			pixel.Text(func() string { return fmt.Sprintf("%d×%d", w.Get(), h.Get()) }, pixel.TextOptions{})
+		}).Style(fill)
+	})
+	root.OnChange(func() { log(fmt.Sprintf("size %d×%d", w.Peek(), h.Peek())) })
+}
+
+func demoHandheld(log func(string)) {
+	k := pixel.K()
+	at := ui.NewSignal([2]int{36, 20})
 	moves := map[string][2]int{"up": {0, -4}, "down": {0, 4}, "left": {-4, 0}, "right": {4, 0}}
-	for name, on := range map[string]bool{"up": r.Up, "down": r.Down, "left": r.Left, "right": r.Right} {
-		if on {
-			at[0] = max(0, min(at[0]+moves[name][0], 80-slime.W))
-			at[1] = max(0, min(at[1]+moves[name][1], 56-slime.H))
-			log(name)
+	press := func(button string) {
+		switch button {
+		case "a":
+			log("A: jump")
+		case "b":
+			log("B: run")
+		default:
+			v := at.Peek()
+			v[0] = max(0, min(v[0]+moves[button][0], 80-slime.W))
+			v[1] = max(0, min(v[1]+moves[button][1], 56-slime.H))
+			at.Set(v)
+			log(button)
 		}
 	}
-	if r.A {
-		log("A: jump")
-	}
-	if r.B {
-		log("B: run")
-	}
+	layout.Handheld(layout.HandheldOptions{ScreenW: 80, ScreenH: 56, Brand: "8BIT POCKET", Label: "Pocket console", OnPress: press}, func() {
+		pixel.Paint(k, ui.Box().Style(fill), func(g pixel.Canvas) {
+			v := at.Peek()
+			g.Rect(0, 0, g.W, g.H, pixel.Well)
+			g.Sprite(v[0], v[1], slime, g.Step(4)/2, pixel.Ink, 1)
+		}, func() { at.Get() })
+	})
 }
 
-func demoCRTFrame(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	layout.CRTFrame(c, layout.CRTFrameOptions{Brand: "8BIT CRT"}, func() {
-		ui.Column(c).Size(k.D(180), k.D(72)).Padding(k.D(4)).Children(func() {
-			pixel.Text(c, "READY.", pixel.TextOptions{Slot: pixel.Good})
-			pixel.Text(c, "10 PRINT \"HI\"", pixel.TextOptions{Slot: pixel.Good})
+func demoCRTFrame(log func(string)) {
+	k := pixel.K()
+	layout.CRTFrame(layout.CRTFrameOptions{Brand: "8BIT CRT"}, func() {
+		ui.Column().Style(s.Width(k.D(180)), s.Height(k.D(72)), s.Padding(k.D(4))).Children(func() {
+			pixel.Text("READY.", pixel.TextOptions{Slot: pixel.Good})
+			pixel.Text("10 PRINT \"HI\"", pixel.TextOptions{Slot: pixel.Good})
 		})
-	}).AlignSelf(ui.Start)
+	}).Style(s.AlignSelf(s.Start))
 }
 
-func demoAppFrame(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Box(c).FillWidth().Height(k.D(150)).Children(func() {
-		layout.AppFrame(c, layout.AppFrameOptions{SidebarWidth: 72}, func() {
-			pixel.Text(c, "8BIT MAIL", pixel.TextOptions{})
+func demoAppFrame(log func(string)) {
+	k := pixel.K()
+	ui.Box().Style(s.Width(s.Fill), s.Height(k.D(150))).Children(func() {
+		layout.AppFrame(layout.AppFrameOptions{SidebarWidth: 72}, func() {
+			pixel.Text("8BIT MAIL", pixel.TextOptions{})
 		}, func() {
-			for _, s := range []string{"Inbox", "Sent", "Spam"} {
-				if input.Button(c, s, input.ButtonOptions{}).Clicked {
-					log("open " + s)
-				}
+			for _, box := range []string{"Inbox", "Sent", "Spam"} {
+				input.Button(box, func() { log("open " + box) }, input.ButtonOptions{})
 			}
 		}, func() {
-			pixel.Text(c, "No new mail. Go outside.", pixel.TextOptions{})
+			pixel.Text("No new mail. Go outside.", pixel.TextOptions{})
 		}, func() {
-			pixel.Text(c, "3 folders", pixel.TextOptions{Slot: pixel.Faint})
+			pixel.Text("3 folders", pixel.TextOptions{Slot: pixel.Faint})
 		})
 	})
 }

@@ -2,8 +2,10 @@ package gallery
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -26,164 +28,170 @@ var popupEntries = []Entry{
 	{195, "TitleCard", "关卡标题", "overlay", "WORLD 1-1 dithers in, waits, and dithers out.", demoTitleCard},
 }
 
-func demoChoicePrompt(c *ui.Context, log func(string)) {
-	s := overlayState(c)
-	choices := []string{"Fight", "Talk", "Flee"}
-	if input.Button(c, "A SLIME APPEARS", input.ButtonOptions{}).Clicked {
-		s.choice = true
-		log("open")
-	}
-	r := overlay.ChoicePrompt(c, "A wild slime blocks the road. It wobbles.", choices, &s.choice, overlay.ChoicePromptOptions{})
-	if r.Chosen >= 0 {
-		log(choices[r.Chosen])
-	}
-	if r.Canceled {
-		log("stared at the slime")
-	}
+func demoChoicePrompt(log func(string)) {
+	open := ui.NewSignal(false)
+	choices := []overlay.Action{{ID: "fight", Label: "Fight"}, {ID: "talk", Label: "Talk"}, {ID: "flee", Label: "Flee"}}
+	opener("A SLIME APPEARS", open, log, input.ButtonOptions{})
+	overlay.ChoicePrompt("A wild slime blocks the road. It wobbles.", choices, open, overlay.ChoicePromptOptions{
+		OnAction: func(id string) { log(actionLabel(choices, id)) },
+		OnClose:  func() { log("stared at the slime") },
+	})
 }
 
-func demoCoachmark(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := overlayState(c)
+func demoCoachmark(log func(string)) {
+	k := pixel.K()
+	step := ui.NewSignal(1)
 	tips := []string{"Your bag. Potions live here.", "The map. You are the red dot.", "Save often. Slimes are tricky."}
 	var targets [3]ui.Element
-	ui.Row(c).Gap(k.D(6)).Children(func() {
+	ui.Row().Style(s.Gap(k.D(6))).Children(func() {
 		for i, b := range []struct {
 			art  *pixel.Sprite
 			name string
 		}{{icon.Chest, "Bag"}, {icon.Map, "Map"}, {icon.Save, "Save"}} {
-			targets[i] = input.Button(c, b.name, input.ButtonOptions{Icon: b.art}).Element
+			targets[i] = input.Button(b.name, func() {}, input.ButtonOptions{Icon: pixel.Fixed(b.art)})
 		}
 	})
-	if s.step > len(tips) {
-		if input.Button(c, "TOUR AGAIN", input.ButtonOptions{Size: input.Small}).Clicked {
-			s.step = 1
-			log("tour again")
+	pixel.DynamicOn(step.Get, func(at int) {
+		if at > len(tips) {
+			input.Button("TOUR AGAIN", func() {
+				step.Set(1)
+				log("tour again")
+			}, input.ButtonOptions{Size: input.Small})
+			return
 		}
-		return
-	}
-	if overlay.Coachmark(c, targets[s.step-1], tips[s.step-1], s.step, len(tips), overlay.CoachmarkOptions{}).Next {
-		s.step++
-		log(fmt.Sprintf("step %d", s.step))
-	}
+		overlay.Coachmark(targets[at-1], tips[at-1], pixel.Fixed(at), pixel.Fixed(len(tips)), func() {
+			step.Set(at + 1)
+			log(fmt.Sprintf("step %d", at+1))
+		})
+	})
 }
 
-func demoSpotlight(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := overlayState(c)
+func demoSpotlight(log func(string)) {
+	k := pixel.K()
+	spot := ui.NewSignal(false)
 	var shop ui.Element
-	ui.Row(c).Gap(k.D(6)).Children(func() {
-		input.Button(c, "INN", input.ButtonOptions{})
-		shop = input.Button(c, "SHOP", input.ButtonOptions{Icon: icon.Cart}).Element
-		input.Button(c, "GUILD", input.ButtonOptions{})
+	ui.Row().Style(s.Gap(k.D(6))).Children(func() {
+		input.Button("INN", func() {}, input.ButtonOptions{})
+		shop = input.Button("SHOP", func() {}, input.ButtonOptions{Icon: pixel.Fixed(icon.Cart)})
+		input.Button("GUILD", func() {}, input.ButtonOptions{})
 	})
-	if input.Toggle(c, "SPOTLIGHT", &s.spot, input.ToggleOptions{Size: input.Small}).Changed {
-		log(fmt.Sprintf("spotlight %v", s.spot))
-	}
-	if s.spot {
-		overlay.Spotlight(c, shop, "Potions are on sale!", overlay.SpotlightOptions{})
-	}
+	input.Toggle("SPOTLIGHT", spot, input.ToggleOptions{Size: input.Small}).OnChange(func() {
+		log(fmt.Sprintf("spotlight %v", spot.Peek()))
+	})
+	pixel.Show(spot, func() {
+		overlay.Spotlight(shop, "Potions are on sale!", overlay.SpotlightOptions{})
+	})
 }
 
-func demoNotification(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := overlayState(c)
-	ui.Row(c).Gap(k.D(4)).Children(func() {
-		if input.Button(c, "NEW MAIL", input.ButtonOptions{Size: input.Small}).Clicked {
-			s.notes = append(s.notes, overlay.Notification{Icon: icon.Mail, Title: "Letter from Mom", Text: "Eat your vegetables."})
+func demoNotification(log func(string)) {
+	k := pixel.K()
+	notes, sent := listSignal[overlay.Notification](), 0
+	add := func(n overlay.Notification) {
+		sent++
+		n.ID = fmt.Sprint(sent)
+		notes.Set(append(slices.Clip(notes.Peek()), n))
+	}
+	ui.Row().Style(s.Gap(k.D(4))).Children(func() {
+		input.Button("NEW MAIL", func() {
+			add(overlay.Notification{Icon: icon.Mail, Title: "Letter from Mom", Text: "Eat your vegetables."})
 			log("mail")
-		}
-		if input.Button(c, "LEVEL UP", input.ButtonOptions{Size: input.Small}).Clicked {
-			s.notes = append(s.notes, overlay.Notification{Icon: icon.Star, Title: "Level 8!", Text: "STR +2, LUCK +1.", For: 8 * time.Second})
+		}, input.ButtonOptions{Size: input.Small})
+		input.Button("LEVEL UP", func() {
+			add(overlay.Notification{Icon: icon.Star, Title: "Level 8!", Text: "STR +2, LUCK +1.", For: 8 * time.Second})
 			log("level up")
+		}, input.ButtonOptions{Size: input.Small})
+	})
+	overlay.Notifications(notes, overlay.NotificationsOptions{OnDismiss: func(n overlay.Notification) { log("dismissed " + n.Title) }})
+}
+
+func demoPopconfirm(log func(string)) {
+	overlay.Popconfirm("SELL CROWN", "Sell it for 5 gold?", func() { log("sold. what a deal.") },
+		overlay.PopconfirmOptions{OnCancel: func() { log("kept the crown") }})
+}
+
+func demoPauseMenu(log func(string)) {
+	paused := ui.NewSignal(false)
+	opener("PAUSE", paused, log, input.ButtonOptions{Icon: pixel.Fixed(icon.Pause)})
+	overlay.PauseMenu(paused, overlay.PauseMenuOptions{OnAction: func(id string) { log(id) }})
+}
+
+func demoPromptDialog(log func(string)) {
+	k := pixel.K()
+	name, open := ui.NewSignal(""), ui.NewSignal(false)
+	ui.Row().Style(s.Gap(k.D(6)), s.Align(s.Center)).Children(func() {
+		opener("NEW GAME", open, log, input.ButtonOptions{})
+		pixel.Show(func() bool { return name.Get() != "" }, func() {
+			pixel.Text(func() string { return "Hero: " + name.Get() }, pixel.TextOptions{})
+		})
+	})
+	canceled := func() { log("canceled") }
+	overlay.PromptDialog("ENTER YOUR NAME", name, open, overlay.PromptDialogOptions{Placeholder: "LINK", MaxLength: 8,
+		OnAction: func(id string) {
+			if id == "ok" {
+				log("named " + name.Peek())
+			} else {
+				canceled()
+			}
+		},
+		OnClose: canceled,
+	})
+}
+
+func demoProgressDialog(log func(string)) {
+	saving, since := ui.NewSignal(false), ui.NewSignal(time.Time{})
+	c := ui.Current()
+	// The pretend save takes three seconds, ten frames each.
+	const frame = time.Second / 10
+	frames := func(now time.Time) int { return int(max(0, min(now.Sub(since.Peek())/frame, 30))) }
+	now := pixel.At(func(now time.Time) time.Time {
+		if !saving.Get() {
+			return time.Time{}
+		}
+		return since.Get().Add(time.Duration(frames(now)+1) * frame)
+	})
+	done := ui.NewMemo(func() int {
+		t := now.Get()
+		since.Get()
+		if !saving.Get() {
+			return 0
+		}
+		return frames(t)
+	})
+	ui.Watch(done.Get, func(v, _ int) {
+		if v == 30 {
+			saving.Set(false)
+			log("saved")
 		}
 	})
-	if r := overlay.Notifications(c, &s.notes, overlay.NotificationsOptions{}); r.Dismissed != nil {
-		log("dismissed " + r.Dismissed.Title)
-	}
-}
-
-func demoPopconfirm(c *ui.Context, log func(string)) {
-	r := overlay.Popconfirm(c, "SELL CROWN", "Sell it for 5 gold?", overlay.PopconfirmOptions{})
-	if r.Confirmed {
-		log("sold. what a deal.")
-	}
-	if r.Canceled {
-		log("kept the crown")
-	}
-}
-
-func demoPauseMenu(c *ui.Context, log func(string)) {
-	s := overlayState(c)
-	if input.Button(c, "PAUSE", input.ButtonOptions{Icon: icon.Pause}).Clicked {
-		s.pause = true
-		log("open")
-	}
-	if r := overlay.PauseMenu(c, &s.pause, overlay.PauseMenuOptions{}); r.Chosen >= 0 {
-		log([]string{"resume", "options", "quit"}[r.Chosen])
-	}
-}
-
-func demoPromptDialog(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := overlayState(c)
-	ui.Row(c).Gap(k.D(6)).AlignItems(ui.Center).Children(func() {
-		if input.Button(c, "NEW GAME", input.ButtonOptions{}).Clicked {
-			s.prompt = true
-			log("open")
-		}
-		if s.name != "" {
-			pixel.Text(c, "Hero: "+s.name, pixel.TextOptions{})
-		}
-	})
-	r := overlay.PromptDialog(c, "ENTER YOUR NAME", &s.name, &s.prompt, overlay.PromptDialogOptions{Placeholder: "LINK", MaxLength: 8})
-	if r.Submitted {
-		log("named " + s.name)
-	}
-	if r.Canceled {
-		log("canceled")
-	}
-}
-
-func demoProgressDialog(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := overlayState(c)
-	if input.Button(c, "SAVE", input.ButtonOptions{Icon: icon.Save}).Clicked {
-		s.saving, s.since = true, k.Now()
+	input.Button("SAVE", func() {
+		since.Set(c.Now())
+		saving.Set(true)
 		log("saving")
-	}
-	// The pretend save takes three seconds.
-	done := 0
-	if s.saving {
-		done = k.Since(c, s.since, 10, 30)
-	}
-	if done == 30 {
-		s.saving = false
-		log("saved")
-	}
-	if overlay.ProgressDialog(c, "Saving", float64(done)/30, &s.saving, overlay.ProgressDialogOptions{}).Canceled {
-		log(fmt.Sprintf("canceled at %d%%", done*100/30))
-	}
+	}, input.ButtonOptions{Icon: pixel.Fixed(icon.Save)})
+	canceled := func() { log(fmt.Sprintf("canceled at %d%%", frames(c.Now())*100/30)) }
+	overlay.ProgressDialog("Saving", func() float64 { return float64(done.Get()) / 30 }, saving, overlay.ProgressDialogOptions{
+		OnAction: func(string) { canceled() },
+		OnClose:  canceled,
+	})
 }
 
-func demoKeyHints(c *ui.Context, log func(string)) {
-	overlay.KeyHints(c, []overlay.KeyHint{{Key: "A", Action: "CONFIRM"}, {Key: "B", Action: "BACK"}, {Key: "START", Action: "MENU"}}, overlay.KeyHintsOptions{})
+func demoKeyHints(log func(string)) {
+	overlay.KeyHints([]overlay.KeyHint{{ID: "a", Key: "A", Action: "CONFIRM"}, {ID: "b", Key: "B", Action: "BACK"}, {ID: "start", Key: "START", Action: "MENU"}}, overlay.KeyHintsOptions{})
 }
 
-func demoTitleCard(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := overlayState(c)
-	layout.Layers(c, layout.LayersOptions{}, func() {
-		ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+func demoTitleCard(log func(string)) {
+	k := pixel.K()
+	cue := ui.NewSignal(0)
+	layout.Layers(layout.LayersOptions{}, func() {
+		painted(k, func(g pixel.Canvas) {
 			g.Dither(0, 0, g.W, g.H, pixel.Well, pixel.Info, 4)
 			g.Rect(0, g.H-12, g.W, 12, pixel.Good)
-		})
+		}).Style(fill)
 	}, func() {
-		overlay.TitleCard(c, "WORLD 1-1", overlay.TitleCardOptions{Cue: s.cue})
-	}).Size(k.D(200), k.D(90))
-	if input.Button(c, "ENTER WORLD", input.ButtonOptions{Size: input.Small}).Clicked {
-		s.cue++
+		overlay.TitleCard("WORLD 1-1", overlay.TitleCardOptions{Cue: cue.Get})
+	}).Style(s.Width(k.D(200)), s.Height(k.D(90)))
+	input.Button("ENTER WORLD", func() {
+		cue.Set(cue.Peek() + 1)
 		log("world 1-1")
-	}
+	}, input.ButtonOptions{Size: input.Small})
 }

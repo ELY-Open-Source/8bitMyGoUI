@@ -2,14 +2,15 @@ package gallery
 
 import (
 	"fmt"
+	"slices"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 	"github.com/ELY-Open-Source/8bitMyGoUI/shop"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 var shopEntries = []Entry{
@@ -23,99 +24,83 @@ var shopEntries = []Entry{
 	{443, "SaleBadge", "促销角标", "shop", "SALE on a starburst, rim flashing, as shops have always shouted.", demoSaleBadge},
 }
 
-type shopDemo struct {
-	gold, gems, step int
-	cart             []shop.CartLine
-}
-
-func shopState(c *ui.Context) *shopDemo {
-	return ui.Local(c.Root(), demoKey("shop"), func() shopDemo {
-		return shopDemo{gold: 950, gems: 3, cart: []shop.CartLine{
-			{Name: "POTION", Price: 30, Qty: 3}, {Name: "ETHER", Price: 45, Qty: 1}, {Name: "PHOENIX FEATHER", Price: 200, Qty: 2},
-		}}
+func demoPriceTag(log func(string)) {
+	k := pixel.K()
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		shop.PriceTag(120, shop.PriceTagOptions{})
+		shop.PriceTag(75, shop.PriceTagOptions{Was: 150})
+		shop.PriceTag(3, shop.PriceTagOptions{Currency: shop.Gems})
 	})
 }
 
-func demoPriceTag(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		shop.PriceTag(c, 120, shop.PriceTagOptions{})
-		shop.PriceTag(c, 75, shop.PriceTagOptions{Was: 150})
-		shop.PriceTag(c, 3, shop.PriceTagOptions{Currency: shop.Gems})
+func demoWallet(log func(string)) {
+	k := pixel.K()
+	gold := ui.NewSignal(950)
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		shop.Wallet(gold.Get, pixel.Fixed(3), shop.WalletOptions{Digits: 5})
+		input.Button("FIND GOLD", func() {
+			gold.Set(gold.Peek() + 137)
+			log(fmt.Sprintf("gold %d", gold.Peek()))
+		}, input.ButtonOptions{Size: input.Small})
 	})
 }
 
-func demoWallet(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := shopState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		shop.Wallet(c, s.gold, s.gems, shop.WalletOptions{Digits: 5})
-		if input.Button(c, "FIND GOLD", input.ButtonOptions{Size: input.Small}).Clicked {
-			s.gold += 137
-			log(fmt.Sprintf("gold %d", s.gold))
-		}
-	})
-}
-
-func demoShopItem(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := shopState(c)
-	ui.Row(c).Gap(k.D(6)).Children(func() {
+func demoShopItem(log func(string)) {
+	k := pixel.K()
+	gold := ui.NewSignal(950)
+	ui.Row().Style(style.Gap(k.D(6))).Children(func() {
 		for _, w := range []shop.Ware{
 			{Name: "POTION", Sprite: icon.Potion, Price: 30},
 			{Name: "SWORD", Sprite: icon.Sword, Price: 3000},
 			{Name: "SHIELD", Sprite: icon.Shield, Price: 80, Was: 120},
 		} {
-			if shop.ShopItem(c, w, shop.ShopItemOptions{Short: s.gold < w.Price}).Bought {
-				s.gold -= w.Price
-				log(fmt.Sprintf("bought %s, %d gold left", w.Name, s.gold))
-			}
+			shop.ShopItem(w, func() {
+				gold.Set(gold.Peek() - w.Price)
+				log(fmt.Sprintf("bought %s, %d gold left", w.Name, gold.Peek()))
+			}, shop.ShopItemOptions{Short: func() bool { return gold.Get() < w.Price }})
 		}
 	})
 }
 
-func demoCart(c *ui.Context, log func(string)) {
-	s := shopState(c)
-	r := shop.Cart(c, "Cart", s.cart, shop.CartOptions{})
-	if r.Changed {
-		log("quantity changed")
-	}
-	if r.Removed >= 0 {
-		log("removed " + s.cart[r.Removed].Name)
-		s.cart = append(s.cart[:r.Removed:r.Removed], s.cart[r.Removed+1:]...)
-	}
+func demoCart(log func(string)) {
+	lines := ui.NewSignalFunc([]shop.CartLine{
+		{ID: "POTION", Name: "POTION", Price: 30, Qty: 3}, {ID: "ETHER", Name: "ETHER", Price: 45, Qty: 1},
+		{ID: "PHOENIX FEATHER", Name: "PHOENIX FEATHER", Price: 200, Qty: 2},
+	}, nil)
+	cart := shop.Cart("Cart", lines, shop.CartOptions{OnRemove: func(id string) {
+		log("removed " + id)
+		lines.Set(slices.DeleteFunc(slices.Clone(lines.Peek()), func(l shop.CartLine) bool { return l.ID == id }))
+	}})
+	cart.OnChange(func() { log("quantity changed") })
 }
 
-func demoReceipt(c *ui.Context, log func(string)) {
-	shop.Receipt(c, "ITEM SHOP", []shop.ReceiptLine{
+func demoReceipt(log func(string)) {
+	shop.Receipt("ITEM SHOP", []shop.ReceiptLine{
 		{Name: "POTION", Qty: 3, Price: 30}, {Name: "ETHER", Qty: 1, Price: 45}, {Name: "TENT", Qty: 1, Price: 120},
 	}, shop.ReceiptOptions{Time: time.Date(1997, 1, 31, 18, 42, 0, 0, time.UTC)})
 }
 
-func demoCheckout(c *ui.Context, log func(string)) {
-	s := shopState(c)
-	r := shop.Checkout(c, "Checkout", &s.step, shop.CheckoutOptions{}, func() {
-		pixel.Text(c, []string{"3 ITEMS, 375 GOLD", "PAY WITH: GOLD", "DELIVER TO: THE INN"}[s.step], pixel.TextOptions{})
+func demoCheckout(log func(string)) {
+	step := ui.NewSignal(0)
+	flow := shop.Checkout("Checkout", step, shop.CheckoutOptions{OnDone: func() { log("order placed") }}, func() {
+		pixel.Text(func() string {
+			return []string{"3 ITEMS, 375 GOLD", "PAY WITH: GOLD", "DELIVER TO: THE INN"}[step.Get()]
+		}, pixel.TextOptions{})
 	})
-	if r.Changed {
-		log(fmt.Sprintf("step %d", s.step+1))
-	}
-	if r.Done {
-		log("order placed")
-	}
+	flow.OnChange(func() { log(fmt.Sprintf("step %d", step.Peek()+1)) })
 }
 
-func demoCurrencyConvert(c *ui.Context, log func(string)) {
-	s := shopState(c)
-	if n := shop.CurrencyConvert(c, "Exchange", &s.gold, &s.gems, shop.CurrencyConvertOptions{}).Converted; n > 0 {
-		log(fmt.Sprintf("bought %d gems, %d gold left", n, s.gold))
-	}
+func demoCurrencyConvert(log func(string)) {
+	gold, gems := ui.NewSignal(950), ui.NewSignal(3)
+	shop.CurrencyConvert("Exchange", gold, gems, shop.CurrencyConvertOptions{OnConvert: func(n int) {
+		log(fmt.Sprintf("bought %d gems, %d gold left", n, gold.Peek()))
+	}})
 }
 
-func demoSaleBadge(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(8)).Children(func() {
-		shop.SaleBadge(c, 50, shop.SaleBadgeOptions{})
-		shop.SaleBadge(c, 10, shop.SaleBadgeOptions{})
+func demoSaleBadge(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(style.Gap(k.D(8))).Children(func() {
+		shop.SaleBadge(50, shop.SaleBadgeOptions{})
+		shop.SaleBadge(10, shop.SaleBadgeOptions{})
 	})
 }

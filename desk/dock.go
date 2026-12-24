@@ -36,22 +36,28 @@ func Dock[V ui.ListValue[DockApp]](text string, apps V, onLaunch func(id string)
 			seen[a.Name] = true
 		}
 	})
-	// lit is the risen app's ID, for the names.
-	lit := ui.NewSignal("")
+	// The pointed and focused apps' IDs, for the names.
+	pointed, focused := ui.NewSignal(""), ui.NewSignal("")
 	col := ui.Column().Style(style.Width(func() float32 { return k.D(len(all.Get())*dockCell + 8) }), style.Align(style.Center))
 	return col.Children(func() {
 		names := ui.Box().Role(ui.RoleNone).Style(style.Width(func() float32 { return k.D(len(all.Get())*dockCell + 8) }), style.Height(k.D(pixel.LineHeight)))
 		pixel.Paint(k, names, func(g pixel.Canvas) {
-			for i, a := range all.Peek() {
-				if a.ID != lit.Peek() {
-					continue
+			// Of two risen apps, the later one is named.
+			list, at := all.Peek(), -1
+			for i, a := range list {
+				if a.ID == pointed.Peek() || a.ID == focused.Peek() {
+					at = i
 				}
-				name := pixel.Wrap(a.Name, len(all.Peek())*dockCell+8, 1)[0]
-				x := max(0, min(g.W-pixel.Measure(name), 4+i*dockCell+dockCell/2-pixel.Measure(name)/2))
-				g.Text(x, 0, name, pixel.Ink, 1)
 			}
+			if at < 0 {
+				return
+			}
+			name := pixel.Wrap(list[at].Name, len(list)*dockCell+8, 1)[0]
+			x := max(0, min(g.W-pixel.Measure(name), 4+at*dockCell+dockCell/2-pixel.Measure(name)/2))
+			g.Text(x, 0, name, pixel.Ink, 1)
 		}, func() {
-			lit.Get()
+			pointed.Get()
+			focused.Get()
 			all.Get()
 		})
 		row := ui.Row().Style(style.Padding(0, k.D(4))).FocusGroup(ui.Horizontal).Role(ui.RoleToolbar).Label(text)
@@ -67,14 +73,18 @@ func Dock[V ui.ListValue[DockApp]](text string, apps V, onLaunch func(id string)
 				hover := ui.NewSignal(false)
 				el.OnHover(hover.Set)
 				up := func() bool { return hover.Get() || el.FocusVisible() }
-				ui.Watch(up, func(on, was bool) {
-					switch {
-					case on:
-						lit.Set(a.ID)
-					case was && lit.Peek() == a.ID:
-						lit.Set("")
+				note := func(lit *ui.Signal[string]) func(on, was bool) {
+					return func(on, was bool) {
+						switch {
+						case on:
+							lit.Set(a.ID)
+						case was && lit.Peek() == a.ID:
+							lit.Set("")
+						}
 					}
-				})
+				}
+				ui.Watch(hover.Get, note(pointed))
+				ui.Watch(el.FocusVisible, note(focused))
 				// It rises eight dots in four steps, and sinks back.
 				rise := pixel.Toward(el, up, 15, 4)
 				el.OnClick(func() {

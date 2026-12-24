@@ -9,13 +9,14 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 // render draws view in a w×h dot window.
-func render(view func(c *ui.Context), w, h int) *image.RGBA {
+func render(view func(), w, h int) *image.RGBA {
 	return ui.Render(view, 2*w, 2*h, 1)
 }
 
@@ -68,9 +69,10 @@ func TestInvariantsEntries(t *testing.T) {
 			if strings.Contains(e.Code(), "pixel.Scope(") {
 				allowed = colors(pixel.Palettes...)
 			}
-			img := render(func(c *ui.Context) {
-				pixel.Use(c, pixel.Settings{Palette: pal})
-				ui.Column(c).Fill().Padding(pixel.K(c).D(8)).Children(func() { e.Demo(c, func(string) {}) })
+			img := render(func() {
+				pixel.Use(pixel.Settings{Palette: pixel.Fixed(pal)})
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(pixel.K().D(8))).
+					Children(func() { e.Demo(func(string) {}) })
 			}, 320, 240)
 			keepsStyle(t, e.Slug()+" in "+pal.Name, img, allowed)
 			if i == 0 {
@@ -85,10 +87,11 @@ func TestInvariantsPages(t *testing.T) {
 	for name, path := range pages {
 		for i, pal := range pixel.Palettes {
 			a := New("/")
-			a.palette = i
+			a.palette.Set(i)
 			switch {
 			case strings.HasPrefix(path, "?"):
-				a.started, a.query = true, path[1:]
+				a.started.Set(true)
+				a.query.Set(path[1:])
 			case path != "":
 				a.Go(path)
 			}

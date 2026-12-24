@@ -5,11 +5,11 @@ import (
 	"slices"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"github.com/ELY-Open-Source/8bitMyGoUI/agent"
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 var agentEntries = []Entry{
@@ -23,136 +23,129 @@ var agentEntries = []Entry{
 	{458, "SubAgentParty", "子智能体", "agent", "Agents summon helpers. The tree shows who summoned whom, and how each is doing.", demoSubAgentParty},
 }
 
-type agentDemo struct {
-	used, done, mana, next int
-	cast                   time.Time
-	told, thinking         bool
-	log                    []agent.LogStep
-	party                  []agent.Member
-}
-
-func agentState(c *ui.Context) *agentDemo {
-	return ui.Local(c.Root(), demoKey("agent"), func() agentDemo {
-		return agentDemo{used: 64_000, done: 1, mana: 28_000, told: true, next: 3, log: slices.Clone(story[:3]),
-			party: []agent.Member{{Name: "LEAD", Status: agent.Working, Summoned: []agent.Member{
-				{Name: "SCOUT", Status: agent.Done}, {Name: "SMITH", Status: agent.Working, Summoned: []agent.Member{{Name: "IMP", Status: agent.Blocked}}},
-			}}}}
-	})
-}
-
-func demoAgentCard(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := agentState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		agent.AgentCard(c, agent.Agent{Name: "ROBO", Class: "CODER", Level: 12, Used: s.used, Window: 200_000}, agent.AgentCardOptions{})
-		agent.AgentCard(c, agent.Agent{Name: "SAGE", Class: "REVIEWER", Level: 30, Used: 182_000, Window: 200_000}, agent.AgentCardOptions{})
-		ui.Row(c).Gap(k.D(6)).Children(func() {
-			if input.Button(c, "READ A BIG FILE", input.ButtonOptions{Size: input.Small}).Clicked {
-				s.used = min(200_000, s.used+24_000)
-				log(fmt.Sprintf("ROBO used %d tokens", s.used))
-			}
+func demoAgentCard(log func(string)) {
+	k := pixel.K()
+	used := ui.NewSignal(64_000)
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		agent.AgentCard(func() agent.Agent {
+			return agent.Agent{Name: "ROBO", Class: "CODER", Level: 12, Used: used.Get(), Window: 200_000}
+		}, agent.AgentCardOptions{})
+		agent.AgentCard(pixel.Fixed(agent.Agent{Name: "SAGE", Class: "REVIEWER", Level: 30, Used: 182_000, Window: 200_000}), agent.AgentCardOptions{})
+		ui.Row().Style(style.Gap(k.D(6))).Children(func() {
+			input.Button("READ A BIG FILE", func() {
+				used.Set(min(200_000, used.Peek()+24_000))
+				log(fmt.Sprintf("ROBO used %d tokens", used.Peek()))
+			}, input.ButtonOptions{Size: input.Small})
 			// Compacting is a night at the inn: HP comes back.
-			if input.Button(c, "COMPACT", input.ButtonOptions{Size: input.Small}).Clicked {
-				s.used = 12_000
+			input.Button("COMPACT", func() {
+				used.Set(12_000)
 				log("ROBO compacted its context")
-			}
+			}, input.ButtonOptions{Size: input.Small})
 		})
 	})
 }
 
-func demoToolCall(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := agentState(c)
-	grep := agent.OK
-	if done := s.cast.Add(1500 * time.Millisecond); k.Now().Before(done) {
-		grep = agent.Casting
-		k.At(c, done)
-	} else if !s.told {
-		s.told = true
-		log("grep: OK")
-	}
-	ui.Column(c).Gap(k.D(4)).Children(func() {
-		agent.ToolCall(c, "read_file", agent.OK, agent.ToolCallOptions{Args: "pixel/canvas.go"})
-		agent.ToolCall(c, "grep", grep, agent.ToolCallOptions{Args: `"TODO" in 512 files`})
-		agent.ToolCall(c, "bash", agent.Failed, agent.ToolCallOptions{Args: "npm test: 2 tests fainted"})
-		if input.Button(c, "CAST GREP", input.ButtonOptions{Size: input.Small, Disabled: grep == agent.Casting}).Clicked {
-			s.cast, s.told = k.Now(), false
+func demoToolCall(log func(string)) {
+	k, c := pixel.K(), ui.Current()
+	grep, cast := ui.NewSignal(agent.OK), ui.NewSignal(time.Time{})
+	now := pixel.At(func(time.Time) time.Time {
+		if grep.Get() != agent.Casting {
+			return time.Time{}
+		}
+		return cast.Peek().Add(1500 * time.Millisecond)
+	})
+	ui.Watch(now.Get, func(t, _ time.Time) {
+		if grep.Peek() == agent.Casting && !t.Before(cast.Peek().Add(1500*time.Millisecond)) {
+			grep.Set(agent.OK)
+			log("grep: OK")
+		}
+	})
+	casting := func() bool { return grep.Get() == agent.Casting }
+	ui.Column().Style(style.Gap(k.D(4))).Children(func() {
+		agent.ToolCall("read_file", pixel.Fixed(agent.OK), agent.ToolCallOptions{Args: "pixel/canvas.go"})
+		agent.ToolCall("grep", grep.Get, agent.ToolCallOptions{Args: `"TODO" in 512 files`})
+		agent.ToolCall("bash", pixel.Fixed(agent.Failed), agent.ToolCallOptions{Args: "npm test: 2 tests fainted"})
+		button := input.Button("CAST GREP", func() {
+			cast.Set(c.Now())
+			grep.Set(agent.Casting)
 			log("casting grep")
-		}
+		}, input.ButtonOptions{Size: input.Small}).Disabled(casting)
+		pixel.Park(button, casting)
 	})
 }
 
-func demoPlanQuest(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := agentState(c)
-	steps := []agent.PlanStep{{Text: "Reproduce the save bug"}, {Text: "Write a failing test"}, {Text: "Fix the root cause"}, {Text: "Run every test"}, {Text: "Ship it"}}
-	for i := range s.done {
-		steps[i].Done = true
+func demoPlanQuest(log func(string)) {
+	k := pixel.K()
+	done := ui.NewSignal(1)
+	all := []string{"Reproduce the save bug", "Write a failing test", "Fix the root cause", "Run every test", "Ship it"}
+	steps := func() []agent.PlanStep {
+		out := make([]agent.PlanStep, len(all))
+		for i, t := range all {
+			out[i] = agent.PlanStep{Text: t, Done: i < done.Get()}
+		}
+		return out
 	}
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		agent.PlanQuest(c, "The Lost Save", steps, agent.PlanQuestOptions{})
-		if s.done < len(steps) {
-			if input.Button(c, "COMPLETE STEP", input.ButtonOptions{Size: input.Small}).Clicked {
-				s.done++
-				log(fmt.Sprintf("objective %d done", s.done))
-			}
-			return
-		}
-		if input.Button(c, "NEW QUEST", input.ButtonOptions{Size: input.Small}).Clicked {
-			s.done = 0
-			log("a new quest begins")
-		}
-	})
-}
-
-func demoThinkingOrb(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := agentState(c)
-	ui.Row(c).Gap(k.D(8)).AlignItems(ui.Center).Children(func() {
-		agent.ThinkingOrb(c, "Mind", s.thinking, agent.ThinkingOrbOptions{})
-		label := "PONDER"
-		if s.thinking {
-			label = "SNAP OUT OF IT"
-		}
-		if input.Button(c, label, input.ButtonOptions{Size: input.Small}).Clicked {
-			s.thinking = !s.thinking
-			log(fmt.Sprintf("thinking %v", s.thinking))
-		}
-	})
-}
-
-func demoTokenMana(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := agentState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		agent.TokenMana(c, "Token budget", s.mana, 100_000, agent.TokenManaOptions{Width: 160})
-		ui.Row(c).Gap(k.D(6)).Children(func() {
-			if input.Button(c, "CAST (12K)", input.ButtonOptions{Size: input.Small}).Clicked {
-				s.mana += 12_000
-				log(fmt.Sprintf("%d tokens spent", s.mana))
-			}
-			if input.Button(c, "DRINK ETHER", input.ButtonOptions{Size: input.Small}).Clicked {
-				s.mana = 0
-				log("MP restored")
-			}
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		agent.PlanQuest("The Lost Save", steps, agent.PlanQuestOptions{})
+		pixel.Show(func() bool { return done.Get() < len(all) }, func() {
+			input.Button("COMPLETE STEP", func() {
+				done.Set(done.Peek() + 1)
+				log(fmt.Sprintf("objective %d done", done.Peek()))
+			}, input.ButtonOptions{Size: input.Small})
+		}, func() {
+			input.Button("NEW QUEST", func() {
+				done.Set(0)
+				log("a new quest begins")
+			}, input.ButtonOptions{Size: input.Small})
 		})
 	})
 }
 
-func demoApprovalPrompt(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Column(c).Gap(k.D(8)).Children(func() {
+func demoThinkingOrb(log func(string)) {
+	k := pixel.K()
+	thinking := ui.NewSignal(false)
+	ui.Row().Style(style.Gap(k.D(8)), style.Align(style.Center)).Children(func() {
+		agent.ThinkingOrb("Mind", thinking, agent.ThinkingOrbOptions{})
+		label := func() string {
+			if thinking.Get() {
+				return "SNAP OUT OF IT"
+			}
+			return "PONDER"
+		}
+		input.Button(label, func() {
+			thinking.Set(!thinking.Peek())
+			log(fmt.Sprintf("thinking %v", thinking.Peek()))
+		}, input.ButtonOptions{Size: input.Small})
+	})
+}
+
+func demoTokenMana(log func(string)) {
+	k := pixel.K()
+	mana := ui.NewSignal(28_000)
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		agent.TokenMana("Token budget", mana.Get, pixel.Fixed(100_000), agent.TokenManaOptions{Width: 160})
+		ui.Row().Style(style.Gap(k.D(6))).Children(func() {
+			input.Button("CAST (12K)", func() {
+				mana.Set(mana.Peek() + 12_000)
+				log(fmt.Sprintf("%d tokens spent", mana.Peek()))
+			}, input.ButtonOptions{Size: input.Small})
+			input.Button("DRINK ETHER", func() {
+				mana.Set(0)
+				log("MP restored")
+			}, input.ButtonOptions{Size: input.Small})
+		})
+	})
+}
+
+func demoApprovalPrompt(log func(string)) {
+	k := pixel.K()
+	ui.Column().Style(style.Gap(k.D(8))).Children(func() {
 		for _, cmd := range []struct {
 			line   string
 			danger bool
 		}{{"go test ./...", false}, {"rm -rf ~/saves", true}} {
-			r := agent.ApprovalPrompt(c, cmd.line, cmd.line, agent.ApprovalPromptOptions{Danger: cmd.danger})
-			if r.Allowed {
-				log("allowed: " + cmd.line)
-			}
-			if r.Denied {
-				log("denied: " + cmd.line)
-			}
+			agent.ApprovalPrompt(cmd.line, cmd.line, func() { log("allowed: " + cmd.line) }, func() { log("denied: " + cmd.line) },
+				agent.ApprovalPromptOptions{Danger: pixel.Fixed(cmd.danger)})
 		}
 	})
 }
@@ -165,49 +158,65 @@ var story = []agent.LogStep{
 	{Kind: agent.Hit, Text: "all 64 tests pass"}, {Kind: agent.Said, Text: "Fixed! Shall I ship it?"},
 }
 
-func demoAgentLog(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := agentState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		agent.AgentLog(c, "Transcript", "ROBO", s.log, agent.AgentLogOptions{Width: 260})
-		if input.Button(c, "NEXT STEP", input.ButtonOptions{Size: input.Small}).Clicked {
-			step := story[s.next%len(story)]
-			s.log, s.next = append(s.log, step), s.next+1
-			log(fmt.Sprintf("step %d: %s", s.next, step.Text))
-		}
+// told is the story's step n, under its own ID.
+func told(n int) agent.LogStep {
+	step := story[n%len(story)]
+	step.ID = fmt.Sprint(n)
+	return step
+}
+
+func demoAgentLog(log func(string)) {
+	k := pixel.K()
+	steps := ui.NewSignalFunc([]agent.LogStep{told(0), told(1), told(2)}, nil)
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		agent.AgentLog("Transcript", "ROBO", steps, agent.AgentLogOptions{Width: 260})
+		input.Button("NEXT STEP", func() {
+			step := told(len(steps.Peek()))
+			steps.Set(append(slices.Clone(steps.Peek()), step))
+			log(fmt.Sprintf("step %d: %s", len(steps.Peek()), step.Text))
+		}, input.ButtonOptions{Size: input.Small})
 	})
 }
 
-func demoSubAgentParty(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := agentState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		agent.SubAgentParty(c, "Party", s.party, agent.SubAgentPartyOptions{})
-		ui.Row(c).Gap(k.D(6)).Children(func() {
-			lead := &s.party[0]
-			if input.Button(c, "SUMMON", input.ButtonOptions{Size: input.Small, Disabled: len(lead.Summoned) == 4}).Clicked {
-				name := []string{"GOLEM", "WISP"}[len(lead.Summoned)-2]
-				lead.Summoned = append(lead.Summoned, agent.Member{Name: name, Status: agent.Working})
+func demoSubAgentParty(log func(string)) {
+	k := pixel.K()
+	party := ui.NewSignalFunc([]agent.Member{{Name: "LEAD", Status: agent.Working, Summoned: []agent.Member{
+		{Name: "SCOUT", Status: agent.Done}, {Name: "SMITH", Status: agent.Working, Summoned: []agent.Member{{Name: "IMP", Status: agent.Blocked}}},
+	}}}, nil)
+	full := func() bool { return len(party.Get()[0].Summoned) == 4 }
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		agent.SubAgentParty("Party", party, agent.SubAgentPartyOptions{})
+		ui.Row().Style(style.Gap(k.D(6))).Children(func() {
+			button := input.Button("SUMMON", func() {
+				next := slices.Clone(party.Peek())
+				name := []string{"GOLEM", "WISP"}[len(next[0].Summoned)-2]
+				next[0].Summoned = append(slices.Clone(next[0].Summoned), agent.Member{Name: name, Status: agent.Working})
+				party.Set(next)
 				log("LEAD summons " + name)
-			}
+			}, input.ButtonOptions{Size: input.Small}).Disabled(full)
+			pixel.Park(button, full)
 			// A turn passes: the blocked wake, the busy finish.
-			if input.Button(c, "NEXT TURN", input.ButtonOptions{Size: input.Small}).Clicked {
-				advance(lead.Summoned)
+			input.Button("NEXT TURN", func() {
+				next := slices.Clone(party.Peek())
+				next[0].Summoned = advance(next[0].Summoned)
+				party.Set(next)
 				log("a turn passes")
-			}
+			}, input.ButtonOptions{Size: input.Small})
 		})
 	})
 }
 
-// advance moves each summoned member on by a turn.
-func advance(ms []agent.Member) {
-	for i := range ms {
-		switch ms[i].Status {
+// advance is each summoned member a turn on.
+func advance(ms []agent.Member) []agent.Member {
+	out := slices.Clone(ms)
+	for i := range out {
+		switch out[i].Status {
 		case agent.Blocked, agent.Idle:
-			ms[i].Status = agent.Working
+			out[i].Status = agent.Working
 		case agent.Working:
-			ms[i].Status = agent.Done
+			out[i].Status = agent.Done
 		}
-		advance(ms[i].Summoned)
+		out[i].Summoned = advance(out[i].Summoned)
 	}
+	return out
 }

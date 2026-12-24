@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -42,6 +43,7 @@ func TestEveryComponentHasADemo(t *testing.T) {
 	for _, e := range Entries() {
 		demos.WriteString(e.Code())
 	}
+	found := 0
 	for _, cat := range Categories[1:] {
 		files, _ := filepath.Glob(filepath.Join("..", cat.Key, "*.go"))
 		for _, f := range files {
@@ -58,17 +60,36 @@ func TestEveryComponentHasADemo(t *testing.T) {
 			}
 			for _, d := range file.Decls {
 				fn, ok := d.(*ast.FuncDecl)
-				if !ok || fn.Recv != nil || !fn.Name.IsExported() || strings.HasSuffix(fn.Name.Name, "Base") || fn.Type.Params.NumFields() == 0 {
+				if !ok || !component(fn) {
 					continue
 				}
-				if p, ok := fn.Type.Params.List[0].Type.(*ast.StarExpr); ok {
-					if sel, ok := p.X.(*ast.SelectorExpr); ok && sel.Sel.Name == "Context" {
-						if call := cat.Key + "." + fn.Name.Name + "("; !strings.Contains(demos.String(), call) {
-							t.Errorf("%s has no demo", call)
-						}
-					}
+				found++
+				call := regexp.MustCompile(`\b` + cat.Key + `\.` + fn.Name.Name + `\b`)
+				if !call.MatchString(demos.String()) {
+					t.Errorf("%s.%s has no demo", cat.Key, fn.Name.Name)
 				}
 			}
 		}
 	}
+	// Each component entry demos one at least.
+	if found < len(Entries())-count("foundations") {
+		t.Fatalf("found only %d components", found)
+	}
+}
+
+// component tells element makers and dialogs, which return nothing.
+func component(fn *ast.FuncDecl) bool {
+	if fn.Recv != nil || !fn.Name.IsExported() || strings.HasSuffix(fn.Name.Name, "Base") || fn.Type.Params.NumFields() == 0 {
+		return false
+	}
+	// Without results, only canvas helpers are not components.
+	if fn.Type.Results == nil {
+		return !selects(fn.Type.Params.List[0].Type, "Canvas")
+	}
+	return selects(fn.Type.Results.List[0].Type, "Element")
+}
+
+func selects(e ast.Expr, name string) bool {
+	sel, ok := e.(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == name
 }

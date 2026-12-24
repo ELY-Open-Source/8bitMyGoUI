@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"math/rand/v2"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 	"github.com/ELY-Open-Source/8bitMyGoUI/tabletop"
 )
@@ -20,24 +20,6 @@ var tabletopEntries = []Entry{
 	{491, "Chessboard", "棋盘", "tabletop", "Click a piece, then a square. The rules are on the honor system.", demoChessboard},
 	{492, "GoBoard", "围棋盘", "tabletop", "Black, then White, a stone a click. 9, 13 or 19 lines.", demoGoBoard},
 	{493, "MahjongTile", "麻将牌", "tabletop", "Dots, bamboo, characters, the four winds and three dragons.", demoMahjongTile},
-}
-
-type tableDemo struct {
-	rng        *rand.Rand
-	die, rolls int
-	tray       []int
-	hand       []tabletop.Card
-	left       int
-	drawn      tabletop.Card
-	board      [64]tabletop.Piece
-	stones     []tabletop.Stone
-}
-
-func tableState(c *ui.Context) *tableDemo {
-	return ui.Local(c.Root(), demoKey("tabletop"), func() tableDemo {
-		return tableDemo{rng: rand.New(rand.NewPCG(8, 16)), die: 6, tray: []int{3, 5, 2}, hand: deal(), left: 52,
-			board: chessStart(), stones: make([]tabletop.Stone, 81)}
-	})
 }
 
 // deal is the demo's five-card hand.
@@ -56,112 +38,118 @@ func chessStart() (b [64]tabletop.Piece) {
 	return b
 }
 
-func demoDice(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := tableState(c)
-	ui.Row(c).Gap(k.D(8)).AlignItems(ui.Center).Children(func() {
-		tabletop.Dice(c, "Die", s.die, tabletop.DiceOptions{Cue: s.rolls})
-		if input.Button(c, "ROLL", input.ButtonOptions{Size: input.Small}).Clicked {
-			s.die, s.rolls = s.rng.IntN(6)+1, s.rolls+1
-			log(fmt.Sprintf("rolled a %d", s.die))
-		}
+// tableDice rolls for the tabletop and parlor demos.
+func tableDice() *rand.Rand {
+	return rand.New(rand.NewPCG(8, 16))
+}
+
+func demoDice(log func(string)) {
+	k := pixel.K()
+	rng := tableDice()
+	die, rolls := ui.NewSignal(6), ui.NewSignal(0)
+	ui.Row().Style(style.Gap(k.D(8)), style.Align(style.Center)).Children(func() {
+		tabletop.Dice("Die", die.Get, tabletop.DiceOptions{Cue: rolls.Get})
+		small("ROLL", func() {
+			die.Set(rng.IntN(6) + 1)
+			rolls.Set(rolls.Peek() + 1)
+			log(fmt.Sprintf("rolled a %d", die.Peek()))
+		}, nil)
 	})
 }
 
-func demoDiceTray(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := tableState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		tabletop.DiceTray(c, "Dice", s.tray, tabletop.DiceTrayOptions{Cue: s.rolls})
-		if input.Button(c, "ROLL ALL", input.ButtonOptions{Size: input.Small}).Clicked {
-			total := 0
-			for i := range s.tray {
-				s.tray[i] = s.rng.IntN(6) + 1
-				total += s.tray[i]
+func demoDiceTray(log func(string)) {
+	k := pixel.K()
+	rng := tableDice()
+	tray, rolls := ui.NewSignalFunc([]int{3, 5, 2}, nil), ui.NewSignal(0)
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		tabletop.DiceTray("Dice", tray, tabletop.DiceTrayOptions{Cue: rolls.Get})
+		small("ROLL ALL", func() {
+			next, total := make([]int, len(tray.Peek())), 0
+			for i := range next {
+				next[i] = rng.IntN(6) + 1
+				total += next[i]
 			}
-			s.rolls++
+			tray.Set(next)
+			rolls.Set(rolls.Peek() + 1)
 			log(fmt.Sprintf("rolled %d", total))
-		}
+		}, nil)
 	})
 }
 
-func demoPlayingCard(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(4)).Children(func() {
+func demoPlayingCard(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(style.Gap(k.D(4))).Children(func() {
 		for _, cd := range deal()[:4] {
-			tabletop.PlayingCard(c, cd, tabletop.PlayingCardOptions{})
+			tabletop.PlayingCard(pixel.Fixed(cd), tabletop.PlayingCardOptions{})
 		}
-		tabletop.PlayingCard(c, tabletop.Card{Rank: 1}, tabletop.PlayingCardOptions{Back: true})
+		tabletop.PlayingCard(pixel.Fixed(tabletop.Card{Rank: 1}), tabletop.PlayingCardOptions{Back: pixel.Fixed(true)})
 	})
 }
 
-func demoCardHand(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := tableState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		if i := tabletop.CardHand(c, "Hand", s.hand, tabletop.CardHandOptions{}).Played; i >= 0 {
-			log(fmt.Sprintf("played the %d of suit %d", s.hand[i].Rank, s.hand[i].Suit))
-			s.hand = append(s.hand[:i:i], s.hand[i+1:]...)
-		}
-		if input.Button(c, "DEAL", input.ButtonOptions{Size: input.Small}).Clicked {
-			s.hand = deal()
+func demoCardHand(log func(string)) {
+	k := pixel.K()
+	hand := ui.NewSignalFunc(deal(), nil)
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		tabletop.CardHand("Hand", hand, tabletop.CardHandOptions{OnPlay: func(i int) {
+			held := hand.Peek()
+			log(fmt.Sprintf("played the %d of suit %d", held[i].Rank, held[i].Suit))
+			hand.Set(append(held[:i:i], held[i+1:]...))
+		}})
+		small("DEAL", func() {
+			hand.Set(deal())
 			log("a fresh hand")
-		}
+		}, nil)
 	})
 }
 
-func demoDeck(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := tableState(c)
-	ui.Row(c).Gap(k.D(8)).AlignItems(ui.End).Children(func() {
-		if tabletop.Deck(c, "Draw pile", s.left, tabletop.DeckOptions{}).Drawn {
-			s.left--
-			s.drawn = tabletop.Card{Rank: s.rng.IntN(13) + 1, Suit: tabletop.Suit(s.rng.IntN(4))}
-			log(fmt.Sprintf("drew a card, %d left", s.left))
-		}
-		if s.drawn.Rank > 0 {
-			tabletop.PlayingCard(c, s.drawn, tabletop.PlayingCardOptions{})
-		}
+func demoDeck(log func(string)) {
+	k := pixel.K()
+	rng := tableDice()
+	left, drawn := ui.NewSignal(52), ui.NewSignal(tabletop.Card{})
+	ui.Row().Style(style.Gap(k.D(8)), style.Align(style.End)).Children(func() {
+		tabletop.Deck("Draw pile", left.Get, func() {
+			left.Set(left.Peek() - 1)
+			drawn.Set(tabletop.Card{Rank: rng.IntN(13) + 1, Suit: tabletop.Suit(rng.IntN(4))})
+			log(fmt.Sprintf("drew a card, %d left", left.Peek()))
+		})
+		pixel.Show(func() bool { return drawn.Get().Rank > 0 }, func() {
+			tabletop.PlayingCard(drawn.Get, tabletop.PlayingCardOptions{})
+		})
 	})
 }
 
-func demoChessboard(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := tableState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		r := tabletop.Chessboard(c, "Board", &s.board, tabletop.ChessboardOptions{})
-		if r.Changed {
-			log(fmt.Sprintf("holding square %d", r.Held))
-		}
-		if r.Moved {
-			log(fmt.Sprintf("moved from square %d to %d", r.From, r.To))
-		}
-		if input.Button(c, "NEW GAME", input.ButtonOptions{Size: input.Small}).Clicked {
-			s.board = chessStart()
+func demoChessboard(log func(string)) {
+	k := pixel.K()
+	board := ui.NewSignal(chessStart())
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		tabletop.Chessboard("Board", board, tabletop.ChessboardOptions{
+			OnHold: func(square int) { log(fmt.Sprintf("holding square %d", square)) },
+			OnMove: func(from, to int) { log(fmt.Sprintf("moved from square %d to %d", from, to)) },
+		})
+		small("NEW GAME", func() {
+			board.Set(chessStart())
 			log("pieces reset")
-		}
+		}, nil)
 	})
 }
 
-func demoGoBoard(c *ui.Context, log func(string)) {
-	s := tableState(c)
-	if i := tabletop.GoBoard(c, "Goban", s.stones, tabletop.GoBoardOptions{}).Placed; i >= 0 {
-		log(fmt.Sprintf("stone at %d", i))
-	}
+func demoGoBoard(log func(string)) {
+	stones := ui.NewSignalFunc(make([]tabletop.Stone, 81), nil)
+	tabletop.GoBoard("Goban", stones, tabletop.GoBoardOptions{OnPlace: func(i int) { log(fmt.Sprintf("stone at %d", i)) }})
 }
 
-func demoMahjongTile(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
+func demoMahjongTile(log func(string)) {
+	k := pixel.K()
 	tiles := []tabletop.Tile{
 		{Family: tabletop.Dots, Rank: 1}, {Family: tabletop.Dots, Rank: 5}, {Family: tabletop.Dots, Rank: 9},
 		{Family: tabletop.Bamboo, Rank: 3}, {Family: tabletop.Bamboo, Rank: 8}, {Family: tabletop.Characters, Rank: 7},
 		{Family: tabletop.Winds, Rank: 1}, {Family: tabletop.Winds, Rank: 4}, {Family: tabletop.Dragons, Rank: 1},
 		{Family: tabletop.Dragons, Rank: 2}, {Family: tabletop.Dragons, Rank: 3},
 	}
-	ui.Row(c).Gap(k.D(2)).Wrap().Width(k.D(300)).Children(func() {
+	ui.Row().Style(style.Gap(k.D(2)), style.Wrap(true), style.Width(k.D(300))).Children(func() {
 		for _, t := range tiles {
-			tabletop.MahjongTile(c, t, tabletop.MahjongTileOptions{})
+			tabletop.MahjongTile(t, tabletop.MahjongTileOptions{})
 		}
-		tabletop.MahjongTile(c, tiles[0], tabletop.MahjongTileOptions{Back: true})
+		tabletop.MahjongTile(tiles[0], tabletop.MahjongTileOptions{Back: pixel.Fixed(true)})
 	})
 }

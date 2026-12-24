@@ -47,8 +47,8 @@ func TestCodeDemosLogTheirActions(t *testing.T) {
 	}{
 		{"/c/366-terminal", []string{"COMMAND", "type:help", "key:Enter", "key:Up"}}, {"/c/367-codeblock", []string{"COPY"}},
 		{"/c/368-logviewer", []string{"WARN", "+ LINE"}}, {"/c/369-hexviewer", []string{"save.dat"}},
-		{"/c/371-jsontree", []string{"save.json"}}, {"/c/373-crashscreen", []string{"CONTINUE?", "CRASH AGAIN"}},
-		{"/c/376-breakpoints", []string{"jump.go"}}, {"/c/377-variables", []string{"Locals"}},
+		{"/c/371-jsontree", []string{"at:save.json"}}, {"/c/373-crashscreen", []string{"CONTINUE?", "CRASH AGAIN"}},
+		{"/c/376-breakpoints", []string{"jump.go"}}, {"/c/377-variables", []string{"at:Locals"}},
 		{"/c/378-commandhistory", []string{"run", "key:Enter"}}, {"/c/380-debuggrid", []string{"ALIGNED?"}},
 		{"/c/381-pixeleditor", []string{"Heart", "COPY"}}, {"/c/382-paletteeditor", []string{"R"}},
 		{"/c/383-spritesheet", []string{"PLAY"}}, {"/c/384-glyphmap", []string{"Font"}}, {"/c/385-registerview", []string{"STEP"}},
@@ -62,6 +62,12 @@ func TestCodeDemosLogTheirActions(t *testing.T) {
 				tt.Key(0, letters[step[4:]])
 			case strings.HasPrefix(step, "type:"):
 				tt.Type(step[5:])
+			case strings.HasPrefix(step, "at:"):
+				r, ok := tt.Find(step[3:]) // a row takes the press
+				if !ok {
+					t.Fatalf("no %q", step)
+				}
+				tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 			default:
 				click(t, tt, step)
 			}

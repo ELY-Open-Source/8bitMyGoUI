@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -14,75 +15,83 @@ import (
 
 const logo = "8BIT·MYGO·UI"
 
-func (a *App) topBar(c *ui.Context) {
-	k := pixel.K(c)
-	ui.Row(c).Height(k.D(24)).Padding(0, k.D(6)).Gap(k.D(8)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+// topBar returns the search field, for / to focus.
+func (a *App) topBar() (search ui.Element) {
+	k := pixel.K()
+	bar := ui.Row().Style(s.Height(k.D(24)), s.Padding(0, k.D(6)), s.Gap(k.D(8)), s.NoShrink(true))
+	pixel.Paint(k, bar, func(g pixel.Canvas) {
 		g.Rect(0, 0, g.W, g.H, pixel.Face)
 		g.HLine(0, g.H-2, g.W, pixel.Shade)
 		g.HLine(0, g.H-1, g.W, pixel.Edge)
-	}).Children(func() {
-		if press(c, pixel.Measure(logo)+2, 18, "home", func(g pixel.Canvas, st pixel.State) {
+	}, nil)
+	bar.Children(func() {
+		press(18, "home", func() { a.Go("/") }, func(g pixel.Canvas, st pixel.State) {
 			ink := pixel.Accent
 			if st.Hover {
 				ink = pixel.AccentLit
 			}
 			shadow(g, 0, 1, logo, ink, 1)
-		}) {
-			a.Go("/")
-		}
-		a.search = input.SearchField(c, "Search components", &a.query, input.SearchFieldOptions{Placeholder: "/ search 搜索", Width: 150})
-		if m := matches(a.query); a.search.Submitted && len(m) > 0 {
-			a.Go(m[0].Path())
-		}
-		ui.Spacer(c)
-		a.paletteControl(c)
+		}, nil).Style(s.Width(k.D(pixel.Measure(logo) + 2)))
+		_, search = input.SearchField("Search components", a.query, input.SearchFieldOptions{Placeholder: "/ search 搜索", Width: 150,
+			OnSubmit: func(string) {
+				if m := matches(a.query.Peek()); len(m) > 0 {
+					a.Go(m[0].Path())
+				}
+			}})
+		ui.Spacer()
+		a.paletteControl()
 		other, mark := pixel.Zh, "中"
-		if a.locale == pixel.Zh {
+		if k.Locale() == pixel.Zh {
 			other, mark = pixel.En, "EN"
 		}
-		if input.Button(c, mark, input.ButtonOptions{Size: input.Small, Label: "language"}).Clicked {
-			a.locale = other
+		lang := input.Button(mark, func() {
+			a.relang = true
+			a.locale.Set(other)
+		}, input.ButtonOptions{Size: input.Small, Label: "language"})
+		if a.relang {
+			a.relang = false
+			lang.AutoFocus()
 		}
 	})
+	return search
 }
 
-func (a *App) paletteControl(c *ui.Context) {
-	pal := pixel.Palettes[a.palette]
-	arrows := input.IconButtonOptions{Variant: input.Ghost, Size: input.Small}
-	if input.IconButton(c, icon.ChevronLeft, "previous palette", arrows).Clicked {
-		a.setPalette(a.palette - 1)
-	}
-	name := strings.ToUpper(pal.Name) + " " + pal.Zh
-	press(c, 4*pixel.Slots+6+pixel.Measure(name), 16, "palette "+pal.Name, func(g pixel.Canvas, st pixel.State) {
+func (a *App) paletteControl() {
+	k := pixel.K()
+	arrows := input.IconButtonOptions{Variant: pixel.Fixed(input.Ghost), Size: input.Small}
+	input.IconButton(pixel.Fixed(icon.ChevronLeft), "previous palette", func() { a.setPalette(a.palette.Peek() - 1) }, arrows)
+	name := func(p *pixel.Palette) string { return strings.ToUpper(p.Name) + " " + p.Zh }
+	label := ui.NewMemo(func() string { return "palette " + pixel.Palettes[a.palette.Get()].Name })
+	wide := ui.NewMemo(func() float32 {
+		return k.D(4*pixel.Slots + 6 + pixel.Measure(name(pixel.Palettes[a.palette.Get()])))
+	})
+	press(16, label, func() {}, func(g pixel.Canvas, st pixel.State) {
 		g.Rect(0, 2, 4*pixel.Slots+2, 12, pixel.Edge)
 		for i := range pixel.Slots {
 			g.Rect(1+i*4, 3, 4, 10, pixel.Slot(i))
 		}
-		g.Text(4*pixel.Slots+6, 0, name, pixel.Ink, 1)
-	})
-	if input.IconButton(c, icon.ChevronRight, "next palette", arrows).Clicked {
-		a.setPalette(a.palette + 1)
-	}
+		g.Text(4*pixel.Slots+6, 0, name(pixel.Palettes[a.palette.Peek()]), pixel.Ink, 1)
+	}, func() { a.palette.Get() }).Style(s.Width(wide))
+	input.IconButton(pixel.Fixed(icon.ChevronRight), "next palette", func() { a.setPalette(a.palette.Peek() + 1) }, arrows)
 }
 
-func (a *App) sidebar(c *ui.Context) {
-	k := pixel.K(c)
-	here := a.router.Path()
-	ui.Scroll(c).Width(k.D(120)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+func (a *App) sidebar() {
+	k := pixel.K()
+	side := ui.ScrollView().Style(s.Width(k.D(120)), s.NoShrink(true))
+	pixel.Paint(k, side, func(g pixel.Canvas) {
 		g.Rect(0, 0, g.W, g.H, pixel.Face)
 		g.VLine(g.W-2, 0, g.H, pixel.Shade)
 		g.VLine(g.W-1, 0, g.H, pixel.Edge)
-	}).Children(func() {
-		ui.Column(c).Padding(k.D(4)).Gap(k.D(1)).FocusGroup(ui.Vertical).Children(func() {
+	}, nil)
+	side.Children(func() {
+		ui.Column().Style(s.Padding(k.D(4)), s.Gap(k.D(1))).FocusGroup(ui.Vertical).Children(func() {
 			for _, cat := range Categories {
 				n := count(cat.Key)
 				path := "/cat/" + cat.Key
-				on := here == path
-				if press(c, 0, 16, cat.Name, func(g pixel.Canvas, st pixel.State) {
+				on := ui.NewMemo(func() bool { return a.router.Path() == path })
+				press(16, cat.Name, func() { a.Go(path) }, func(g pixel.Canvas, st pixel.State) {
 					ink := pixel.Ink
-					if on {
+					if on.Peek() {
 						g.Rect(0, 0, g.W, g.H, pixel.Accent)
 						ink = pixel.AccentInk
 					} else if st.Hover {
@@ -95,33 +104,31 @@ func (a *App) sidebar(c *ui.Context) {
 					g.Text(17, 0, cat.Name, ink, 1)
 					num := fmt.Sprint(n)
 					g.Micro(g.W-pixel.MicroWidth(num)-3, 6, num, ink, 1)
-				}) {
-					a.Go(path)
-				}
+				}, func() { on.Get() })
 			}
 		})
 	})
 }
 
-func (a *App) statusBar(c *ui.Context) {
-	layout.StatusBar(c, []string{"/ search · P palette · [ ] prev next", fmt.Sprintf("%d entries", len(Entries()))}, layout.StatusBarOptions{})
+func (a *App) statusBar() {
+	layout.StatusBar([]layout.Segment{
+		{ID: "keys", Text: "/ search · P palette · [ ] prev next"},
+		{ID: "entries", Text: fmt.Sprintf("%d entries", len(Entries()))},
+	}, layout.StatusBarOptions{})
 }
 
-// press is a custom-drawn chrome tile; true when clicked.
-func press(c *ui.Context, w, h int, name string, draw func(g pixel.Canvas, st pixel.State)) bool {
-	k := pixel.K(c)
-	shell, base, st := pixel.Shell(c, func() ui.Element { return ui.ButtonBase(c).Label(name) })
-	if w > 0 {
-		shell.Width(k.D(w))
-	}
-	shell.Height(k.D(h)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+// press is a custom-drawn chrome tile, h dots high.
+func press[L ui.StringValue](h int, name L, onClick func(), draw func(g pixel.Canvas, st pixel.State), reads func()) ui.Element {
+	k := pixel.K()
+	tile := pixel.Shell(ui.ButtonBase().Label(name)).OnClick(onClick).Style(s.Height(k.D(h)), s.NoShrink(true))
+	pixel.Paint(k, tile, func(g pixel.Canvas) {
+		st := g.State(tile)
 		draw(g, st)
 		if st.Focus {
 			g.FocusMark(0, 0, g.W, g.H)
 		}
-	})
-	return base.Clicked()
+	}, reads)
+	return tile
 }
 
 // shadow draws s with a shadow one scaled dot down-right.

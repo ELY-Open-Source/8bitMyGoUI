@@ -5,7 +5,9 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/display"
@@ -61,213 +63,219 @@ var sunset = func() image.Image {
 	return img
 }()
 
-func demoIcon(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(8)).AlignItems(ui.End).Children(func() {
+func demoIcon(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(8)), s.Align(s.End)).Children(func() {
 		for sc := 1; sc <= 4; sc++ {
-			display.Icon(c, icon.Heart, display.IconOptions{Slot: pixel.Bad, Scale: sc, Label: fmt.Sprintf("heart ×%d", sc)})
+			display.Icon(icon.Heart, display.IconOptions{Slot: pixel.Bad, Scale: sc, Label: fmt.Sprintf("heart ×%d", sc)})
 		}
 	})
 }
 
-func demoSprite(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(12)).Children(func() {
-		display.Sprite(c, slime, display.SpriteOptions{Scale: 3, FPS: 4, Label: "slime"})
-		display.Sprite(c, slime, display.SpriteOptions{Scale: 3, FPS: 4, Mirror: true, Label: "slime, mirrored"})
+func demoSprite(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(12))).Children(func() {
+		display.Sprite(slime, display.SpriteOptions{Scale: 3, FPS: 4, Label: "slime"})
+		display.Sprite(slime, display.SpriteOptions{Scale: 3, FPS: 4, Mirror: true, Label: "slime, mirrored"})
 	})
 }
 
-func demoPicture(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(8)).AlignItems(ui.End).Children(func() {
-		display.Picture(c, sunset, display.PictureOptions{Label: "sunset"})
-		display.Picture(c, sunset, display.PictureOptions{W: 48, H: 32, Label: "small sunset"})
+func demoPicture(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(8)), s.Align(s.End)).Children(func() {
+		display.Picture(pixel.Fixed(sunset), display.PictureOptions{Label: "sunset"})
+		display.Picture(pixel.Fixed(sunset), display.PictureOptions{W: 48, H: 32, Label: "small sunset"})
 	})
 }
 
 var party = []string{"Aria", "Brom", "Cass", "Dax", "Eve", "Finn", "Gus"}
 
-func demoAvatar(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(6)).Children(func() {
+func demoAvatar(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(6))).Children(func() {
 		for _, n := range party[:5] {
-			display.Avatar(c, n, display.AvatarOptions{Scale: 2})
+			display.Avatar(n, display.AvatarOptions{Scale: 2})
 		}
-		display.Avatar(c, "Sunny", display.AvatarOptions{Scale: 2, Picture: sunset})
+		display.Avatar("Sunny", display.AvatarOptions{Scale: 2, Picture: pixel.Fixed(sunset)})
 	})
 }
 
-func demoAvatarGroup(c *ui.Context, log func(string)) {
-	display.AvatarGroup(c, party, display.AvatarGroupOptions{Scale: 2})
+func demoAvatarGroup(log func(string)) {
+	display.AvatarGroup(party, display.AvatarGroupOptions{Scale: 2})
 }
 
-func demoBadge(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(6)).AlignItems(ui.Center).Children(func() {
+func demoBadge(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(6)), s.Align(s.Center)).Children(func() {
 		for _, n := range []int{3, 42, 128} {
-			display.Badge(c, n, display.BadgeOptions{})
+			display.Badge(pixel.Fixed(n), display.BadgeOptions{})
 		}
-		display.Badge(c, 0, display.BadgeOptions{Text: "NEW", Slot: pixel.Good})
-		display.Badge(c, 0, display.BadgeOptions{Text: "HOT", Slot: pixel.Warn})
+		display.Badge(pixel.Fixed(0), display.BadgeOptions{Text: "NEW", Slot: pixel.Good})
+		display.Badge(pixel.Fixed(0), display.BadgeOptions{Text: "HOT", Slot: pixel.Warn})
 	})
 }
 
-func demoTag(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	tags := ui.Local(c.Root(), demoKey("tags"), func() []string { return []string{"fire", "ice", "thunder", "wind"} })
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		ui.Row(c).Wrap().Gap(k.D(4)).Children(func() {
-			for i, t := range *tags {
-				if display.Tag(c, t, display.TagOptions{Icon: icon.Sparkle, Removable: true}).Removed {
-					*tags = append((*tags)[:i:i], (*tags)[i+1:]...)
-					log("removed " + t)
-				}
-			}
-			display.Tag(c, "locked", display.TagOptions{Icon: icon.Lock, Removable: true, Disabled: true})
+func demoTag(log func(string)) {
+	k := pixel.K()
+	type tag struct {
+		id   int
+		name string
+	}
+	start := []tag{{1, "fire"}, {2, "ice"}, {3, "thunder"}, {4, "wind"}}
+	tags := ui.NewSignalFunc(start, nil)
+	ui.Column().Style(s.Gap(k.D(6))).Children(func() {
+		ui.Row().Style(s.Wrap(true), s.Gap(k.D(4))).Children(func() {
+			pixel.For(tags, func(t tag) int { return t.id }, func(t tag) {
+				display.Tag(t.name, display.TagOptions{Icon: icon.Sparkle, Removable: true, OnRemove: func() {
+					tags.Set(slices.DeleteFunc(slices.Clone(tags.Peek()), func(o tag) bool { return o.id == t.id }))
+					log("removed " + t.name)
+				}})
+			})
+			display.Tag("locked", display.TagOptions{Icon: icon.Lock, Removable: true}).Disabled(true)
 		})
-		if input.Button(c, "RESET", input.ButtonOptions{}).Clicked {
-			*tags = []string{"fire", "ice", "thunder", "wind"}
+		input.Button("RESET", func() {
+			tags.Set(start)
 			log("tags reset")
-		}
+		}, input.ButtonOptions{})
 	})
 }
 
-func demoStatusDot(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Column(c).Gap(k.D(4)).Children(func() {
-		for _, s := range []display.Status{display.Online, display.Away, display.Busy, display.Offline} {
-			ui.Row(c).Gap(k.D(4)).AlignItems(ui.Center).Children(func() {
-				display.StatusDot(c, s, display.StatusDotOptions{Live: true})
-				pixel.Text(c, []string{"Player 1", "Player 2", "Player 3", "Player 4"}[s], pixel.TextOptions{})
+func demoStatusDot(log func(string)) {
+	k := pixel.K()
+	ui.Column().Style(s.Gap(k.D(4))).Children(func() {
+		for i, st := range []display.Status{display.Online, display.Away, display.Busy, display.Offline} {
+			ui.Row().Style(s.Gap(k.D(4)), s.Align(s.Center)).Children(func() {
+				display.StatusDot(pixel.Fixed(st), display.StatusDotOptions{Live: true})
+				pixel.Text([]string{"Player 1", "Player 2", "Player 3", "Player 4"}[i], pixel.TextOptions{})
 			})
 		}
 	})
 }
 
-func demoMedal(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(10)).Children(func() {
+func demoMedal(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(10))).Children(func() {
 		for _, r := range []display.Rank{display.Gold, display.Silver, display.Bronze} {
-			display.Medal(c, r, display.MedalOptions{Scale: 2})
+			display.Medal(r, display.MedalOptions{Scale: 2})
 		}
 	})
 }
 
-func demoTrophy(c *ui.Context, log func(string)) {
-	display.Trophy(c, "Champion 2026", display.TrophyOptions{Scale: 2})
+func demoTrophy(log func(string)) {
+	display.Trophy("Champion 2026", display.TrophyOptions{Scale: 2})
 }
 
-func demoStat(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(24)).Children(func() {
-		display.Stat(c, "SCORE", "42,000", display.StatOptions{Delta: "12%"})
-		display.Stat(c, "LIVES", "2", display.StatOptions{Delta: "1", Down: true})
+func demoStat(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(24))).Children(func() {
+		display.Stat("SCORE", "42,000", display.StatOptions{Delta: pixel.Fixed("12%")})
+		display.Stat("LIVES", "2", display.StatOptions{Delta: pixel.Fixed("1"), Down: pixel.Fixed(true)})
 	})
 }
 
-func demoKeyValue(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Column(c).Width(k.D(160)).Gap(k.D(2)).Children(func() {
+func demoKeyValue(log func(string)) {
+	k := pixel.K()
+	ui.Column().Style(s.Width(k.D(160)), s.Gap(k.D(2))).Children(func() {
 		for _, kv := range [][2]string{{"STR", "18"}, {"DEX", "12"}, {"INT", "7"}, {"LUCK", "99"}} {
-			display.KeyValue(c, kv[0], kv[1], display.KeyValueOptions{})
+			display.KeyValue(kv[0], kv[1], display.KeyValueOptions{})
 		}
 	})
 }
 
-func demoPortrait(c *ui.Context, log func(string)) {
-	display.Portrait(c, "Sir Brom", display.PortraitOptions{Size: 48}, func() {
-		display.Avatar(c, "Brom", display.AvatarOptions{Scale: 3})
+func demoPortrait(log func(string)) {
+	display.Portrait("Sir Brom", display.PortraitOptions{Size: 48}, func() {
+		display.Avatar("Brom", display.AvatarOptions{Scale: 3})
 	})
 }
 
-func demoRibbon(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		display.Ribbon(c, "STAGE 1-1", display.RibbonOptions{})
-		display.Ribbon(c, "BONUS ROUND", display.RibbonOptions{Slot: pixel.Info})
+func demoRibbon(log func(string)) {
+	k := pixel.K()
+	ui.Column().Style(s.Gap(k.D(6))).Children(func() {
+		display.Ribbon("STAGE 1-1", display.RibbonOptions{})
+		display.Ribbon("BONUS ROUND", display.RibbonOptions{Slot: pixel.Info})
 	})
 }
 
-func demoStamp(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(10)).Children(func() {
-		display.Stamp(c, "APPROVED", display.StampOptions{Slot: pixel.Good, Seed: 3})
-		display.Stamp(c, "VOID", display.StampOptions{Seed: 9})
+func demoStamp(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(10))).Children(func() {
+		display.Stamp("APPROVED", display.StampOptions{Slot: pixel.Good, Seed: 3})
+		display.Stamp("VOID", display.StampOptions{Seed: 9})
 	})
 }
 
-func demoEmoji(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Wrap().Gap(k.D(6)).Width(k.D(240)).Children(func() {
+func demoEmoji(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Wrap(true), s.Gap(k.D(6)), s.Width(k.D(240))).Children(func() {
 		for _, name := range display.EmojiNames {
-			display.Emoji(c, name, display.EmojiOptions{Scale: 2})
+			display.Emoji(name, display.EmojiOptions{Scale: 2})
 		}
 	})
 }
 
-func demoFlag(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(12)).Children(func() {
-		display.Flag(c, display.FlagOptions{Scale: 2, Label: "red flag"})
-		display.Flag(c, display.FlagOptions{Slot: pixel.Info, Scale: 2, Label: "blue flag"})
+func demoFlag(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(12))).Children(func() {
+		display.Flag(display.FlagOptions{Scale: 2, Label: "red flag"})
+		display.Flag(display.FlagOptions{Slot: pixel.Info, Scale: 2, Label: "blue flag"})
 	})
 }
 
-func demoGem(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(8)).Children(func() {
+func demoGem(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(8))).Children(func() {
 		for r := display.Common; r <= display.Legendary; r++ {
-			display.Gem(c, r, display.GemOptions{Scale: 2})
+			display.Gem(r, display.GemOptions{Scale: 2})
 		}
 	})
 }
 
-func demoRarityFrame(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
+func demoRarityFrame(log func(string)) {
+	k := pixel.K()
 	items := []string{"Stick", "Bow", "Rapier", "Dragon Lance", "Excalibur"}
-	ui.Row(c).Wrap().Gap(k.D(6)).Children(func() {
+	ui.Row().Style(s.Wrap(true), s.Gap(k.D(6))).Children(func() {
 		for r := display.Common; r <= display.Legendary; r++ {
-			display.RarityFrame(c, r, display.RarityFrameOptions{}, func() { pixel.Text(c, items[r], pixel.TextOptions{}) })
+			display.RarityFrame(r, display.RarityFrameOptions{}, func() { pixel.Text(items[r], pixel.TextOptions{}) })
 		}
 	})
 }
 
-func demoBubble(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
+func demoBubble(log func(string)) {
+	k := pixel.K()
 	lines := []string{"Hey!", "Look up.", "Psst.", "Over here."}
-	ui.Row(c).Wrap().Gap(k.D(8)).AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(s.Wrap(true), s.Gap(k.D(8)), s.Align(s.Center)).Children(func() {
 		for i, side := range []display.Side{display.Bottom, display.Top, display.Left, display.Right} {
-			display.Bubble(c, display.BubbleOptions{Tail: side}, func() { pixel.Text(c, lines[i], pixel.TextOptions{}) })
+			display.Bubble(display.BubbleOptions{Tail: pixel.Fixed(side)}, func() { pixel.Text(lines[i], pixel.TextOptions{}) })
 		}
 	})
 }
 
-func demoSwatch(c *ui.Context, log func(string)) {
-	display.Swatch(c, display.SwatchOptions{})
+func demoSwatch(log func(string)) {
+	display.Swatch(display.SwatchOptions{})
 }
 
-func demoPlaceholder(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(8)).Children(func() {
-		display.Placeholder(c, display.PlaceholderOptions{})
-		display.Placeholder(c, display.PlaceholderOptions{W: 120, H: 40})
+func demoPlaceholder(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(8))).Children(func() {
+		display.Placeholder(display.PlaceholderOptions{})
+		display.Placeholder(display.PlaceholderOptions{W: 120, H: 40})
 	})
 }
 
-func demoFigure(c *ui.Context, log func(string)) {
-	display.Figure(c, "Fig. 1 — a slime, at rest", display.FigureOptions{}, func() {
-		display.Sprite(c, slime, display.SpriteOptions{Scale: 4, Label: "slime"})
+func demoFigure(log func(string)) {
+	display.Figure("Fig. 1 — a slime, at rest", display.FigureOptions{}, func() {
+		display.Sprite(slime, display.SpriteOptions{Scale: 4, Label: "slime"})
 	})
 }
 
-func demoQRCode(c *ui.Context, log func(string)) {
-	display.QRCode(c, "https://mygo.egoist.dev/docs/ui", display.QRCodeOptions{})
+func demoQRCode(log func(string)) {
+	display.QRCode("https://mygo.egoist.dev/docs/ui", display.QRCodeOptions{})
 }
 
-func demoSignpost(c *ui.Context, log func(string)) {
-	boards := []string{"Town", "Dungeon", "Shop"}
-	if r := display.Signpost(c, boards, display.SignpostOptions{}); r.Clicked >= 0 {
-		log("to the " + boards[r.Clicked])
-	}
+func demoSignpost(log func(string)) {
+	boards := []display.Board{{ID: "town", Label: "Town"}, {ID: "dungeon", Label: "Dungeon"}, {ID: "shop", Label: "Shop"}}
+	display.Signpost(boards, display.SignpostOptions{OnClick: func(id string) {
+		i := slices.IndexFunc(boards, func(b display.Board) bool { return b.ID == id })
+		log("to the " + boards[i].Label)
+	}})
 }

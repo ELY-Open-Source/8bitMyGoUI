@@ -197,7 +197,7 @@ func TestTreasureChestOpensOnce(t *testing.T) {
 		wd := &world{clk: newClock(), reduce: reduce}
 		open, opened := ui.NewSignal(false), 0
 		tt := view(t, 200, 200, wd, func() {
-			game.TreasureChest("Chest", fix(data.Item{Sprite: icon.Gem, Name: "Gem"}), open, game.TreasureChestOptions{}).OnChange(func() { opened++ })
+			game.TreasureChest("Chest", fix(data.Item{Sprite: icon.Gem, Name: "Gem"}), open).OnChange(func() { opened++ })
 		})
 		gem := func() int { return count(t, tt.Image(), 0, 0, 24, 21, pixel.Info) }
 		tt.Click("Chest")
@@ -222,7 +222,7 @@ func TestTreasureChestGemStaysInside(t *testing.T) {
 	open := ui.NewSignal(true)
 	tt := view(t, 200, 200, &world{clk: newClock()}, func() {
 		ui.Column().Style(style.Padding(pixel.K().D(20))).Children(func() {
-			game.TreasureChest("Chest", fix(data.Item{Sprite: icon.Gem, Name: "Gem"}), open, game.TreasureChestOptions{})
+			game.TreasureChest("Chest", fix(data.Item{Sprite: icon.Gem, Name: "Gem"}), open)
 		})
 	})
 	if n, in := count(t, tt.Image(), 0, 0, 100, 20, pixel.Info), count(t, tt.Image(), 20, 20, 24, 50, pixel.Info); n != 0 || in == 0 {

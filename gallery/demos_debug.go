@@ -2,8 +2,10 @@ package gallery
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/code"
@@ -31,55 +33,51 @@ const routine = `func jump(h *Hero) {
 	h.Y += h.VY
 }`
 
-func demoBreakpoints(c *ui.Context, log func(string)) {
-	s := codeState(c)
-	if code.Breakpoints(c, "jump.go", routine, s.marks, code.BreakpointsOptions{}).Changed {
-		log(fmt.Sprintf("breakpoints on %d lines", len(s.marks)))
-	}
+func demoBreakpoints(log func(string)) {
+	marks := ui.NewSignalFunc(map[int]bool{4: true}, nil)
+	code.Breakpoints("jump.go", routine, marks).OnChange(func() { log(fmt.Sprintf("breakpoints on %d lines", len(marks.Peek()))) })
 }
 
-func demoVariables(c *ui.Context, log func(string)) {
-	s := codeState(c)
+func demoVariables(log func(string)) {
 	vars := []code.Var{
-		{Name: "hero", Type: "Hero", Value: "{…}", Fields: []code.Var{
-			{Name: "Name", Type: "string", Value: `"Aria"`}, {Name: "HP", Type: "int", Value: "42"},
-			{Name: "Pos", Type: "Vec", Value: "{…}", Fields: []code.Var{{Name: "X", Type: "float64", Value: "12.5"}, {Name: "Y", Type: "float64", Value: "-3"}}},
-			{Name: "Flying", Type: "bool", Value: "false"},
+		{ID: "0", Name: "hero", Type: "Hero", Value: "{…}", Fields: []code.Var{
+			{ID: "0/0", Name: "Name", Type: "string", Value: `"Aria"`}, {ID: "0/1", Name: "HP", Type: "int", Value: "42"},
+			{ID: "0/2", Name: "Pos", Type: "Vec", Value: "{…}", Fields: []code.Var{{ID: "0/2/0", Name: "X", Type: "float64", Value: "12.5"}, {ID: "0/2/1", Name: "Y", Type: "float64", Value: "-3"}}},
+			{ID: "0/3", Name: "Flying", Type: "bool", Value: "false"},
 		}},
-		{Name: "target", Type: "*Enemy", Value: "nil"},
-		{Name: "lives", Type: "uint8", Value: "3"},
+		{ID: "1", Name: "target", Type: "*Enemy", Value: "nil"},
+		{ID: "2", Name: "lives", Type: "uint8", Value: "3"},
 	}
-	if r := code.Variables(c, "Locals", vars, &s.vr, code.VariablesOptions{Width: 220}); r.Changed || r.Toggled {
-		log("at " + s.vr)
-	}
+	chosen := ui.NewSignal("")
+	at := func() { log("at " + chosen.Peek()) }
+	o := code.VariablesOptions{Width: 220, OnToggle: func(string, bool) { at() }}
+	code.Variables("Locals", vars, chosen, o).OnChange(at)
 }
 
-func demoCommandHistory(c *ui.Context, log func(string)) {
-	s := codeState(c)
-	r := code.CommandHistory(c, "History", s.history, &s.pick, code.CommandHistoryOptions{Height: 70})
-	if r.Rerun {
-		log("rerun " + s.history[s.pick])
-	} else if r.Changed {
-		log("picked " + s.history[s.pick])
-	}
+func demoCommandHistory(log func(string)) {
+	history := []code.Command{{ID: "load", Text: "load \"*\",8,1"}, {ID: "run", Text: "run"}, {ID: "help", Text: "help"}, {ID: "xyzzy", Text: "xyzzy"}}
+	pick := ui.NewSignal(history[0].ID)
+	o := code.CommandHistoryOptions{Height: 70, OnRerun: func(cmd code.Command) { log("rerun " + cmd.Text) }}
+	code.CommandHistory("History", history, pick, o).OnChange(func() {
+		i := slices.IndexFunc(history, func(c code.Command) bool { return c.ID == pick.Peek() })
+		log("picked " + history[i].Text)
+	})
 }
 
-func demoShortcutList(c *ui.Context, log func(string)) {
-	code.ShortcutList(c, "Controls", []code.Shortcut{
-		{Action: "Save", Keys: []string{"Ctrl", "S"}}, {Action: "Jump", Keys: []string{"Space"}},
-		{Action: "Pause", Keys: []string{"Esc"}},
-		{Action: "Free gold", Keys: []string{"Alt", "F4"}},
+func demoShortcutList(log func(string)) {
+	code.ShortcutList("Controls", []code.Shortcut{
+		{ID: "save", Action: "Save", Keys: []string{"Ctrl", "S"}}, {ID: "jump", Action: "Jump", Keys: []string{"Space"}},
+		{ID: "pause", Action: "Pause", Keys: []string{"Esc"}},
+		{ID: "gold", Action: "Free gold", Keys: []string{"Alt", "F4"}},
 	}, code.ShortcutListOptions{Width: 300})
 }
 
-func demoDebugGrid(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	code.DebugGrid(c, code.DebugGridOptions{}, func() {
-		ui.Column(c).Padding(k.D(8)).Gap(k.D(6)).Children(func() {
-			if input.Button(c, "ALIGNED?", input.ButtonOptions{}).Clicked {
-				log("pressed on the grid")
-			}
-			pixel.Text(c, "Every edge on a dot.", pixel.TextOptions{})
+func demoDebugGrid(log func(string)) {
+	k := pixel.K()
+	code.DebugGrid(code.DebugGridOptions{}, func() {
+		ui.Column().Style(s.Padding(k.D(8)), s.Gap(k.D(6))).Children(func() {
+			input.Button("ALIGNED?", func() { log("pressed on the grid") }, input.ButtonOptions{})
+			pixel.Text("Every edge on a dot.", pixel.TextOptions{})
 		})
 	})
 }
@@ -94,42 +92,33 @@ rrrrrrrrrr
 ....rr....
 `
 
-func demoPixelEditor(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := codeState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		r := code.PixelEditor(c, "Heart", &s.art, code.PixelEditorOptions{})
-		if r.Changed {
-			log("painted")
-		}
-		if r.Copied {
-			log("art copied")
-		}
-		for _, l := range strings.Split(strings.TrimSpace(s.art), "\n") {
-			pixel.Text(c, l, pixel.TextOptions{Slot: pixel.Faint})
-		}
+func demoPixelEditor(log func(string)) {
+	k := pixel.K()
+	art := ui.NewSignal(heartArt)
+	ui.Column().Style(s.Gap(k.D(6))).Children(func() {
+		o := code.PixelEditorOptions{OnCopy: func() { log("art copied") }}
+		code.PixelEditor("Heart", art, o).OnChange(func() { log("painted") })
+		pixel.DynamicOn(art.Get, func(a string) {
+			for _, l := range strings.Split(strings.TrimSpace(a), "\n") {
+				pixel.Text(l, pixel.TextOptions{Slot: pixel.Faint})
+			}
+		})
 	})
 }
 
-func demoPaletteEditor(c *ui.Context, log func(string)) {
-	s := codeState(c)
-	if code.PaletteEditor(c, "Palette copy", &s.pal, code.PaletteEditorOptions{}).Changed {
-		log("palette edited")
-	}
+func demoPaletteEditor(log func(string)) {
+	pal := ui.NewSignal(*pixel.K().Palette().Peek())
+	code.PaletteEditor("Palette copy", pal).OnChange(func() { log("palette edited") })
 }
 
-func demoSpriteSheet(c *ui.Context, log func(string)) {
-	s := codeState(c)
-	if code.SpriteSheet(c, "Coin", coin, &s.frame, &s.playing, code.SpriteSheetOptions{Scale: 3}).Changed {
-		log(fmt.Sprintf("frame %d, playing %v", s.frame+1, s.playing))
-	}
+func demoSpriteSheet(log func(string)) {
+	frame, playing := ui.NewSignal(0), ui.NewSignal(false)
+	code.SpriteSheet("Coin", coin, frame, playing, code.SpriteSheetOptions{Scale: 3}).OnChange(func() { log(fmt.Sprintf("frame %d, playing %v", frame.Peek()+1, playing.Peek())) })
 }
 
-func demoGlyphMap(c *ui.Context, log func(string)) {
-	s := codeState(c)
-	if code.GlyphMap(c, "Font", &s.glyph, code.GlyphMapOptions{}).Changed {
-		log(fmt.Sprintf("U+%04X", s.glyph))
-	}
+func demoGlyphMap(log func(string)) {
+	glyph := ui.NewSignal('A')
+	code.GlyphMap("Font", glyph).OnChange(func() { log(fmt.Sprintf("U+%04X", glyph.Peek())) })
 }
 
 // program is 6502 lines and the CPU after each.
@@ -146,16 +135,18 @@ var program = []struct {
 	{"DEY", code.CPU{A: 0x00, X: 0x40, Y: 0xFF, SP: 0xFC, P: 0xA5, PC: 0xC008}},
 }
 
-func demoRegisterView(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := codeState(c)
-	p := program[s.step]
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		pixel.Text(c, fmt.Sprintf("$%04X  %s", p.cpu.PC, p.line), pixel.TextOptions{Slot: pixel.Accent})
-		code.RegisterView(c, "CPU", p.cpu, code.RegisterViewOptions{})
-		if input.Button(c, "STEP", input.ButtonOptions{Variant: input.Primary}).Clicked {
-			s.step = (s.step + 1) % len(program)
-			log(program[s.step].line)
-		}
+func demoRegisterView(log func(string)) {
+	k := pixel.K()
+	step := ui.NewSignal(0)
+	ui.Column().Style(s.Gap(k.D(6))).Children(func() {
+		pixel.Text(func() string {
+			p := program[step.Get()]
+			return fmt.Sprintf("$%04X  %s", p.cpu.PC, p.line)
+		}, pixel.TextOptions{Slot: pixel.Accent})
+		code.RegisterView("CPU", func() code.CPU { return program[step.Get()].cpu }, code.RegisterViewOptions{})
+		input.Button("STEP", func() {
+			step.Set((step.Peek() + 1) % len(program))
+			log(program[step.Peek()].line)
+		}, input.ButtonOptions{Variant: pixel.Fixed(input.Primary)})
 	})
 }

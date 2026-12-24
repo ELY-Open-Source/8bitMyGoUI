@@ -41,7 +41,11 @@ func amount(name string, n int) string {
 
 // need panics when a component lacks a required part.
 func need(component, label string, ok bool, what string) {
-	if !ok {
+	switch {
+	case ok:
+	case label == "":
+		panic(fmt.Sprintf("shop: %s requires non-nil %s", component, what))
+	default:
 		panic(fmt.Sprintf("shop: %s %q requires non-nil %s", component, label, what))
 	}
 }

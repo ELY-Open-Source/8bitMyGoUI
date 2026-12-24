@@ -69,8 +69,8 @@ func TestHomeSceneFollowsThePaletteStrip(t *testing.T) {
 		t.Fatalf("no spring scene in %q", tt.Texts())
 	}
 	click(t, tt, "Winter Night")
-	if a.palette != 7 {
-		t.Fatalf("the strip chose palette %d", a.palette)
+	if a.palette.Peek() != 7 {
+		t.Fatalf("the strip chose palette %d", a.palette.Peek())
 	}
 	r, ok := tt.Find("Winter Night scene")
 	if !ok {

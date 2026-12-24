@@ -18,11 +18,11 @@ type InteractPromptOptions struct {
 // InteractPrompt bobs a Ⓐ TALK bubble above target.
 func InteractPrompt[S ui.StringValue](target ui.Element, action S, o InteractPromptOptions) {
 	k, c := pixel.K(), ui.Current()
-	if !target.Valid() {
-		need("InteractPrompt", "", "live target element", nil)
-	}
 	need("InteractPrompt", "", "non-nil action", action)
 	say := pixel.Str(action)
+	if !target.Valid() {
+		need("InteractPrompt", say.Peek(), "non-nil target", nil)
+	}
 	key := o.Key
 	if key == "" {
 		key = "A"

@@ -18,6 +18,17 @@ func open(path string) (*App, *ui.Tester) {
 	return a, ui.NewTester(a.View, 1280, 800)
 }
 
+// clean fails on any read or write MyGo found misplaced.
+func clean(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	for name, at := range map[string][]string{"Untracked": tt.Untracked(), "OwnedWrites": tt.OwnedWrites(),
+		"StaticEffects": tt.StaticEffects(), "StoreWrites": tt.StoreWrites()} {
+		if len(at) > 0 {
+			t.Errorf("%s: %q", name, at)
+		}
+	}
+}
+
 func click(t *testing.T, tt *ui.Tester, label string) {
 	t.Helper()
 	if err := tt.Click(label); err != nil {
@@ -27,11 +38,11 @@ func click(t *testing.T, tt *ui.Tester, label string) {
 
 func TestBootThenStart(t *testing.T) {
 	a, tt := open("")
-	if a.started || !tt.HasText("Press start") {
+	if a.started.Peek() || !tt.HasText("Press start") {
 		t.Fatal("gallery did not open on the boot screen")
 	}
 	tt.Key(0, ui.KeyEnter)
-	if !a.started || !tt.HasText("Foundations") {
+	if !a.started.Peek() || !tt.HasText("Foundations") {
 		t.Fatal("Enter did not start the gallery")
 	}
 }
@@ -64,17 +75,17 @@ func TestNavigation(t *testing.T) {
 func TestPaletteKeysAndButtons(t *testing.T) {
 	a, tt := open("/")
 	tt.Key(0, ui.KeyP)
-	if a.palette != 1 {
-		t.Fatalf("P chose palette %d", a.palette)
+	if a.palette.Peek() != 1 {
+		t.Fatalf("P chose palette %d", a.palette.Peek())
 	}
 	tt.Key(ui.Shift, ui.KeyP)
 	tt.Key(ui.Shift, ui.KeyP)
-	if a.palette != len(pixel.Palettes)-1 {
-		t.Fatalf("Shift+P twice chose palette %d", a.palette)
+	if a.palette.Peek() != len(pixel.Palettes)-1 {
+		t.Fatalf("Shift+P twice chose palette %d", a.palette.Peek())
 	}
 	click(t, tt, "next palette")
-	if a.palette != 0 {
-		t.Fatalf("next palette chose %d", a.palette)
+	if a.palette.Peek() != 0 {
+		t.Fatalf("next palette chose %d", a.palette.Peek())
 	}
 }
 
@@ -89,18 +100,18 @@ func TestSearch(t *testing.T) {
 		t.Fatalf("results: %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyP)
-	if a.palette != 0 {
+	if a.palette.Peek() != 0 {
 		t.Fatal("P changed the palette while typing")
 	}
 	tt.Key(0, ui.KeyEnter)
-	if a.Path() != "/f/dither" || a.query != "" {
-		t.Fatalf("Enter left path %q query %q", a.Path(), a.query)
+	if a.Path() != "/f/dither" || a.query.Peek() != "" {
+		t.Fatalf("Enter left path %q query %q", a.Path(), a.query.Peek())
 	}
 	tt.Key(0, ui.KeySlash)
 	tt.Type("zz")
 	tt.Key(0, ui.KeyEscape)
-	if a.query != "" {
-		t.Fatalf("Escape left query %q", a.query)
+	if a.query.Peek() != "" {
+		t.Fatalf("Escape left query %q", a.query.Peek())
 	}
 }
 
@@ -123,7 +134,7 @@ func TestLostPageAndLocale(t *testing.T) {
 		t.Fatalf("lost page texts %q", tt.Texts())
 	}
 	click(t, tt, "language")
-	if _, ok := tt.Find("继续"); a.locale != pixel.Zh || !ok {
+	if _, ok := tt.Find("继续"); a.locale.Peek() != pixel.Zh || !ok {
 		t.Fatal("language toggle did not switch built-in copy")
 	}
 	click(t, tt, "继续")
@@ -134,10 +145,10 @@ func TestLostPageAndLocale(t *testing.T) {
 
 func TestGoSkipsBootAndSearch(t *testing.T) {
 	a := New("/")
-	a.query = "dith"
+	a.query.Set("dith")
 	a.Go("/f/icons")
-	if !a.started || a.Path() != "/f/icons" || a.query != "" {
-		t.Fatalf("Go left started %v path %q query %q", a.started, a.Path(), a.query)
+	if !a.started.Peek() || a.Path() != "/f/icons" || a.query.Peek() != "" {
+		t.Fatalf("Go left started %v path %q query %q", a.started.Peek(), a.Path(), a.query.Peek())
 	}
 }
 
@@ -146,8 +157,8 @@ func TestSearchResultClearsQuery(t *testing.T) {
 	tt.Key(0, ui.KeySlash)
 	tt.Type("dith")
 	click(t, tt, "Dither")
-	if a.query != "" || a.Path() != "/f/dither" || !tt.HasText("COPY CODE") {
-		t.Fatalf("query %q path %q", a.query, a.Path())
+	if a.query.Peek() != "" || a.Path() != "/f/dither" || !tt.HasText("COPY CODE") {
+		t.Fatalf("query %q path %q", a.query.Peek(), a.Path())
 	}
 }
 
@@ -161,10 +172,12 @@ func TestPathKindMustMatch(t *testing.T) {
 func TestShortcutsYieldToFields(t *testing.T) {
 	a, tt := open("/f/editor")
 	click(t, tt, "Name")
-	tt.TypeKey(0, ui.KeyP, "p")
-	tt.TypeKey(0, ui.KeyBracketRight, "]")
-	if a.palette != 0 || a.Path() != "/f/editor" {
-		t.Fatalf("typing changed palette %d or path %q", a.palette, a.Path())
+	tt.Key(0, ui.KeyP)
+	tt.Type("p")
+	tt.Key(0, ui.KeyBracketRight)
+	tt.Type("]")
+	if a.palette.Peek() != 0 || a.Path() != "/f/editor" {
+		t.Fatalf("typing changed palette %d or path %q", a.palette.Peek(), a.Path())
 	}
 }
 
@@ -249,7 +262,7 @@ func TestDataDemosLogSubmits(t *testing.T) {
 		}
 	}
 	a, tt := open("/c/153-tree")
-	click(t, tt, "Items")
+	click(t, tt, "Bag")
 	n := len(a.logs["153-tree"])
 	tt.Key(0, ui.KeyRight)
 	if len(a.logs["153-tree"]) == n {
@@ -261,7 +274,7 @@ func TestFieldDemoLogsSubmit(t *testing.T) {
 	a, tt := open("/c/100-field")
 	// The group shares its name; the input sits below.
 	r, _ := tt.Find("Call sign")
-	tt.ClickAt(r.X+20, r.Y+58)
+	tt.ClickAt(ui.Point{X: r.X + 20, Y: r.Y + 58})
 	tt.Type("Ace")
 	n := len(a.logs["100-field"])
 	tt.Key(0, ui.KeyEnter)
@@ -274,10 +287,10 @@ func TestDataDemosLogTheirEvents(t *testing.T) {
 	for slug, act := range map[string]func(tt *ui.Tester){
 		"151-list":          func(tt *ui.Tester) { click(t, tt, "Bat") },
 		"152-table":         func(tt *ui.Tester) { click(t, tt, "LV") },
-		"153-tree":          func(tt *ui.Tester) { click(t, tt, "Items"); tt.Key(0, ui.KeyRight) },
+		"153-tree":          func(tt *ui.Tester) { click(t, tt, "Bag"); tt.Key(0, ui.KeyRight) },
 		"154-outline":       func(tt *ui.Tester) { click(t, tt, "Region 2") },
 		"174-searchresults": func(tt *ui.Tester) { click(t, tt, "Fira") },
-		"155-gridview":      func(tt *ui.Tester) { click(t, tt, "loot 3") },
+		"155-gridview":      func(tt *ui.Tester) { tt.Frame(); click(t, tt, "loot 3") },
 		"160-accordion":     func(tt *ui.Tester) { click(t, tt, "Where is the key?") },
 		"162-carousel":      func(tt *ui.Tester) { click(t, tt, "NEXT") },
 		"167-pager":         func(tt *ui.Tester) { click(t, tt, "NEXT") },

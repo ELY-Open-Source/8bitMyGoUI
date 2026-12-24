@@ -9,6 +9,7 @@ import (
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/data"
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 	"github.com/ELY-Open-Source/8bitMyGoUI/shop"
 )
@@ -85,6 +86,43 @@ func TestCheckoutKeepsFocusAndVeilsWhenOff(t *testing.T) {
 	// Off, the content wears the Face checker veil.
 	if on, off := shot(false), shot(true); on == off {
 		t.Fatalf("EDIT CART looks the same off: %d Face dots", on)
+	}
+	// The veil follows a checkout turned off later.
+	off := ui.NewSignal(false)
+	live := open(t, 600, 300, func() {
+		shop.Checkout("Checkout", ui.NewSignal(0), shop.CheckoutOptions{}, func() {
+			pixel.Text("CART", pixel.TextOptions{})
+		}).Disabled(off)
+	})
+	x, y, w, h := live.Box("CART")
+	on := live.Dots().Count(x, y, w, h, pixel.Face)
+	uitest.Set(live, off, true)
+	if now := live.Dots().Count(x, y, w, h, pixel.Face); now <= on {
+		t.Fatalf("turned off, CART has %d Face dots from %d", now, on)
+	}
+	uitest.Set(live, off, false)
+	if now := live.Dots().Count(x, y, w, h, pixel.Face); now != on {
+		t.Fatalf("back on, CART has %d Face dots from %d", now, on)
+	}
+}
+
+func TestMissingPartsPanic(t *testing.T) {
+	n := func() int { return 0 }
+	cases := map[string]func(){
+		"shop: Wallet requires non-nil gold":        func() { shop.Wallet(nil, n, shop.WalletOptions{}) },
+		"shop: Wallet requires non-nil gems":        func() { shop.Wallet(n, nil, shop.WalletOptions{}) },
+		`shop: Cart "C" requires non-nil lines`:     func() { shop.Cart("C", nil, shop.CartOptions{}) },
+		`shop: Quantity "Q" requires non-nil value`: func() { shop.Quantity("Q", nil, shop.QuantityOptions{}) },
+	}
+	ran := 0
+	for want, build := range cases {
+		t.Run(want, func(t *testing.T) {
+			ran++
+			uitest.MustPanic(t, want, func() { open(t, 300, 200, build) })
+		})
+	}
+	if ran == 0 {
+		t.Fatal("no case ran")
 	}
 }
 

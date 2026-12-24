@@ -16,10 +16,10 @@ func TestCalendarDemoReadsLocalDays(t *testing.T) {
 	}
 	// 21:00 in New York is already the 14th in UTC.
 	now := time.Date(2026, 10, 13, 21, 0, 0, 0, ny)
-	tt := ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Now: func() time.Time { return now }})
-		demoCalendarHeatmap(c, func(string) {})
-	}, 800, 200)
+	tt := ui.NewTesterWith(func() {
+		pixel.Use(pixel.Settings{Palette: pixel.Fixed(pixel.SpringDay)})
+		demoCalendarHeatmap(func(string) {})
+	}, 800, 200, ui.TesterOptions{Now: now})
 	r, ok := tt.Find("Play days 2026")
 	if !ok {
 		t.Fatalf("no heatmap in %q", tt.Texts())

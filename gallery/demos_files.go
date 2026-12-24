@@ -5,12 +5,12 @@ import (
 	"slices"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"github.com/ELY-Open-Source/8bitMyGoUI/files"
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 var filesEntries = []Entry{
@@ -25,149 +25,155 @@ var filesEntries = []Entry{
 }
 
 // disk is the demo's drive, from C: down.
-var disk = files.Dir{Name: "C:", Files: []files.File{{Name: "AUTOEXEC.BAT", Kind: files.Code, Size: 512}}, Dirs: []files.Dir{
-	{Name: "GAMES", Dirs: []files.Dir{{Name: "HERO QUEST", Files: []files.File{
-		{Name: "SAVE1.SAV", Kind: files.Archive, Size: 8192},
-		{Name: "MAP.PNG", Kind: files.Image, Size: 48_000},
-		{Name: "THEME.MID", Kind: files.Audio, Size: 21_504},
-		{Name: "CHEATS.TXT", Kind: files.Text, Size: 1_337},
-	}}}, Files: []files.File{{Name: "README.TXT", Kind: files.Text, Size: 2_048}}},
-	{Name: "MUSIC", Files: []files.File{
-		{Name: "BOSS FIGHT.MID", Kind: files.Audio, Size: 30_720},
-		{Name: "CREDITS.MID", Kind: files.Audio, Size: 12_288},
+var disk = files.Dir{ID: "0", Name: "C:", Files: []files.File{{ID: "AUTOEXEC.BAT", Name: "AUTOEXEC.BAT", Kind: files.Code, Size: 512}}, Dirs: []files.Dir{
+	{ID: "0/0", Name: "GAMES", Dirs: []files.Dir{{ID: "0/0/0", Name: "HERO QUEST", Files: []files.File{
+		{ID: "SAVE1.SAV", Name: "SAVE1.SAV", Kind: files.Archive, Size: 8192},
+		{ID: "MAP.PNG", Name: "MAP.PNG", Kind: files.Image, Size: 48_000},
+		{ID: "THEME.MID", Name: "THEME.MID", Kind: files.Audio, Size: 21_504},
+		{ID: "CHEATS.TXT", Name: "CHEATS.TXT", Kind: files.Text, Size: 1_337},
+	}}}, Files: []files.File{{ID: "README.TXT", Name: "README.TXT", Kind: files.Text, Size: 2_048}}},
+	{ID: "0/1", Name: "MUSIC", Files: []files.File{
+		{ID: "BOSS FIGHT.MID", Name: "BOSS FIGHT.MID", Kind: files.Audio, Size: 30_720},
+		{ID: "CREDITS.MID", Name: "CREDITS.MID", Kind: files.Audio, Size: 12_288},
 	}},
 }}
 
 // path is the demo path's folder names, root first.
 var path = []string{"C:", "GAMES", "HERO QUEST", "SAVES"}
 
-type filesDemo struct {
-	dir                          string
-	file, grid, block, trash, at int
-	saves                        []files.Save
-	ups                          []files.Upload
-	started                      time.Time
+// fileAt is file id's place in dir, or -1.
+func fileAt(d files.Dir, dir, id string) int {
+	if d.ID == dir {
+		return slices.IndexFunc(d.Files, func(f files.File) bool { return f.ID == id })
+	}
+	for _, sub := range d.Dirs {
+		if i := fileAt(sub, dir, id); i >= 0 {
+			return i
+		}
+	}
+	return -1
 }
 
-func filesState(c *ui.Context) *filesDemo {
-	return ui.Local(c.Root(), demoKey("files"), func() filesDemo {
-		return filesDemo{dir: "0/0/0", file: -1, grid: -1, trash: 3, at: len(path) - 1, saves: []files.Save{
-			{Title: "HERO QUEST", Icon: icon.Sword},
-			{Title: "SPACE RACE", Icon: icon.Star, Slot: pixel.Warn},
-			{Title: "MONSTER FARM", Icon: icon.Heart, Slot: pixel.Bad},
-			{Title: "PUZZLE TOWER", Icon: icon.Gem, Slot: pixel.Magic},
-			{Title: "FISHING DAY", Icon: icon.Drop, Slot: pixel.Info},
-		}, ups: []files.Upload{
-			{Name: "SPEEDRUN.ZIP", Kind: files.Archive, Size: 9 << 20},
-			{Name: "BOSS.PNG", Kind: files.Image, Size: 3 << 20},
-			{Name: "LEVEL 9.MAP", Kind: files.Code, Size: 1 << 20, Sent: 1 << 19, Failed: true},
-		}}
-	})
+func demoFileExplorer(log func(string)) {
+	dir, file := ui.NewSignal("0/0/0"), ui.NewSignal("")
+	at := func(id string) int { return fileAt(disk, dir.Peek(), id) }
+	box := files.FileExplorer("Explorer", pixel.Fixed(disk), dir, file, files.FileExplorerOptions{OnOpen: func(id string) {
+		log(fmt.Sprintf("open file %d", at(id)))
+	}})
+	box.OnChange(func() { log(fmt.Sprintf("folder %s, file %d", dir.Peek(), at(file.Peek()))) })
 }
 
-func demoFileExplorer(c *ui.Context, log func(string)) {
-	s := filesState(c)
-	r := files.FileExplorer(c, "Explorer", disk, &s.dir, &s.file, files.FileExplorerOptions{})
-	if r.Changed {
-		log(fmt.Sprintf("folder %s, file %d", s.dir, s.file))
-	}
-	if r.Opened {
-		log(fmt.Sprintf("open file %d", s.file))
-	}
+func demoFileGrid(log func(string)) {
+	all := slices.Concat(disk.Dirs[0].Dirs[0].Files, []files.File{{ID: "SECRET LEVEL", Name: "SECRET LEVEL", Kind: files.Folder}})
+	chosen := ui.NewSignal("")
+	grid := files.FileGrid("Files", all, chosen, files.FileGridOptions{Height: 150, OnOpen: func(id string) { log("open " + id) }})
+	grid.OnChange(func() { log("chose " + chosen.Peek()) })
 }
 
-func demoFileGrid(c *ui.Context, log func(string)) {
-	s := filesState(c)
-	all := slices.Concat(disk.Dirs[0].Dirs[0].Files, []files.File{{Name: "SECRET LEVEL", Kind: files.Folder}})
-	r := files.FileGrid(c, "Files", all, &s.grid, files.FileGridOptions{Height: 150})
-	if r.Changed {
-		log("chose " + all[s.grid].Name)
-	}
-	if r.Opened {
-		log("open " + all[s.grid].Name)
-	}
-}
-
-func demoFileIcon(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
+func demoFileIcon(log func(string)) {
+	k := pixel.K()
 	kinds := []files.Kind{files.Folder, files.Text, files.Image, files.Audio, files.Code, files.Archive}
-	ui.Column(c).Gap(k.D(6)).Children(func() {
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
 		for _, scale := range []int{1, 2} {
-			ui.Row(c).Gap(k.D(6)).Children(func() {
+			ui.Row().Style(style.Gap(k.D(6))).Children(func() {
 				for _, kind := range kinds {
-					files.FileIcon(c, kind, files.FileIconOptions{Scale: scale})
+					files.FileIcon(kind, files.FileIconOptions{Scale: scale})
 				}
 			})
 		}
 	})
 }
 
-func demoPathBar(c *ui.Context, log func(string)) {
-	s := filesState(c)
+func demoPathBar(log func(string)) {
+	at := ui.NewSignal(len(path) - 1)
 	// Climbing up trims the path; the reset walks back down.
-	r := files.PathBar(c, "Path", path[:s.at+1], files.PathBarOptions{})
-	if r.Clicked >= 0 {
-		s.at = r.Clicked
-		log("up to " + path[s.at])
+	parts := func() []input.Option {
+		var out []input.Option
+		for _, p := range path[:at.Get()+1] {
+			out = append(out, input.Option{ID: p, Label: p})
+		}
+		return out
 	}
-	if s.at < len(path)-1 && input.Button(c, "BACK DOWN", input.ButtonOptions{Size: input.Small}).Clicked {
-		s.at = len(path) - 1
-		log("down to " + path[s.at])
-	}
+	files.PathBar("Path", parts, files.PathBarOptions{OnClick: func(id string) {
+		at.Set(slices.Index(path, id))
+		log("up to " + id)
+	}})
+	pixel.Show(func() bool { return at.Get() < len(path)-1 }, func() {
+		input.Button("BACK DOWN", func() {
+			at.Set(len(path) - 1)
+			log("down to " + path[at.Peek()])
+		}, input.ButtonOptions{Size: input.Small})
+	})
 }
 
-func demoMemoryCard(c *ui.Context, log func(string)) {
-	s := filesState(c)
-	r := files.MemoryCard(c, "Memory card 1", s.saves, &s.block, files.MemoryCardOptions{})
-	if r.Changed {
-		log(fmt.Sprintf("block %d", s.block+1))
-	}
-	if r.Deleted >= 0 {
-		log("deleted " + s.saves[r.Deleted].Title)
-		s.saves = append(s.saves[:r.Deleted:r.Deleted], s.saves[r.Deleted+1:]...)
-	}
+func demoMemoryCard(log func(string)) {
+	saves := ui.NewSignalFunc([]files.Save{
+		{ID: "HERO QUEST", Title: "HERO QUEST", Icon: icon.Sword},
+		{ID: "SPACE RACE", Title: "SPACE RACE", Icon: icon.Star, Slot: pixel.Warn},
+		{ID: "MONSTER FARM", Title: "MONSTER FARM", Icon: icon.Heart, Slot: pixel.Bad},
+		{ID: "PUZZLE TOWER", Title: "PUZZLE TOWER", Icon: icon.Gem, Slot: pixel.Magic},
+		{ID: "FISHING DAY", Title: "FISHING DAY", Icon: icon.Drop, Slot: pixel.Info},
+	}, nil)
+	block := ui.NewSignal(0)
+	card := files.MemoryCard("Memory card 1", saves, block, files.MemoryCardOptions{OnDelete: func(id string) {
+		log("deleted " + id)
+		saves.Set(slices.DeleteFunc(slices.Clone(saves.Peek()), func(s files.Save) bool { return s.ID == id }))
+	}})
+	card.OnChange(func() { log(fmt.Sprintf("block %d", block.Peek()+1)) })
 }
 
-func demoDiskUsage(c *ui.Context, log func(string)) {
-	files.DiskUsage(c, "Disk", []files.Use{
-		{Name: "GAMES", Bytes: 41 << 30}, {Name: "SCREENSHOTS", Bytes: 6 << 30},
-		{Name: "MUSIC", Bytes: 12 << 30}, {Name: "SAVES", Bytes: 300 << 20},
-	}, 128<<30, files.DiskUsageOptions{Width: 220})
+func demoDiskUsage(log func(string)) {
+	files.DiskUsage("Disk", []files.Use{
+		{ID: "GAMES", Name: "GAMES", Bytes: 41 << 30}, {ID: "SCREENSHOTS", Name: "SCREENSHOTS", Bytes: 6 << 30},
+		{ID: "MUSIC", Name: "MUSIC", Bytes: 12 << 30}, {ID: "SAVES", Name: "SAVES", Bytes: 300 << 20},
+	}, pixel.Fixed(int64(128<<30)), files.DiskUsageOptions{Width: 220})
 }
 
-func demoUploadQueue(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := filesState(c)
-	if s.started.IsZero() {
-		s.started = k.Now()
-	}
+func demoUploadQueue(log func(string)) {
+	c := ui.Current()
+	queue := ui.NewSignalFunc([]files.Upload{
+		{ID: "SPEEDRUN.ZIP", Name: "SPEEDRUN.ZIP", Kind: files.Archive, Size: 9 << 20},
+		{ID: "BOSS.PNG", Name: "BOSS.PNG", Kind: files.Image, Size: 3 << 20},
+		{ID: "LEVEL 9.MAP", Name: "LEVEL 9.MAP", Kind: files.Code, Size: 1 << 20, Sent: 1 << 19, Failed: true},
+	}, nil)
+	const frame = time.Second / 4
+	started := c.Now()
 	// The demo sends a megabyte a second, row by row.
-	sent := int64(k.Since(c, s.started, 4, 60)) << 18
-	ups := make([]files.Upload, len(s.ups))
-	for i, u := range s.ups {
-		if !u.Failed {
-			u.Sent = min(u.Size, sent)
-			sent = max(0, sent-u.Size)
+	steps := func(now time.Time) int { return min(60, int(max(0, now.Sub(started))/frame)) }
+	now := pixel.At(func(now time.Time) time.Time {
+		if n := steps(now); n < 60 {
+			return started.Add(time.Duration(n+1) * frame)
 		}
-		ups[i] = u
+		return time.Time{}
+	})
+	ups := func() []files.Upload {
+		sent := int64(steps(now.Get())) << 18
+		out := slices.Clone(queue.Get())
+		for i, u := range out {
+			if !u.Failed {
+				out[i].Sent = min(u.Size, sent)
+				sent = max(0, sent-u.Size)
+			}
+		}
+		return out
 	}
-	if r := files.UploadQueue(c, "Uploads", ups, files.UploadQueueOptions{}); r.Canceled >= 0 {
-		log("canceled " + s.ups[r.Canceled].Name)
-		s.ups = append(s.ups[:r.Canceled:r.Canceled], s.ups[r.Canceled+1:]...)
-	}
+	files.UploadQueue("Uploads", ups, files.UploadQueueOptions{OnCancel: func(id string) {
+		log("canceled " + id)
+		queue.Set(slices.DeleteFunc(slices.Clone(queue.Peek()), func(u files.Upload) bool { return u.ID == id }))
+	}})
 }
 
-func demoTrash(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := filesState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		if files.Trash(c, "Trash", s.trash, files.TrashOptions{}).Emptied {
-			log(fmt.Sprintf("emptied %d", s.trash))
-			s.trash = 0
-		}
-		if input.Button(c, "THROW AWAY", input.ButtonOptions{Size: input.Small}).Clicked {
-			s.trash++
-			log(fmt.Sprintf("threw one away: %d", s.trash))
-		}
+func demoTrash(log func(string)) {
+	k := pixel.K()
+	trash := ui.NewSignal(3)
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		files.Trash("Trash", trash.Get, func() {
+			log(fmt.Sprintf("emptied %d", trash.Peek()))
+			trash.Set(0)
+		})
+		input.Button("THROW AWAY", func() {
+			trash.Set(trash.Peek() + 1)
+			log(fmt.Sprintf("threw one away: %d", trash.Peek()))
+		}, input.ButtonOptions{Size: input.Small})
 	})
 }

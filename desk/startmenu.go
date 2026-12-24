@@ -38,7 +38,8 @@ func StartMenu[V ui.ListValue[Program]](text string, programs V, onLaunch func(p
 	m := &start{
 		open: ui.NewSignal(false),
 		path: ui.NewSignalFunc([]int{0}, slices.Equal[[]int]),
-		all:  listed("StartMenu", text, programs, func(p Program) string { return p.ID }, checkPrograms),
+		all: listed("StartMenu", text, programs, func(p Program) string { return p.ID },
+			func(ps []Program) { checkPrograms(text, ps) }),
 	}
 	m.run = func(path string) {
 		slog.Debug("8bit: start menu launched", "label", text, "program", path)
@@ -50,7 +51,7 @@ func StartMenu[V ui.ListValue[Program]](text string, programs V, onLaunch func(p
 			m.open.Set(false)
 		}
 	})
-	ui.Watch(func() int { return len(m.all.Get()) }, func(int, int) { m.fit() })
+	ui.WatchFunc(func() []int { return fit(m.all.Get(), m.path.Get()) }, func(path, _ []int) { m.path.Set(path) }, nil)
 	root := ui.Box()
 	// Turned off by the caller, an open menu closes.
 	root.DrawOver(func(p *ui.Painter, r ui.Rect) {
@@ -92,7 +93,7 @@ func (m *start) show() {
 }
 
 // checkPrograms fails on blank, slashed or twin names.
-func checkPrograms(ps []Program) {
+func checkPrograms(label string, ps []Program) {
 	if len(ps) == 0 {
 		panic("desk: a START menu level is empty")
 	}
@@ -103,30 +104,29 @@ func checkPrograms(ps []Program) {
 			panic(fmt.Sprintf("desk: START menu program %q is blank, slashed or twice", p.Name))
 		}
 		if ids[p.ID] {
-			panic(fmt.Sprintf("desk: StartMenu %q duplicate key %v (keys must be unique)", p.Name, p.ID))
+			panic(fmt.Sprintf("desk: StartMenu %q duplicate key %v (keys must be unique)", label, p.ID))
 		}
 		seen[p.Name], ids[p.ID] = true, true
 		if p.Programs != nil {
-			checkPrograms(p.Programs)
+			checkPrograms(label, p.Programs)
 		}
 	}
 }
 
-// fit trims the path to the programs now given.
-func (m *start) fit() {
-	items, path := m.all.Peek(), slices.Clone(m.path.Peek())
+// fit is the path trimmed to the programs now given.
+func fit(items []Program, path []int) []int {
+	path = slices.Clone(path)
 	for d, i := range path {
 		if i >= len(items) {
-			m.path.Set(append(path[:d], len(items)-1))
-			return
+			return append(path[:d], len(items)-1)
 		}
 		if d+1 < len(path) {
 			if items = items[i].Programs; items == nil {
-				m.path.Set(path[:d+1])
-				return
+				return path[:d+1]
 			}
 		}
 	}
+	return path
 }
 
 // level is the programs at a depth of the path.
@@ -150,7 +150,7 @@ func (m *start) launch(path []int) {
 
 // key walks the deepest level; Right or Enter goes in.
 func (m *start) key(key ui.Key) bool {
-	path := slices.Clone(m.path.Peek())
+	path := fit(m.all.Peek(), m.path.Peek())
 	d := len(path) - 1
 	items := level(m.all.Peek(), path, d)
 	enter := key == ui.KeyEnter || key == ui.KeySpace
@@ -188,7 +188,7 @@ func (m *start) list(k pixel.Kit, anchor ui.Element) {
 		panel.Children(func() {
 			// The columns are remade as the open levels change.
 			pixel.DynamicOn(func() string {
-				path := m.path.Get()
+				path := fit(m.all.Get(), m.path.Get())
 				var names []string
 				for d := range path {
 					for _, p := range level(m.all.Get(), path, d) {
@@ -204,7 +204,8 @@ func (m *start) list(k pixel.Kit, anchor ui.Element) {
 
 // columns makes a framed column for each open level.
 func (m *start) columns(k pixel.Kit, below bool) {
-	ps, path := m.all.Peek(), m.path.Peek()
+	ps := m.all.Peek()
+	path := fit(ps, m.path.Peek())
 	// Submenus grow away from START, so open rows hold still.
 	align := style.End
 	if below {

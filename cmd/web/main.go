@@ -10,6 +10,7 @@ import (
 	"syscall/js"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/feedback"
@@ -20,8 +21,11 @@ import (
 // dot is DIPs per dot; each dot is one pixel.
 const dot = gallery.Dot
 
-// catchUp caps the replay after a hidden tab.
+// catchUp caps the replay of one call.
 const catchUp = 500 * time.Millisecond
+
+// step is how far every Tester frame moves its clock.
+const step = 16 * time.Millisecond
 
 type host struct {
 	app    *gallery.App
@@ -32,14 +36,12 @@ type host struct {
 	over   bool
 	dead   bool
 	began  time.Time
-	// wall is when the Tester clock last caught up.
-	wall time.Time
+	// synced tells that this call's clock sync painted a frame.
+	synced bool
 }
 
 func main() {
 	h := &host{app: gallery.New("/")}
-	// Components keep real time while the Tester clock lags.
-	h.app.SetClock(time.Now)
 	api := js.Global().Get("Object").New()
 	export := func(name string, fn func(args []js.Value) any) {
 		api.Set(name, js.FuncOf(func(_ js.Value, args []js.Value) any { return h.guard(name, args, fn) }))
@@ -48,7 +50,7 @@ func main() {
 	export("resize", func(a []js.Value) any { h.size(a[0].Int(), a[1].Int()); return h.out() })
 	export("pointer", h.pointer)
 	export("wheel", func(a []js.Value) any {
-		h.tt.Scroll(dip(a[0]), dip(a[1]), dip(a[2]), dip(a[3]))
+		h.tt.Scroll(point(a[0], a[1]), dip(a[2]), dip(a[3]))
 		return h.out()
 	})
 	export("key", h.key)
@@ -62,7 +64,12 @@ func main() {
 	})
 	export("focus", func(a []js.Value) any { h.tt.SetFocused(a[0].Bool()); return h.out() })
 	export("go", func(a []js.Value) any { h.app.Go(a[0].String()); h.tt.Frame(); return h.out() })
-	export("frame", func([]js.Value) any { h.tt.Frame(); return h.out() })
+	export("frame", func([]js.Value) any {
+		if !h.synced {
+			h.tt.Frame()
+		}
+		return h.out()
+	})
 	export("stats", h.stats)
 	export("texts", func([]js.Value) any { return toJS(h.tt.Texts()) })
 	export("find", func(a []js.Value) any {
@@ -91,10 +98,11 @@ func (h *host) guard(name string, args []js.Value, fn func([]js.Value) any) (res
 	// An empty clipboard after a call means nothing was copied.
 	if h.tt != nil {
 		h.tt.SetClipboard("")
+	}
+	h.began = time.Now()
+	if h.tt != nil {
 		h.sync()
 	}
-	pixel.ResetDue()
-	h.began = time.Now()
 	return fn(args)
 }
 
@@ -111,17 +119,22 @@ func (h *host) crash(why string) (res any) {
 			res = h.crash(fmt.Sprintf("%s\n\nGAME OVER failed: %v", why, r))
 		}
 	}()
-	h.tt = ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.WinterNight, Dot: dot, Now: time.Now})
-		ui.Column(c).Fill().Center().Children(func() {
-			if feedback.ErrorState(c, why, feedback.ErrorStateOptions{}).Continue {
+	h.open(func() {
+		pixel.Use(pixel.Settings{Palette: pixel.Fixed(pixel.WinterNight), Dot: dot})
+		fill := style.Width(style.Fill)
+		ui.Column().Style(fill, style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			feedback.ErrorState(why, feedback.ErrorStateOptions{OnContinue: func() {
 				js.Global().Get("location").Call("reload")
-			}
+			}})
 		})
-	}, h.w*dot, h.h*dot)
-	h.tt.SetScale(1.0 / dot)
-	h.wall = time.Now()
+	})
 	return h.out()
+}
+
+// open shows view on the real clock.
+func (h *host) open(view func()) {
+	h.tt = ui.NewTesterWith(view, float32(h.w*dot), float32(h.h*dot), ui.TesterOptions{Now: time.Now()})
+	h.tt.SetScale(1.0 / dot)
 }
 
 // start sizes the window and opens any deep link.
@@ -130,37 +143,47 @@ func (h *host) start(a []js.Value) any {
 	if path := a[2].String(); path != "" {
 		h.app.Go(path)
 	}
-	h.tt = ui.NewTester(h.app.View, h.w*dot, h.h*dot)
-	h.tt.SetScale(1.0 / dot)
-	h.wall = time.Now()
+	h.open(h.app.View)
 	slog.Info("8bit: start", "dots", fmt.Sprintf("%dx%d", h.w, h.h), "path", h.app.Path())
 	return h.out()
 }
 
-// sync moves the Tester clock on with the real one.
+// sync moves the Tester clock up to the real one.
 func (h *host) sync() {
-	now := time.Now()
-	h.tt.Advance(min(now.Sub(h.wall), catchUp))
-	h.wall = now
+	// Input frames may run it ahead; it never steps back.
+	ahead := time.Since(h.tt.Now())
+	if h.synced = ahead > step; h.synced {
+		// Advance ends with a frame of one more step.
+		h.tt.Advance(min(ahead, catchUp) - step)
+	}
+}
+
+// due is the real time until Go wants a frame.
+func (h *host) due() (time.Duration, bool) {
+	next, ok := step, h.tt.FrameRequested()
+	if !ok {
+		next, ok = h.tt.NextTimer()
+	}
+	return max(time.Until(h.tt.Now().Add(next)), 0), ok
 }
 
 func (h *host) size(w, ht int) {
 	h.w, h.h = w, ht
-	h.tt.SetSize(w*dot, ht*dot)
+	h.tt.Resize(float32(w*dot), float32(ht*dot))
 	slog.Info("8bit: resize", "dots", fmt.Sprintf("%dx%d", w, ht))
 }
 
 func (h *host) pointer(a []js.Value) any {
-	x, y := dip(a[1]), dip(a[2])
+	p := point(a[1], a[2])
 	switch kind := a[0].String(); kind {
 	case "move":
-		h.tt.Move(x, y)
+		h.tt.MoveTo(p)
 	case "down":
-		h.tt.Press(x, y)
+		h.tt.Press(p, 0)
 	case "up":
-		h.tt.Release(x, y)
+		h.tt.Release(p)
 	case "right":
-		h.tt.RightClickAt(x, y)
+		h.tt.RightClickAt(p)
 	default:
 		panic("web: unknown pointer kind " + kind)
 	}
@@ -184,10 +207,11 @@ func (h *host) out() any {
 	js.CopyBytesToJS(pix, img.Pix)
 	// took is Go's share; the page adds its blit.
 	took := float64(time.Since(h.began).Microseconds()) / 1000
-	res := map[string]any{"w": img.Rect.Dx(), "h": img.Rect.Dy(), "pix": pix, "path": h.app.Path(), "cursor": int(h.tt.Cursor()), "took": took}
-	if due := pixel.Due(); !due.IsZero() {
-		// Asked on the Tester clock, which may lag.
-		res["due"] = float64(due.Sub(h.tt.Now()).Milliseconds())
+	// The page counts cursors from the arrow; 0 is unset.
+	cursor := max(int(h.tt.Cursor())-1, 0)
+	res := map[string]any{"w": img.Rect.Dx(), "h": img.Rect.Dy(), "pix": pix, "path": h.app.Path(), "cursor": cursor, "took": took}
+	if due, ok := h.due(); ok {
+		res["due"] = float64(due.Milliseconds())
 	}
 	if r, ok := h.tt.TextCaret(); ok {
 		res["caret"] = []any{float64(r.X / dot), float64(r.Y / dot), float64(r.H / dot)}
@@ -207,6 +231,8 @@ func (h *host) stats([]js.Value) any {
 }
 
 func dip(v js.Value) float32 { return float32(v.Float() * dot) }
+
+func point(x, y js.Value) ui.Point { return ui.Point{X: dip(x), Y: dip(y)} }
 
 func toJS(s []string) any {
 	out := make([]any, len(s))

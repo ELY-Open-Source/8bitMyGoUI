@@ -2,15 +2,15 @@ package gallery
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/account"
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
+	"github.com/egoist/mygo/ui"
 )
 
 var accountEntries = []Entry{
@@ -26,132 +26,101 @@ var accountEntries = []Entry{
 	{395, "LanguagePicker", "语言选择", "account", "Languages by their own names, flags beside. ▶ marks yours.", demoLanguagePicker},
 }
 
-type accountDemo struct {
-	music, sfx, fullscreen, scanlines bool
-	speed, lang, failures             int
-	binds                             []account.Binding
-	look                              account.Look
-	name, password, grid              string
-	sessions                          []account.Session
-}
+var speeds = []input.Option{{ID: "SLOW", Label: "SLOW"}, {ID: "NORMAL", Label: "NORMAL"}, {ID: "FAST", Label: "FAST"}, {ID: "INSTANT", Label: "INSTANT"}}
 
-func accountState(c *ui.Context) *accountDemo {
-	now := pixel.K(c).Now()
-	return ui.Local(c.Root(), demoKey("account"), func() accountDemo {
-		return accountDemo{
-			music: true, sfx: true, scanlines: true, speed: 1,
-			binds: []account.Binding{
-				{Action: "Jump", Key: ui.KeySpace}, {Action: "Attack", Key: ui.KeyZ}, {Action: "Dash", Key: ui.KeyZ}, {Action: "Map", Key: ui.KeyM},
-			},
-			sessions: []account.Session{
-				{Device: "This laptop", Icon: icon.Globe, Seen: now, Current: true},
-				{Device: "Game console", Icon: icon.Gamepad, Seen: now.Add(-2 * time.Hour)},
-				{Device: "Old phone", Icon: icon.Phone, Seen: now.Add(-72 * time.Hour)},
-			},
-		}
-	})
-}
-
-var speeds = []string{"SLOW", "NORMAL", "FAST", "INSTANT"}
-
-func demoSettingsList(c *ui.Context, log func(string)) {
-	s := accountState(c)
-	toggle := func(label string, on *bool) func() {
+func demoSettingsList(log func(string)) {
+	music, sfx, fullscreen, scanlines := ui.NewSignal(true), ui.NewSignal(true), ui.NewSignal(false), ui.NewSignal(true)
+	toggle := func(label string, on *ui.Signal[bool]) func() {
 		return func() {
 			// The row shows the label; the switch says it aloud.
-			if input.Switch(c, "", on, input.SwitchOptions{Label: label}).Changed {
-				log(fmt.Sprintf("%s %v", label, *on))
-			}
+			input.Switch("", on, input.SwitchOptions{Label: label}).OnChange(func() { log(fmt.Sprintf("%s %v", label, on.Peek())) })
 		}
 	}
-	account.SettingsList(c, "Settings", []account.SettingsSection{
-		{Title: "AUDIO", Settings: []account.Setting{{Label: "Music", Control: toggle("Music", &s.music)}, {Label: "Sound effects", Control: toggle("Sound effects", &s.sfx)}}},
-		{Title: "VIDEO", Settings: []account.Setting{{Label: "Full screen", Control: toggle("Full screen", &s.fullscreen)}, {Label: "Scanlines", Control: toggle("Scanlines", &s.scanlines)}}},
+	account.SettingsList("Settings", []account.SettingsSection{
+		{Title: "AUDIO", Settings: []account.Setting{{Label: "Music", Control: toggle("Music", music)}, {Label: "Sound effects", Control: toggle("Sound effects", sfx)}}},
+		{Title: "VIDEO", Settings: []account.Setting{{Label: "Full screen", Control: toggle("Full screen", fullscreen)}, {Label: "Scanlines", Control: toggle("Scanlines", scanlines)}}},
 		{Title: "GAME", Settings: []account.Setting{{Label: "Text speed", Control: func() {
-			if account.OptionCycler(c, "Text speed", speeds, &s.speed, account.OptionCyclerOptions{}).Changed {
-				log("text speed " + speeds[s.speed])
-			}
+			speed := ui.NewSignal("NORMAL")
+			account.OptionCycler("Text speed", speeds, speed, account.OptionCyclerOptions{}).OnChange(func() { log("text speed " + speed.Peek()) })
 		}}}},
 	}, account.SettingsListOptions{})
 }
 
-func demoOptionCycler(c *ui.Context, log func(string)) {
-	s := accountState(c)
-	if account.OptionCycler(c, "Text speed", speeds, &s.speed, account.OptionCyclerOptions{}).Changed {
-		log("text speed " + speeds[s.speed])
-	}
+func demoOptionCycler(log func(string)) {
+	speed := ui.NewSignal("NORMAL")
+	account.OptionCycler("Text speed", speeds, speed, account.OptionCyclerOptions{}).OnChange(func() { log("text speed " + speed.Peek()) })
 }
 
-func demoKeyBindings(c *ui.Context, log func(string)) {
-	s := accountState(c)
-	if account.KeyBindings(c, "Controls", s.binds, account.KeyBindingsOptions{}).Changed {
-		log("rebound")
-	}
+func demoKeyBindings(log func(string)) {
+	binds := ui.NewSignalFunc([]account.Binding{
+		{ID: "Jump", Action: "Jump", Key: ui.KeySpace}, {ID: "Attack", Action: "Attack", Key: ui.KeyZ},
+		{ID: "Dash", Action: "Dash", Key: ui.KeyZ}, {ID: "Map", Action: "Map", Key: ui.KeyM},
+	}, nil)
+	account.KeyBindings("Controls", binds, account.KeyBindingsOptions{}).OnChange(func() { log("rebound") })
 }
 
-func demoControllerMap(c *ui.Context, log func(string)) {
-	account.ControllerMap(c, "Pad", map[account.PadButton]string{
+func demoControllerMap(log func(string)) {
+	account.ControllerMap("Pad", map[account.PadButton]string{
 		account.DPad: "MOVE", account.ButtonA: "JUMP", account.ButtonB: "RUN", account.ButtonX: "MAP", account.ButtonY: "ITEM",
 		account.ShoulderL: "PREV", account.ShoulderR: "NEXT", account.Start: "PAUSE", account.Select: "MENU",
 	}, account.ControllerMapOptions{})
 }
 
-func demoProfileCard(c *ui.Context, log func(string)) {
-	account.ProfileCard(c, account.Profile{Name: "Aria", Title: "Dragon Slayer", Level: 12, Stats: []account.Stat{
+func demoProfileCard(log func(string)) {
+	account.ProfileCard(account.Profile{Name: "Aria", Title: "Dragon Slayer", Level: 12, Stats: []account.Stat{
 		{Name: "HP", Value: 30, Max: 40}, {Name: "MP", Value: 12, Max: 20}, {Name: "EXP", Value: 640, Max: 1000},
 	}}, account.ProfileCardOptions{})
 }
 
-func demoCharacterCreator(c *ui.Context, log func(string)) {
-	s := accountState(c)
-	if account.CharacterCreator(c, "New hero", &s.look, account.CharacterCreatorOptions{}).Changed {
-		log(fmt.Sprintf("look %+v", s.look))
-	}
+func demoCharacterCreator(log func(string)) {
+	look := ui.NewSignal(account.Look{})
+	account.CharacterCreator("New hero", look).OnChange(func() { log(fmt.Sprintf("look %+v", look.Peek())) })
 }
 
-func demoLoginForm(c *ui.Context, log func(string)) {
-	s := accountState(c)
-	if account.LoginForm(c, "WELCOME BACK", &s.name, &s.password, account.LoginFormOptions{Failures: s.failures}).Submitted {
+func demoLoginForm(log func(string)) {
+	name, password, failures := ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal(0)
+	account.LoginForm("WELCOME BACK", name, password, func() {
 		// The demo checks; a real game asks its server.
-		if s.name == "player1" && s.password == "hunter2" {
+		if name.Peek() == "player1" && password.Peek() == "hunter2" {
 			log("logged in")
 		} else {
-			s.failures++
+			failures.Set(failures.Peek() + 1)
 			log("wrong name or password")
 		}
-	}
+	}, account.LoginFormOptions{Failures: failures.Get})
 }
 
-func demoPasswordGrid(c *ui.Context, log func(string)) {
-	s := accountState(c)
-	r := account.PasswordGrid(c, "Password", &s.grid, account.PasswordGridOptions{})
-	if r.Changed {
-		log(fmt.Sprintf("%d of 12", len(s.grid)))
-	}
-	if r.Submitted {
-		if s.grid == "JUSTINBAILEY" {
+func demoPasswordGrid(log func(string)) {
+	grid := ui.NewSignal("")
+	account.PasswordGrid("Password", grid, account.PasswordGridOptions{OnSubmit: func(word string) {
+		if word == "JUSTINBAILEY" {
 			log("suit off. you know the one.")
 		} else {
 			log("wrong password")
 		}
-	}
+	}}).OnChange(func() { log(fmt.Sprintf("%d of 12", len(grid.Peek()))) })
 }
 
-func demoSessionList(c *ui.Context, log func(string)) {
-	s := accountState(c)
-	if r := account.SessionList(c, "Signed in", s.sessions, account.SessionListOptions{}); r.SignedOut >= 0 {
-		log("signed out " + s.sessions[r.SignedOut].Device)
-		s.sessions = append(s.sessions[:r.SignedOut:r.SignedOut], s.sessions[r.SignedOut+1:]...)
-	}
+func demoSessionList(log func(string)) {
+	now := ui.Current().Now()
+	sessions := ui.NewSignalFunc([]account.Session{
+		{ID: "This laptop", Device: "This laptop", Icon: icon.Globe, Seen: now, Current: true},
+		{ID: "Game console", Device: "Game console", Icon: icon.Gamepad, Seen: now.Add(-2 * time.Hour)},
+		{ID: "Old phone", Device: "Old phone", Icon: icon.Phone, Seen: now.Add(-72 * time.Hour)},
+	}, nil)
+	account.SessionList("Signed in", sessions, func(id string) {
+		log("signed out " + id)
+		sessions.Set(slices.DeleteFunc(slices.Clone(sessions.Peek()), func(s account.Session) bool { return s.ID == id }))
+	}, account.SessionListOptions{})
 }
 
 var languages = []account.Language{
-	{Name: "English", Flag: flag("llcccrrcccll cllccrrccllc ccllcrrcllcc rrrrrrrrrrrr rrrrrrrrrrrr ccllcrrcllcc cllccrrccllc llcccrrcccll")},
-	{Name: "中文", Flag: flag("rryrrrrrrrrr ryyyrrrrrrrr rryrryrrrrrr rrrrrrrrrrrr rrryrrrrrrrr rrrrrrrrrrrr rrrrrrrrrrrr rrrrrrrrrrrr")},
-	{Name: "日本語", Flag: flag("llllllllllll llllllllllll lllllrrlllll llllrrrrllll llllrrrrllll lllllrrlllll llllllllllll llllllllllll")},
-	{Name: "Français", Flag: flag("ccccllllrrrr ccccllllrrrr ccccllllrrrr ccccllllrrrr ccccllllrrrr ccccllllrrrr ccccllllrrrr ccccllllrrrr")},
-	{Name: "Deutsch", Flag: flag("kkkkkkkkkkkk kkkkkkkkkkkk kkkkkkkkkkkk rrrrrrrrrrrr rrrrrrrrrrrr rrrrrrrrrrrr yyyyyyyyyyyy yyyyyyyyyyyy")},
-	{Name: "Español", Flag: flag("rrrrrrrrrrrr rrrrrrrrrrrr yyyyyyyyyyyy yyyyyyyyyyyy yyyyyyyyyyyy yyyyyyyyyyyy rrrrrrrrrrrr rrrrrrrrrrrr")},
+	{ID: "English", Name: "English", Flag: flag("llcccrrcccll cllccrrccllc ccllcrrcllcc rrrrrrrrrrrr rrrrrrrrrrrr ccllcrrcllcc cllccrrccllc llcccrrcccll")},
+	{ID: "中文", Name: "中文", Flag: flag("rryrrrrrrrrr ryyyrrrrrrrr rryrryrrrrrr rrrrrrrrrrrr rrryrrrrrrrr rrrrrrrrrrrr rrrrrrrrrrrr rrrrrrrrrrrr")},
+	{ID: "日本語", Name: "日本語", Flag: flag("llllllllllll llllllllllll lllllrrlllll llllrrrrllll llllrrrrllll lllllrrlllll llllllllllll llllllllllll")},
+	{ID: "Français", Name: "Français", Flag: flag("ccccllllrrrr ccccllllrrrr ccccllllrrrr ccccllllrrrr ccccllllrrrr ccccllllrrrr ccccllllrrrr ccccllllrrrr")},
+	{ID: "Deutsch", Name: "Deutsch", Flag: flag("kkkkkkkkkkkk kkkkkkkkkkkk kkkkkkkkkkkk rrrrrrrrrrrr rrrrrrrrrrrr rrrrrrrrrrrr yyyyyyyyyyyy yyyyyyyyyyyy")},
+	{ID: "Español", Name: "Español", Flag: flag("rrrrrrrrrrrr rrrrrrrrrrrr yyyyyyyyyyyy yyyyyyyyyyyy yyyyyyyyyyyy yyyyyyyyyyyy rrrrrrrrrrrr rrrrrrrrrrrr")},
 }
 
 // flag is string art given as rows split by spaces.
@@ -159,9 +128,7 @@ func flag(rows string) *pixel.Sprite {
 	return pixel.MustSprite(strings.ReplaceAll(rows, " ", "\n"))
 }
 
-func demoLanguagePicker(c *ui.Context, log func(string)) {
-	s := accountState(c)
-	if account.LanguagePicker(c, "Language", languages, &s.lang, account.LanguagePickerOptions{Height: 100}).Changed {
-		log("language " + languages[s.lang].Name)
-	}
+func demoLanguagePicker(log func(string)) {
+	lang := ui.NewSignal("English")
+	account.LanguagePicker("Language", languages, lang, account.LanguagePickerOptions{Height: 100}).OnChange(func() { log("language " + lang.Peek()) })
 }

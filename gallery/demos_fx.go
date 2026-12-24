@@ -3,7 +3,9 @@ package gallery
 import (
 	"fmt"
 	"math"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/fx"
@@ -33,17 +35,6 @@ var fxEntries = []Entry{
 	{308, "SeasonScene", "四季场景", "fx", "Pick a season and an hour; the world repaints itself.", demoSeasonScene},
 }
 
-type fxDemo struct {
-	season, hour                               int
-	strike, shake, flash, mosaic, glitch, boom int
-	fade, iris, dissolve                       bool
-}
-
-func fxState(c *ui.Context) *fxDemo {
-	p := pixel.K(c).Palette()
-	return ui.Local(c.Root(), demoKey("fx"), func() fxDemo { return fxDemo{season: int(p.Season), hour: hourOf(p)} })
-}
-
 // hourOf suits p: morning by day, late evening by night.
 func hourOf(p *pixel.Palette) int {
 	if p.Night {
@@ -53,15 +44,14 @@ func hourOf(p *pixel.Palette) int {
 }
 
 // paletteOf is the settings in force with season's palette.
-func paletteOf(c *ui.Context, s pixel.Season, night bool) pixel.Settings {
-	set := pixel.Current(c)
-	set.Palette = pixel.Find(s, night)
-	return set
+func paletteOf(night func() bool) pixel.Settings {
+	k := pixel.K()
+	return pixel.Settings{Palette: func() *pixel.Palette { return pixel.Find(k.Palette().Get().Season, night()) }}
 }
 
 // over stacks an effect on a same-sized sky.
-func over(c *ui.Context, w, h int, effect func()) {
-	layout.Layers(c, layout.LayersOptions{}, func() { fx.Sky(c, fx.SkyOptions{Width: w, Height: h}) }, effect)
+func over(w, h int, effect func()) {
+	layout.Layers(layout.LayersOptions{}, func() { fx.Sky(fx.SkyOptions{Width: w, Height: h}) }, effect)
 }
 
 // portalBand rings the portal, outside in.
@@ -72,123 +62,122 @@ var portal = pixel.SpriteOf(15, 15, func(x, y int) (pixel.Slot, bool) {
 	return portalBand[int(d)%len(portalBand)], d < 7.5
 })
 
-func demoPaletteCycle(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(8)).AlignItems(ui.Center).Children(func() {
-		fx.PaletteCycle(c, portal, portalBand, fx.PaletteCycleOptions{Scale: 3, Label: "portal"})
-		fx.PaletteCycle(c, portal, portalBand, fx.PaletteCycleOptions{Scale: 2, FPS: 4, Label: "slow portal"})
+func demoPaletteCycle(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(8)), s.Align(s.Center)).Children(func() {
+		fx.PaletteCycle(pixel.Fixed(portal), portalBand, fx.PaletteCycleOptions{Scale: 3, Label: "portal"})
+		fx.PaletteCycle(pixel.Fixed(portal), portalBand, fx.PaletteCycleOptions{Scale: 2, FPS: 4, Label: "slow portal"})
 	})
 }
 
-func demoSky(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(4)).Children(func() {
+func demoSky(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(4))).Children(func() {
 		for _, night := range []bool{false, true} {
-			pixel.Scope(c, paletteOf(c, k.Palette().Season, night), func() {
-				fx.Sky(c, fx.SkyOptions{Width: 68, Height: 64, Label: map[bool]string{false: "day sky", true: "night sky"}[night]})
+			pixel.Scope(paletteOf(pixel.Fixed(night)), func() {
+				fx.Sky(fx.SkyOptions{Width: 68, Height: 64, Label: map[bool]string{false: "day sky", true: "night sky"}[night]})
 			})
 		}
 	})
 }
 
-func demoSunMoon(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := fxState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		pixel.Scope(c, paletteOf(c, k.Palette().Season, s.hour < 6 || s.hour >= 18), func() {
-			over(c, 140, 72, func() {
-				fx.SunMoon(c, s.hour, fx.SunMoonOptions{Width: 140, Height: 72, Label: fmt.Sprintf("%02d:00", s.hour)})
+func demoSunMoon(log func(string)) {
+	k := pixel.K()
+	hour := ui.NewSignal(hourOf(k.Palette().Peek()))
+	ui.Column().Style(s.Gap(k.D(6))).Children(func() {
+		pixel.Scope(paletteOf(func() bool { return hour.Get() < 6 || hour.Get() >= 18 }), func() {
+			over(140, 72, func() {
+				fx.SunMoon(hour.Get, fx.SunMoonOptions{Width: 140, Height: 72, Label: func() string { return fmt.Sprintf("%02d:00", hour.Get()) }})
 			})
 		})
-		if input.Stepper(c, "Hour", &s.hour, input.StepperOptions{Max: 23}).Changed {
-			log(fmt.Sprintf("hour %02d", s.hour))
-		}
+		input.Stepper("Hour", hour, input.StepperOptions{Max: 23}).OnChange(func() { log(fmt.Sprintf("hour %02d", hour.Peek())) })
 	})
 }
 
-func demoClouds(c *ui.Context, log func(string)) {
-	over(c, 140, 80, func() { fx.Clouds(c, fx.CloudsOptions{Width: 140, Height: 80, Label: "clouds"}) })
+func demoClouds(log func(string)) {
+	over(140, 80, func() { fx.Clouds(fx.CloudsOptions{Width: 140, Height: 80, Label: "clouds"}) })
 }
 
-func demoStarfield(c *ui.Context, log func(string)) {
-	fx.Starfield(c, fx.StarfieldOptions{Width: 140, Height: 80, Label: "stars"})
+func demoStarfield(log func(string)) {
+	fx.Starfield(fx.StarfieldOptions{Width: 140, Height: 80, Label: "stars"})
 }
 
-func demoRain(c *ui.Context, log func(string)) {
-	over(c, 140, 80, func() { fx.Rain(c, fx.RainOptions{Width: 140, Height: 80, Label: "rain"}) })
+func demoRain(log func(string)) {
+	over(140, 80, func() { fx.Rain(fx.RainOptions{Width: 140, Height: 80, Label: "rain"}) })
 }
 
-func demoSnow(c *ui.Context, log func(string)) {
-	over(c, 140, 80, func() { fx.Snow(c, fx.SnowOptions{Width: 140, Height: 80, Label: "snow"}) })
+func demoSnow(log func(string)) {
+	over(140, 80, func() { fx.Snow(fx.SnowOptions{Width: 140, Height: 80, Label: "snow"}) })
 }
 
-func demoPetals(c *ui.Context, log func(string)) {
-	over(c, 140, 80, func() { fx.Petals(c, fx.PetalsOptions{Width: 140, Height: 80, Label: "petals"}) })
+func demoPetals(log func(string)) {
+	over(140, 80, func() { fx.Petals(fx.PetalsOptions{Width: 140, Height: 80, Label: "petals"}) })
 }
 
-func demoLeaves(c *ui.Context, log func(string)) {
-	over(c, 140, 80, func() { fx.Leaves(c, fx.LeavesOptions{Width: 140, Height: 80, Label: "leaves"}) })
+func demoLeaves(log func(string)) {
+	over(140, 80, func() { fx.Leaves(fx.LeavesOptions{Width: 140, Height: 80, Label: "leaves"}) })
 }
 
-func demoFireflies(c *ui.Context, log func(string)) {
-	pixel.Scope(c, paletteOf(c, pixel.K(c).Palette().Season, true), func() {
-		over(c, 140, 80, func() { fx.Fireflies(c, fx.FirefliesOptions{Width: 140, Height: 80, Label: "fireflies"}) })
+func demoFireflies(log func(string)) {
+	pixel.Scope(paletteOf(pixel.Fixed(true)), func() {
+		over(140, 80, func() { fx.Fireflies(fx.FirefliesOptions{Width: 140, Height: 80, Label: "fireflies"}) })
 	})
 }
 
-func demoWaterfallFx(c *ui.Context, log func(string)) {
-	fx.Waterfall(c, fx.WaterfallOptions{Label: "waterfall"})
+func demoWaterfallFx(log func(string)) {
+	fx.Waterfall(fx.WaterfallOptions{Label: "waterfall"})
 }
 
-func demoOcean(c *ui.Context, log func(string)) {
-	fx.Ocean(c, fx.OceanOptions{Width: 140, Label: "ocean"})
+func demoOcean(log func(string)) {
+	fx.Ocean(fx.OceanOptions{Width: 140, Label: "ocean"})
 }
 
-func demoFire(c *ui.Context, log func(string)) {
-	fx.Fire(c, fx.FireOptions{Scale: 3, Label: "campfire"})
+func demoFire(log func(string)) {
+	fx.Fire(fx.FireOptions{Scale: 3, Label: "campfire"})
 }
 
-func demoLava(c *ui.Context, log func(string)) {
-	fx.Lava(c, fx.LavaOptions{Width: 140, Label: "lava"})
+func demoLava(log func(string)) {
+	fx.Lava(fx.LavaOptions{Width: 140, Label: "lava"})
 }
 
-func demoAurora(c *ui.Context, log func(string)) {
-	pixel.Scope(c, paletteOf(c, pixel.K(c).Palette().Season, true), func() {
-		layout.Layers(c, layout.LayersOptions{}, func() { fx.Sky(c, fx.SkyOptions{Width: 140, Height: 80}) },
-			func() { fx.Aurora(c, fx.AuroraOptions{Width: 140, Height: 80, Label: "aurora"}) },
-			func() { fx.Mountains(c, fx.MountainsOptions{Width: 140, Height: 80}) })
+func demoAurora(log func(string)) {
+	pixel.Scope(paletteOf(pixel.Fixed(true)), func() {
+		layout.Layers(layout.LayersOptions{}, func() { fx.Sky(fx.SkyOptions{Width: 140, Height: 80}) },
+			func() { fx.Aurora(fx.AuroraOptions{Width: 140, Height: 80, Label: "aurora"}) },
+			func() { fx.Mountains(fx.MountainsOptions{Width: 140, Height: 80}) })
 	})
 }
 
-func demoLightning(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := fxState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		pixel.Scope(c, paletteOf(c, k.Palette().Season, true), func() {
-			over(c, 120, 80, func() { fx.Lightning(c, fx.LightningOptions{Cue: s.strike, Width: 120, Height: 80, Label: "storm"}) })
+func demoLightning(log func(string)) {
+	k := pixel.K()
+	strike := ui.NewSignal(0)
+	ui.Column().Style(s.Gap(k.D(6))).Children(func() {
+		pixel.Scope(paletteOf(pixel.Fixed(true)), func() {
+			over(120, 80, func() { fx.Lightning(fx.LightningOptions{Cue: strike.Get, Width: 120, Height: 80, Label: "storm"}) })
 		})
-		if small(c, "STRIKE", false) {
-			s.strike++
-			log(fmt.Sprintf("strike %d", s.strike))
-		}
+		input.Button("STRIKE", func() {
+			strike.Set(strike.Peek() + 1)
+			log(fmt.Sprintf("strike %d", strike.Peek()))
+		}, input.ButtonOptions{Size: input.Small})
 	})
 }
 
-func demoMountains(c *ui.Context, log func(string)) {
-	over(c, 140, 80, func() { fx.Mountains(c, fx.MountainsOptions{Width: 140, Height: 80, Label: "mountains"}) })
+func demoMountains(log func(string)) {
+	over(140, 80, func() { fx.Mountains(fx.MountainsOptions{Width: 140, Height: 80, Label: "mountains"}) })
 }
 
-func demoSeasonScene(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := fxState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		fx.SeasonScene(c, pixel.Season(s.season), s.hour, fx.SeasonSceneOptions{Width: 144, Height: 80, Label: "the world"})
-		seasons := []string{"Spring", "Summer", "Autumn", "Winter"}
-		if input.Segmented(c, "Season", seasons, &s.season, input.SegmentedOptions{}).Changed {
-			log("season " + seasons[s.season])
-		}
-		if input.Stepper(c, "Hour", &s.hour, input.StepperOptions{Max: 23}).Changed {
-			log(fmt.Sprintf("hour %02d", s.hour))
-		}
+func demoSeasonScene(log func(string)) {
+	k := pixel.K()
+	p := k.Palette().Peek()
+	ids := []string{"spring", "summer", "autumn", "winter"}
+	seasons := []input.Option{{ID: ids[0], Label: "Spring"}, {ID: ids[1], Label: "Summer"}, {ID: ids[2], Label: "Autumn"}, {ID: ids[3], Label: "Winter"}}
+	season, hour := ui.NewSignal(ids[p.Season]), ui.NewSignal(hourOf(p))
+	at := func() pixel.Season { return pixel.Season(slices.Index(ids, season.Get())) }
+	ui.Column().Style(s.Gap(k.D(6))).Children(func() {
+		fx.SeasonScene(at, hour.Get, fx.SeasonSceneOptions{Width: 144, Height: 80, Label: pixel.Fixed("the world")})
+		input.Segmented("Season", seasons, season).OnChange(func() {
+			log("season " + seasons[slices.Index(ids, season.Peek())].Label)
+		})
+		input.Stepper("Hour", hour, input.StepperOptions{Max: 23}).OnChange(func() { log(fmt.Sprintf("hour %02d", hour.Peek())) })
 	})
 }

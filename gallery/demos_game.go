@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/data"
@@ -30,166 +31,180 @@ var gameEntries = []Entry{
 	{257, "Equipment", "装备栏", "game", "A paper doll. Arrows walk the slots; Enter opens one.", demoEquipment},
 }
 
-type gameDemo struct {
-	hp, mp, level, xp, lives, coins, score, slot, gear int
-	hearts, heading                                    float64
-	deadline                                           time.Time
-	pos                                                game.Spot
-	seen                                               [][]bool
-	dice                                               *rand.Rand
-}
-
-func gameState(c *ui.Context) *gameDemo {
-	now := pixel.K(c).Now()
-	return ui.Local(c.Root(), demoKey("game"), func() gameDemo {
-		s := gameDemo{hp: 100, mp: 60, level: 1, lives: 3, coins: 120, hearts: 5, heading: 30, gear: game.Weapon,
-			deadline: now.Add(100 * time.Second), pos: game.Spot{X: 2, Y: 2}, dice: rand.New(rand.NewPCG(3, 4))}
-		for range dungeon {
-			s.seen = append(s.seen, make([]bool, len(dungeon[0])))
-		}
-		s.look()
-		return s
-	})
-}
-
-// small is a small button.
-func small(c *ui.Context, text string, disabled bool) bool {
-	return input.Button(c, text, input.ButtonOptions{Size: input.Small, Disabled: disabled}).Clicked
-}
-
-func demoHealthBar(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := gameState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		game.HealthBar(c, "HP", s.hp, 100, game.HealthBarOptions{Width: 140})
-		ui.Row(c).Gap(k.D(4)).Children(func() {
-			if small(c, "HIT", s.hp == 0) {
-				s.hp = max(0, s.hp-18)
-				log(fmt.Sprintf("ouch! %d HP", s.hp))
-			}
-			if small(c, "HEAL", s.hp == 100) {
-				s.hp = min(100, s.hp+30)
-				log(fmt.Sprintf("healed to %d HP", s.hp))
-			}
-		})
-	})
-}
-
-func demoManaBar(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := gameState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		game.ManaBar(c, "MP", s.mp, 60, game.ManaBarOptions{Width: 140})
-		ui.Row(c).Gap(k.D(4)).Children(func() {
-			if small(c, "FIREBALL", s.mp < 12) {
-				s.mp -= 12
-				log(fmt.Sprintf("fwoosh! %d MP left", s.mp))
-			}
-			if small(c, "REST", s.mp == 60) {
-				s.mp = min(60, s.mp+20)
-				log("zzz")
-			}
-		})
-	})
-}
-
-func demoExpBar(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := gameState(c)
-	next := s.level * 100
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		game.ExpBar(c, "EXP", s.level, s.xp, next, game.ExpBarOptions{Width: 140})
-		if small(c, "SLAY A SLIME", false) {
-			log("+45 XP")
-			if s.xp += 45; s.xp >= next {
-				s.level, s.xp = s.level+1, s.xp-next
-				log(fmt.Sprintf("level up! LV %d", s.level))
-			}
-		}
-	})
-}
-
-func demoHearts(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := gameState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		game.Hearts(c, "Life", s.hearts, 5, game.HeartsOptions{})
-		ui.Row(c).Gap(k.D(4)).Children(func() {
-			if small(c, "OUCH", s.hearts == 0) {
-				s.hearts = max(0, s.hearts-0.75)
-				log(fmt.Sprintf("%.2f hearts", s.hearts))
-			}
-			if small(c, "POTION", s.hearts == 5) {
-				s.hearts = min(5, s.hearts+1)
-				log("glug glug")
-			}
-		})
-	})
-}
-
-func demoLives(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := gameState(c)
-	ui.Row(c).Gap(k.D(8)).AlignItems(ui.Center).Children(func() {
-		game.Lives(c, "Lives", s.lives, game.LivesOptions{})
-		if small(c, "1UP", false) {
-			s.lives++
-			log("1UP!")
-		}
-		if small(c, "FALL IN A PIT", s.lives == 0) {
-			s.lives--
-			log("aaaaa...")
-		}
-	})
-}
-
-func demoCoinCounter(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := gameState(c)
-	ui.Row(c).Gap(k.D(8)).AlignItems(ui.Center).Children(func() {
-		game.CoinCounter(c, "Gold", s.coins, game.CoinCounterOptions{Scale: 2})
-		if small(c, "OPEN CHEST", false) {
-			s.coins += 250
-			log("+250 gold")
-		}
-	})
-}
-
-func demoScoreBoard(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := gameState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		game.ScoreBoard(c, s.score, 9900, game.ScoreBoardOptions{})
-		ui.Row(c).Gap(k.D(4)).Children(func() {
-			if small(c, "STOMP", false) {
-				s.score += 1500
-				log(fmt.Sprintf("score %d", s.score))
-			}
-			if small(c, "RESET", s.score == 0) {
-				s.score = 0
-				log("score reset")
-			}
-		})
-	})
-}
-
-func demoTimerHUD(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := gameState(c)
-	left := max(0, s.deadline.Sub(k.Now()))
-	if left > 0 {
-		k.Tick(c, 4)
+// small is a small button that off turns off.
+func small(text string, onClick func(), off func() bool) ui.Element {
+	b := input.Button(text, onClick, input.ButtonOptions{Size: input.Small})
+	if off != nil {
+		b.Disabled(off)
+		pixel.Park(b, off)
 	}
-	ui.Row(c).Gap(k.D(12)).AlignItems(ui.Center).Children(func() {
-		game.TimerHUD(c, left, game.TimerHUDOptions{})
-		if small(c, "RESTART", false) {
-			s.deadline = k.Now().Add(100 * time.Second)
+	return b
+}
+
+// since counts steps at fps from start, up to done.
+func since(start func() time.Time, fps, done int) func() int {
+	step := time.Second / time.Duration(fps)
+	count := func(t time.Time) int {
+		if start().IsZero() {
+			return done
+		}
+		// A clock stepping back holds at zero.
+		return int(max(0, min(t.Sub(start())/step, time.Duration(done))))
+	}
+	now := pixel.At(func(t time.Time) time.Time {
+		if n := count(t); n < done {
+			return start().Add(time.Duration(n+1) * step)
+		}
+		return time.Time{}
+	})
+	return func() int { return count(now.Get()) }
+}
+
+// gameDice rolls for the game demos.
+func gameDice() *rand.Rand {
+	return rand.New(rand.NewPCG(3, 4))
+}
+
+func demoHealthBar(log func(string)) {
+	k := pixel.K()
+	hp := ui.NewSignal(100)
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		game.HealthBar("HP", hp.Get, pixel.Fixed(100), game.HealthBarOptions{Width: 140})
+		ui.Row().Style(style.Gap(k.D(4))).Children(func() {
+			small("HIT", func() {
+				hp.Set(max(0, hp.Peek()-18))
+				log(fmt.Sprintf("ouch! %d HP", hp.Peek()))
+			}, func() bool { return hp.Get() == 0 })
+			small("HEAL", func() {
+				hp.Set(min(100, hp.Peek()+30))
+				log(fmt.Sprintf("healed to %d HP", hp.Peek()))
+			}, func() bool { return hp.Get() == 100 })
+		})
+	})
+}
+
+func demoManaBar(log func(string)) {
+	k := pixel.K()
+	mp := ui.NewSignal(60)
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		game.ManaBar("MP", mp.Get, pixel.Fixed(60), game.ManaBarOptions{Width: 140})
+		ui.Row().Style(style.Gap(k.D(4))).Children(func() {
+			small("FIREBALL", func() {
+				mp.Set(mp.Peek() - 12)
+				log(fmt.Sprintf("fwoosh! %d MP left", mp.Peek()))
+			}, func() bool { return mp.Get() < 12 })
+			small("REST", func() {
+				mp.Set(min(60, mp.Peek()+20))
+				log("zzz")
+			}, func() bool { return mp.Get() == 60 })
+		})
+	})
+}
+
+func demoExpBar(log func(string)) {
+	k := pixel.K()
+	level, xp := ui.NewSignal(1), ui.NewSignal(0)
+	next := func() int { return level.Get() * 100 }
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		game.ExpBar("EXP", level.Get, xp.Get, next, game.ExpBarOptions{Width: 140})
+		small("SLAY A SLIME", func() {
+			log("+45 XP")
+			got, need := xp.Peek()+45, level.Peek()*100
+			if got >= need {
+				level.Set(level.Peek() + 1)
+				got -= need
+				log(fmt.Sprintf("level up! LV %d", level.Peek()))
+			}
+			xp.Set(got)
+		}, nil)
+	})
+}
+
+func demoHearts(log func(string)) {
+	k := pixel.K()
+	hearts := ui.NewSignal(5.0)
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		game.Hearts("Life", hearts.Get, pixel.Fixed(5.0), game.HeartsOptions{})
+		ui.Row().Style(style.Gap(k.D(4))).Children(func() {
+			small("OUCH", func() {
+				hearts.Set(max(0, hearts.Peek()-0.75))
+				log(fmt.Sprintf("%.2f hearts", hearts.Peek()))
+			}, func() bool { return hearts.Get() == 0 })
+			small("POTION", func() {
+				hearts.Set(min(5, hearts.Peek()+1))
+				log("glug glug")
+			}, func() bool { return hearts.Get() == 5 })
+		})
+	})
+}
+
+func demoLives(log func(string)) {
+	k := pixel.K()
+	lives := ui.NewSignal(3)
+	ui.Row().Style(style.Gap(k.D(8)), style.Align(style.Center)).Children(func() {
+		game.Lives("Lives", lives.Get, game.LivesOptions{})
+		small("1UP", func() {
+			lives.Set(lives.Peek() + 1)
+			log("1UP!")
+		}, nil)
+		small("FALL IN A PIT", func() {
+			lives.Set(lives.Peek() - 1)
+			log("aaaaa...")
+		}, func() bool { return lives.Get() == 0 })
+	})
+}
+
+func demoCoinCounter(log func(string)) {
+	k := pixel.K()
+	coins := ui.NewSignal(120)
+	ui.Row().Style(style.Gap(k.D(8)), style.Align(style.Center)).Children(func() {
+		game.CoinCounter("Gold", coins.Get, game.CoinCounterOptions{Scale: 2})
+		small("OPEN CHEST", func() {
+			coins.Set(coins.Peek() + 250)
+			log("+250 gold")
+		}, nil)
+	})
+}
+
+func demoScoreBoard(log func(string)) {
+	k := pixel.K()
+	score := ui.NewSignal(0)
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		game.ScoreBoard(score.Get, pixel.Fixed(9900), game.ScoreBoardOptions{})
+		ui.Row().Style(style.Gap(k.D(4))).Children(func() {
+			small("STOMP", func() {
+				score.Set(score.Peek() + 1500)
+				log(fmt.Sprintf("score %d", score.Peek()))
+			}, nil)
+			small("RESET", func() {
+				score.Set(0)
+				log("score reset")
+			}, func() bool { return score.Get() == 0 })
+		})
+	})
+}
+
+func demoTimerHUD(log func(string)) {
+	k, c := pixel.K(), ui.Current()
+	deadline := ui.NewSignal(c.Now().Add(100 * time.Second))
+	// The clock runs in quarter seconds until time is up.
+	now := pixel.At(func(t time.Time) time.Time {
+		if deadline.Get().After(t) {
+			return t.Truncate(time.Second / 4).Add(time.Second / 4)
+		}
+		return time.Time{}
+	})
+	left := func() time.Duration { return max(0, deadline.Get().Sub(now.Get())) }
+	ui.Row().Style(style.Gap(k.D(12)), style.Align(style.Center)).Children(func() {
+		game.TimerHUD(left, game.TimerHUDOptions{})
+		small("RESTART", func() {
+			deadline.Set(c.Now().Add(100 * time.Second))
 			log("go go go!")
-		}
-		if small(c, "SKIP TO 33", left <= 33*time.Second) {
-			s.deadline = k.Now().Add(33 * time.Second)
+		}, nil)
+		small("SKIP TO 33", func() {
+			deadline.Set(c.Now().Add(33 * time.Second))
 			log("33 seconds left")
-		}
+		}, func() bool { return left() <= 33*time.Second })
 	})
 }
 
@@ -204,41 +219,50 @@ var dungeon = []string{
 }
 
 // look lifts the fog two tiles around the player.
-func (s *gameDemo) look() {
+func look(seen [][]bool, at game.Spot) {
 	for y := range dungeon {
 		for x := range dungeon[y] {
-			if max(x-s.pos.X, s.pos.X-x, y-s.pos.Y, s.pos.Y-y) <= 2 {
-				s.seen[y][x] = true
+			if max(x-at.X, at.X-x, y-at.Y, at.Y-y) <= 2 {
+				seen[y][x] = true
 			}
 		}
 	}
 }
 
-func demoMinimap(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := gameState(c)
-	ui.Row(c).Gap(k.D(10)).AlignItems(ui.Center).Children(func() {
-		game.Minimap(c, "Dungeon", dungeon, s.seen, s.pos, []game.Marker{{Spot: game.Spot{X: 9, Y: 4}, Slot: pixel.Warn}}, game.MinimapOptions{Cell: 6})
-		step := map[input.Direction]game.Spot{input.Up: {Y: -1}, input.Down: {Y: 1}, input.Left: {X: -1}, input.Right: {X: 1}}
-		if d, ok := step[input.DPad(c, "Walk", input.DPadOptions{}).Pressed]; ok {
-			to := game.Spot{X: s.pos.X + d.X, Y: s.pos.Y + d.Y}
+func demoMinimap(log func(string)) {
+	k := pixel.K()
+	at := ui.NewSignal(game.Spot{X: 2, Y: 2})
+	var fog [][]bool
+	for range dungeon {
+		fog = append(fog, make([]bool, len(dungeon[0])))
+	}
+	look(fog, at.Peek())
+	seen := ui.NewSignalFunc(fog, nil)
+	step := map[input.Direction]game.Spot{input.Up: {Y: -1}, input.Down: {Y: 1}, input.Left: {X: -1}, input.Right: {X: 1}}
+	ui.Row().Style(style.Gap(k.D(10)), style.Align(style.Center)).Children(func() {
+		game.Minimap("Dungeon", dungeon, seen.Get, at.Get, []game.Marker{{Spot: game.Spot{X: 9, Y: 4}, Slot: pixel.Warn}}, game.MinimapOptions{Cell: 6})
+		input.DPad("Walk", func(arm input.Direction) {
+			d, ok := step[arm]
+			if !ok {
+				return
+			}
+			to := game.Spot{X: at.Peek().X + d.X, Y: at.Peek().Y + d.Y}
 			if dungeon[to.Y][to.X] != '#' {
-				s.pos = to
-				s.look()
+				at.Set(to)
+				look(seen.Peek(), to)
+				seen.Set(seen.Peek())
 				log(fmt.Sprintf("at %d, %d", to.X, to.Y))
 			}
-		}
+		})
 	})
 }
 
-func demoCompass(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := gameState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		game.Compass(c, "Heading", s.heading, []game.Bearing{{Degrees: 120, Slot: pixel.Warn}, {Degrees: 300, Slot: pixel.Info}}, game.CompassOptions{Width: 160})
-		if input.Slider(c, "Heading", &s.heading, input.SliderOptions{Max: 360, Width: 160}).Changed {
-			log(fmt.Sprintf("%.0f°", s.heading))
-		}
+func demoCompass(log func(string)) {
+	k := pixel.K()
+	heading := ui.NewSignal(30.0)
+	ui.Column().Style(style.Gap(k.D(6))).Children(func() {
+		game.Compass("Heading", heading, []game.Bearing{{Degrees: 120, Slot: pixel.Warn}, {Degrees: 300, Slot: pixel.Info}}, game.CompassOptions{Width: 160})
+		input.Slider("Heading", heading, input.SliderOptions{Max: 360, Width: 160}).OnChange(func() { log(fmt.Sprintf("%.0f°", heading.Peek())) })
 	})
 }
 
@@ -248,29 +272,20 @@ var pack = []data.Item{
 	{Sprite: icon.Bolt, Name: "Bolt scroll", Rarity: display.Epic}, {Sprite: icon.Key, Name: "Key"}, {}, {Sprite: icon.Map, Name: "Map"}, {}, {Sprite: icon.Gem, Name: "Gem", Count: 3},
 }
 
-func demoHotbar(c *ui.Context, log func(string)) {
-	s := gameState(c)
-	r := game.Hotbar(c, "Belt", pack, &s.slot, game.HotbarOptions{})
-	if r.Changed {
-		log(fmt.Sprintf("slot %d", s.slot+1))
-	}
-	if r.Used >= 0 {
-		name := pack[r.Used].Name
+func demoHotbar(log func(string)) {
+	slot := ui.NewSignal(0)
+	game.Hotbar("Belt", pack, slot, game.HotbarOptions{OnUse: func(i int) {
+		name := pack[i].Name
 		if name == "" {
 			name = "an empty hand"
 		}
 		log("used " + name)
-	}
+	}}).OnChange(func() { log(fmt.Sprintf("slot %d", slot.Peek()+1)) })
 }
 
-func demoEquipment(c *ui.Context, log func(string)) {
-	s := gameState(c)
+func demoEquipment(log func(string)) {
+	slot := ui.NewSignal(game.Weapon)
 	gear := []data.Item{{Sprite: icon.Crown, Name: "Old crown", Rarity: display.Legendary}, {}, {Sprite: icon.Sword, Name: "Iron sword"}, {Sprite: icon.Shield, Name: "Pot lid"}, {}}
-	r := game.Equipment(c, "Gear", gear, &s.gear, game.EquipmentOptions{})
-	if r.Changed {
-		log(fmt.Sprintf("slot %d", s.gear))
-	}
-	if r.Picked >= 0 {
-		log(fmt.Sprintf("open slot %d", r.Picked))
-	}
+	game.Equipment("Gear", gear, slot, game.EquipmentOptions{OnPick: func(i int) { log(fmt.Sprintf("open slot %d", i)) }}).
+		OnChange(func() { log(fmt.Sprintf("slot %d", slot.Peek())) })
 }

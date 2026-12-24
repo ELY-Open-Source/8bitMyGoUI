@@ -3,6 +3,7 @@ package gallery
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/display"
@@ -28,129 +29,131 @@ var screenFxEntries = []Entry{
 }
 
 // stage is a little world in the palette's season.
-func stage(c *ui.Context) {
-	p := pixel.K(c).Palette()
-	fx.SeasonScene(c, p.Season, hourOf(p), fx.SeasonSceneOptions{Width: 128, Height: 72, Label: "stage"})
+func stage() {
+	k := pixel.K()
+	season := func() pixel.Season { return k.Palette().Get().Season }
+	hour := func() int { return hourOf(k.Palette().Get()) }
+	fx.SeasonScene(season, hour, fx.SeasonSceneOptions{Width: 128, Height: 72, Label: pixel.Fixed("stage")})
 }
 
-func demoScanlines(c *ui.Context, log func(string)) {
-	ui.Column(c).AlignItems(ui.Start).Children(func() {
-		fx.Scanlines(c, fx.ScanlinesOptions{}, func() { stage(c) })
+func demoScanlines(log func(string)) {
+	ui.Column().Style(s.Align(s.Start)).Children(func() {
+		fx.Scanlines(fx.ScanlinesOptions{}, func() { stage() })
 	})
 }
 
-func demoVignette(c *ui.Context, log func(string)) {
-	ui.Column(c).AlignItems(ui.Start).Children(func() {
-		fx.Vignette(c, fx.VignetteOptions{}, func() { stage(c) })
+func demoVignette(log func(string)) {
+	ui.Column().Style(s.Align(s.Start)).Children(func() {
+		fx.Vignette(fx.VignetteOptions{}, func() { stage() })
 	})
 }
 
-func demoScreenShake(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := fxState(c)
-	ui.Column(c).Gap(k.D(6)).AlignItems(ui.Start).Children(func() {
-		fx.ScreenShake(c, fx.ScreenShakeOptions{Cue: s.shake}, func() { stage(c) })
-		if small(c, "SHAKE", false) {
-			s.shake++
+func demoScreenShake(log func(string)) {
+	k := pixel.K()
+	cue := ui.NewSignal(0)
+	ui.Column().Style(s.Gap(k.D(6)), s.Align(s.Start)).Children(func() {
+		fx.ScreenShake(fx.ScreenShakeOptions{Cue: cue.Get}, stage)
+		input.Button("SHAKE", func() {
+			cue.Set(cue.Peek() + 1)
 			log("rumble!")
-		}
+		}, input.ButtonOptions{Size: input.Small})
 	})
 }
 
-func demoFlash(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := fxState(c)
-	ui.Column(c).Gap(k.D(6)).AlignItems(ui.Start).Children(func() {
-		fx.Flash(c, fx.FlashOptions{Cue: s.flash}, func() { stage(c) })
-		if small(c, "FLASH", false) {
-			s.flash++
+func demoFlash(log func(string)) {
+	k := pixel.K()
+	cue := ui.NewSignal(0)
+	ui.Column().Style(s.Gap(k.D(6)), s.Align(s.Start)).Children(func() {
+		fx.Flash(fx.FlashOptions{Cue: cue.Get}, stage)
+		input.Button("FLASH", func() {
+			cue.Set(cue.Peek() + 1)
 			log("flash")
-		}
+		}, input.ButtonOptions{Size: input.Small})
 	})
 }
 
 // toggled shows content under a transition, with its toggle.
-func toggled(c *ui.Context, text string, on *bool, log func(string), effect func(content func())) {
-	k := pixel.K(c)
-	ui.Column(c).Gap(k.D(6)).AlignItems(ui.Start).Children(func() {
-		effect(func() { stage(c) })
-		if input.Toggle(c, text, on, input.ToggleOptions{Size: input.Small}).Changed {
-			log(fmt.Sprintf("%s %v", text, *on))
-		}
+func toggled(text string, log func(string), effect func(on *ui.Signal[bool], content func())) {
+	k := pixel.K()
+	on := ui.NewSignal(false)
+	ui.Column().Style(s.Gap(k.D(6)), s.Align(s.Start)).Children(func() {
+		effect(on, stage)
+		input.Toggle(text, on, input.ToggleOptions{Size: input.Small}).OnChange(func() {
+			log(fmt.Sprintf("%s %v", text, on.Peek()))
+		})
 	})
 }
 
-func demoFadeDither(c *ui.Context, log func(string)) {
-	s := fxState(c)
-	toggled(c, "FADE OUT", &s.fade, log, func(content func()) { fx.FadeDither(c, s.fade, fx.FadeDitherOptions{}, content) })
+func demoFadeDither(log func(string)) {
+	toggled("FADE OUT", log, func(on *ui.Signal[bool], content func()) { fx.FadeDither(on, fx.FadeDitherOptions{}, content) })
 }
 
-func demoIrisWipe(c *ui.Context, log func(string)) {
-	s := fxState(c)
-	toggled(c, "CLOSE", &s.iris, log, func(content func()) { fx.IrisWipe(c, s.iris, fx.IrisWipeOptions{}, content) })
+func demoIrisWipe(log func(string)) {
+	toggled("CLOSE", log, func(on *ui.Signal[bool], content func()) { fx.IrisWipe(on, fx.IrisWipeOptions{}, content) })
 }
 
-func demoDissolve(c *ui.Context, log func(string)) {
-	s := fxState(c)
-	toggled(c, "DISSOLVE", &s.dissolve, log, func(content func()) { fx.Dissolve(c, s.dissolve, fx.DissolveOptions{}, content) })
+func demoDissolve(log func(string)) {
+	toggled("DISSOLVE", log, func(on *ui.Signal[bool], content func()) { fx.Dissolve(on, fx.DissolveOptions{}, content) })
 }
 
-func demoMosaic(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := fxState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		ui.Row(c).Gap(k.D(8)).AlignItems(ui.Center).Children(func() {
-			fx.Mosaic(c, display.Reduce(sunset, 48, 32, k.Palette()), fx.MosaicOptions{Cue: s.mosaic, Scale: 2, Label: "sunset"})
-			fx.Mosaic(c, slime, fx.MosaicOptions{Cue: s.mosaic, Scale: 3, Label: "slime"})
+func demoMosaic(log func(string)) {
+	k := pixel.K()
+	cue := ui.NewSignal(0)
+	picture := ui.NewMemo(func() *pixel.Sprite { return display.Reduce(sunset, 48, 32, k.Palette().Get()) })
+	ui.Column().Style(s.Gap(k.D(6))).Children(func() {
+		ui.Row().Style(s.Gap(k.D(8)), s.Align(s.Center)).Children(func() {
+			fx.Mosaic(picture.Get, fx.MosaicOptions{Cue: cue.Get, Scale: 2, Label: "sunset"})
+			fx.Mosaic(pixel.Fixed(slime), fx.MosaicOptions{Cue: cue.Get, Scale: 3, Label: "slime"})
 		})
-		if small(c, "PIXELATE", false) {
-			s.mosaic++
+		input.Button("PIXELATE", func() {
+			cue.Set(cue.Peek() + 1)
 			log("pixelate")
-		}
+		}, input.ButtonOptions{Size: input.Small})
 	})
 }
 
-func demoGlitch(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := fxState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		ui.Row(c).Gap(k.D(8)).AlignItems(ui.Center).Children(func() {
-			fx.Glitch(c, display.Reduce(sunset, 48, 32, k.Palette()), fx.GlitchOptions{Cue: s.glitch, Scale: 2, Label: "sunset"})
-			fx.Glitch(c, slime, fx.GlitchOptions{Cue: s.glitch, Scale: 3, Label: "slime"})
+func demoGlitch(log func(string)) {
+	k := pixel.K()
+	cue := ui.NewSignal(0)
+	picture := ui.NewMemo(func() *pixel.Sprite { return display.Reduce(sunset, 48, 32, k.Palette().Get()) })
+	ui.Column().Style(s.Gap(k.D(6))).Children(func() {
+		ui.Row().Style(s.Gap(k.D(8)), s.Align(s.Center)).Children(func() {
+			fx.Glitch(picture.Get, fx.GlitchOptions{Cue: cue.Get, Scale: 2, Label: "sunset"})
+			fx.Glitch(pixel.Fixed(slime), fx.GlitchOptions{Cue: cue.Get, Scale: 3, Label: "slime"})
 		})
-		if small(c, "GLITCH", false) {
-			s.glitch++
+		input.Button("GLITCH", func() {
+			cue.Set(cue.Peek() + 1)
 			log("glitch")
-		}
+		}, input.ButtonOptions{Size: input.Small})
 	})
 }
 
-func demoSparkle(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	layout.Layers(c, layout.LayersOptions{}, func() {
-		ui.Box(c).Size(k.D(48), k.D(48)).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			display.Gem(c, display.Legendary, display.GemOptions{Scale: 2})
+func demoSparkle(log func(string)) {
+	k := pixel.K()
+	layout.Layers(layout.LayersOptions{}, func() {
+		ui.Box().Style(s.Width(k.D(48)), s.Height(k.D(48)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			display.Gem(display.Legendary, display.GemOptions{Scale: 2})
 		})
-	}, func() { fx.Sparkle(c, fx.SparkleOptions{Size: 48, Label: "sparkles"}) })
+	}, func() { fx.Sparkle(fx.SparkleOptions{Size: 48, Label: "sparkles"}) })
 }
 
-func demoExplosion(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := fxState(c)
-	ui.Column(c).Gap(k.D(6)).AlignItems(ui.Center).Children(func() {
-		fx.Explosion(c, fx.ExplosionOptions{Cue: s.boom, Label: "blast"})
-		if small(c, "BOOM", false) {
-			s.boom++
+func demoExplosion(log func(string)) {
+	k := pixel.K()
+	boom := ui.NewSignal(0)
+	ui.Column().Style(s.Gap(k.D(6)), s.Align(s.Center)).Children(func() {
+		fx.Explosion(fx.ExplosionOptions{Cue: boom.Get, Label: "blast"})
+		input.Button("BOOM", func() {
+			boom.Set(boom.Peek() + 1)
 			log("boom")
-		}
+		}, input.ButtonOptions{Size: input.Small})
 	})
 }
 
-func demoConfetti(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	layout.Layers(c, layout.LayersOptions{}, func() {
-		ui.Box(c).Size(k.D(140), k.D(64)).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			pixel.Text(c, "YOU WIN!", pixel.TextOptions{Scale: 2, Slot: pixel.Accent})
+func demoConfetti(log func(string)) {
+	k := pixel.K()
+	layout.Layers(layout.LayersOptions{}, func() {
+		ui.Box().Style(s.Width(k.D(140)), s.Height(k.D(64)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			pixel.Text("YOU WIN!", pixel.TextOptions{Scale: 2, Slot: pixel.Accent})
 		})
-	}, func() { fx.Confetti(c, fx.ConfettiOptions{Width: 140, Height: 64, Label: "confetti"}) })
+	}, func() { fx.Confetti(fx.ConfettiOptions{Width: 140, Height: 64, Label: "confetti"}) })
 }

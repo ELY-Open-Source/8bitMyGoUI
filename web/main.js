@@ -89,11 +89,25 @@ function at (e) {
   return [(e.clientX - r.left) / scale, (e.clientY - r.top) / scale]
 }
 
+// Events move Go's clock 16 ms: one move a frame.
+let moved = null
+function move (x, y) {
+  if (!moved) requestAnimationFrame(flush)
+  moved = [x, y]
+}
+function flush () {
+  if (!moved) return
+  const [x, y] = moved
+  moved = null
+  show(api.pointer('move', x, y))
+}
+
 // Taps click; held fingers drag; moving fingers scroll.
 let touch = null
 screen.addEventListener('pointerdown', (e) => {
   e.preventDefault()
   if (!e.isPrimary) return
+  flush()
   ime.focus({ preventScroll: true })
   screen.setPointerCapture(e.pointerId)
   const [x, y] = at(e)
@@ -106,7 +120,7 @@ screen.addEventListener('pointerdown', (e) => {
 screen.addEventListener('pointermove', (e) => {
   if (!e.isPrimary) return
   const [x, y] = at(e)
-  if (e.pointerType !== 'touch' || touch?.drag) return show(api.pointer('move', x, y))
+  if (e.pointerType !== 'touch' || touch?.drag) return move(x, y)
   if (!touch || (!touch.scroll && Math.hypot(x - touch.x, y - touch.y) * scale <= 8)) return
   clearTimeout(touch.hold)
   touch.scroll = true
@@ -116,6 +130,7 @@ screen.addEventListener('pointermove', (e) => {
 })
 screen.addEventListener('pointerup', (e) => {
   if (!e.isPrimary) return
+  flush()
   const [x, y] = at(e)
   if (e.pointerType !== 'touch') {
     if (e.button === 0) show(api.pointer('up', x, y))
@@ -134,6 +149,7 @@ screen.addEventListener('pointerup', (e) => {
 screen.addEventListener('pointercancel', (e) => {
   if (!touch || !e.isPrimary) return
   clearTimeout(touch.hold)
+  flush()
   if (touch.drag) show(api.pointer('up', -1, -1))
   touch = null
 })
@@ -142,6 +158,7 @@ screen.addEventListener('wheel', (e) => {
   e.preventDefault()
   const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1
   const [x, y] = at(e)
+  flush()
   show(api.wheel(x, y, e.deltaX * unit / scale, e.deltaY * unit / scale))
 }, { passive: false })
 
@@ -154,6 +171,7 @@ window.addEventListener('keydown', (e) => {
   if (cmd && e.code === 'KeyV') return
   // Like native hosts: text only to fields focused at keydown.
   const typing = active
+  flush()
   show(api.key(e.code, m))
   if (keep.has(e.code) || (!typing && e.key.length === 1)) e.preventDefault()
 })

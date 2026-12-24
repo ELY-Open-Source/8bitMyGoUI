@@ -42,6 +42,9 @@ func Coachmark[M ui.StringValue](target ui.Element, message M, step, steps func(
 				text.MicroText(count, text.MicroTextOptions{Slot: pixel.Faint})
 				ui.Box().Style(s.Grow(1))
 				input.Button(k.Msg("next_step"), func() {
+					if k.Inert().Peek() {
+						return
+					}
 					slog.Debug("8bit: coachmark next", "step", step(), "steps", steps())
 					onNext()
 				}, input.ButtonOptions{Size: input.Small, Variant: pixel.Fixed(input.Primary)})

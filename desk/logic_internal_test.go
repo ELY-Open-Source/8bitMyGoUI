@@ -87,3 +87,11 @@ func TestFieldTimeNeverGoesBelowZero(t *testing.T) {
 		t.Fatalf("an end before the start shows %d", s)
 	}
 }
+
+func TestFieldHoldsAClockBehindItAtZero(t *testing.T) {
+	f := newField(4)
+	f.laid, f.start = true, time.Unix(100, 0)
+	if got := f.seconds(time.Unix(40, 0)); got != 0 {
+		t.Fatalf("a clock stepped back counts %d seconds", got)
+	}
+}

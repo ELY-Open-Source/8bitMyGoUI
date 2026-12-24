@@ -6,42 +6,45 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-func TestDemosSurviveTheClockSteppingBack(t *testing.T) {
+// The Tester's clock never steps back; pixel tests that step.
+func TestDemosShowNoNegativesAsTheClockRuns(t *testing.T) {
 	negative := regexp.MustCompile(`(^|[\s(:])-\d`)
 	for _, e := range Entries() {
-		at := time.Date(2026, 10, 12, 12, 0, 0, 0, time.UTC)
-		tt := ui.NewTester(func(c *ui.Context) {
-			pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Now: func() time.Time { return at }})
-			ui.Column(c).Fill().Children(func() { e.Demo(c, func(string) {}) })
-		}, 640, 480)
-		// Press up to three buttons, run, then fall back.
+		tt := play(e)
+		// Press up to three buttons, then run on.
 		for _, b := range buttons(tt, 3) {
 			if r, ok := tt.Find(b); ok {
-				tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+				tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 			}
 		}
-		at = at.Add(500 * time.Millisecond)
-		tt.Frame()
+		tt.Advance(500 * time.Millisecond)
 		// Negative numbers shown before are content, not faults.
 		before := map[string]bool{}
 		for _, s := range tt.Texts() {
 			before[s] = true
 		}
-		for _, d := range []time.Duration{-time.Hour, 300 * time.Millisecond} {
-			at = at.Add(d)
-			tt.Frame()
-		}
+		tt.Advance(300 * time.Millisecond)
 		for _, s := range tt.Texts() {
 			if negative.MatchString(s) && !before[s] {
-				t.Errorf("%s shows %q after the clock stepped back", e.Slug(), s)
+				t.Errorf("%s shows %q as the clock ran", e.Slug(), s)
 			}
 		}
+		clean(t, tt)
 	}
+}
+
+// play opens e's demo alone, at a set time.
+func play(e Entry) *ui.Tester {
+	return ui.NewTesterWith(func() {
+		pixel.Use(pixel.Settings{Palette: pixel.Fixed(pixel.SpringDay)})
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { e.Demo(func(string) {}) })
+	}, 640, 480, ui.TesterOptions{Now: time.Date(2026, 10, 12, 12, 0, 0, 0, time.UTC)})
 }
 
 // buttons names up to n pressable words on screen.
@@ -65,20 +68,17 @@ func upper(s string) string {
 	return string(b)
 }
 
-func TestPlayingMediaSurvivesTheClockSteppingBack(t *testing.T) {
+func TestPlayingMediaRunsOn(t *testing.T) {
 	for _, slug := range []string{"346-audioplayer", "353-cassette", "360-videoframe"} {
-		e, _ := find(slug)
-		at := time.Date(2026, 10, 12, 12, 0, 0, 0, time.UTC)
-		tt := ui.NewTester(func(c *ui.Context) {
-			pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Now: func() time.Time { return at }})
-			ui.Column(c).Fill().Children(func() { e.Demo(c, func(string) {}) })
-		}, 640, 480)
+		e, ok := find(slug)
+		if !ok {
+			t.Fatalf("no entry %s", slug)
+		}
+		tt := play(e)
 		if err := tt.Click("PLAY"); err != nil {
 			t.Fatalf("%s: %v", slug, err)
 		}
-		for _, d := range []time.Duration{500 * time.Millisecond, -time.Second, 200 * time.Millisecond} {
-			at = at.Add(d)
-			tt.Frame()
-		}
+		tt.Advance(700 * time.Millisecond)
+		clean(t, tt)
 	}
 }

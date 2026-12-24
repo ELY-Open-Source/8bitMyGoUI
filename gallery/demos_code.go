@@ -3,9 +3,11 @@ package gallery
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/code"
@@ -26,69 +28,34 @@ var codeEntries = []Entry{
 	{375, "ProfilerBars", "性能条", "code", "Where a frame's 16.7 ms went, nested like a family tree.", demoProfilerBars},
 }
 
-type codeDemo struct {
-	shell      []string
-	command    string
-	least      code.Level
-	logs       []code.LogLine
-	byte, pick int
-	node, vr   string
-	crashed    bool
-	marks      map[int]bool
-	art        string
-	pal        pixel.Palette
-	frame      int
-	playing    bool
-	glyph      rune
-	step       int
-	frames     []time.Duration
-	last       time.Time
-	history    []string
-}
-
-func codeState(c *ui.Context) *codeDemo {
-	now := pixel.K(c).Now()
-	return ui.Local(c.Root(), demoKey("code"), func() codeDemo {
-		return codeDemo{
-			shell: []string{"8BIT-OS v1.0", "READY. TYPE HELP."}, least: code.Info,
-			logs: []code.LogLine{
-				{At: now.Add(-9 * time.Second), Level: code.Info, Text: "cartridge inserted"},
-				{At: now.Add(-8 * time.Second), Level: code.Debug, Text: "blew on the contacts"},
-				{At: now.Add(-6 * time.Second), Level: code.Warn, Text: "save battery low"},
-				{At: now.Add(-3 * time.Second), Level: code.Error, Text: "princess in another castle"},
-			},
-			marks: map[int]bool{4: true}, art: heartArt, pal: *pixel.Current(c).Palette, glyph: 'A',
-			history: []string{"load \"*\",8,1", "run", "help", "xyzzy"},
-		}
-	})
-}
-
-func demoTerminal(c *ui.Context, log func(string)) {
-	s := codeState(c)
-	r := code.Terminal(c, "8BIT-OS", s.shell, &s.command, code.TerminalOptions{Width: 260})
-	if r.Changed {
-		log(fmt.Sprintf("input %q", s.command))
-	}
-	if r.Ran != "" {
-		log("ran " + r.Ran)
-		s.shell = append(s.shell, "$ "+r.Ran)
-		switch strings.ToLower(strings.TrimSpace(r.Ran)) {
+func demoTerminal(log func(string)) {
+	c := ui.Current()
+	shell := ui.NewSignalFunc([]string{"8BIT-OS v1.0", "READY. TYPE HELP."}, nil)
+	command := ui.NewSignal("")
+	run := func(ran string) {
+		log("ran " + ran)
+		out := append(slices.Clone(shell.Peek()), "$ "+ran)
+		switch strings.ToLower(strings.TrimSpace(ran)) {
 		case "help":
-			s.shell = append(s.shell, "HELP LS CAT DATE CLEAR XYZZY")
+			out = append(out, "HELP LS CAT DATE CLEAR XYZZY")
 		case "ls":
-			s.shell = append(s.shell, "save.dat  sprites/  music/  readme")
+			out = append(out, "save.dat  sprites/  music/  readme")
 		case "cat readme":
-			s.shell = append(s.shell, "IT'S DANGEROUS TO GO ALONE!")
+			out = append(out, "IT'S DANGEROUS TO GO ALONE!")
 		case "date":
-			s.shell = append(s.shell, pixel.K(c).Now().Format("2006-01-02 15:04"))
+			out = append(out, c.Now().Format("2006-01-02 15:04"))
 		case "clear":
-			s.shell = nil
+			out = nil
 		case "xyzzy":
-			s.shell = append(s.shell, "NOTHING HAPPENS.")
+			out = append(out, "NOTHING HAPPENS.")
 		default:
-			s.shell = append(s.shell, "SYNTAX ERROR")
+			out = append(out, "SYNTAX ERROR")
 		}
+		shell.Set(out)
 	}
+	code.Terminal("8BIT-OS", shell, command, code.TerminalOptions{Width: 260, OnRun: run}).OnChange(func() {
+		log(fmt.Sprintf("input %q", command.Peek()))
+	})
 }
 
 const loop = `func main() {
@@ -102,104 +69,112 @@ const loop = `func main() {
 	}
 }`
 
-func demoCodeBlock(c *ui.Context, log func(string)) {
-	if code.CodeBlock(c, "main.go", loop, code.CodeBlockOptions{}).Copied {
-		log("copied main.go")
-	}
+func demoCodeBlock(log func(string)) {
+	code.CodeBlock("main.go", loop, code.CodeBlockOptions{OnCopy: func() { log("copied main.go") }})
 }
 
-func demoLogViewer(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := codeState(c)
-	ui.Column(c).Gap(k.D(4)).Children(func() {
-		if code.LogViewer(c, "Log", s.logs, &s.least, code.LogViewerOptions{Height: 80}).Changed {
-			log(fmt.Sprintf("showing level %d and up", s.least))
-		}
-		if input.Button(c, "+ LINE", input.ButtonOptions{Size: input.Small}).Clicked {
-			lv := code.Level(len(s.logs) % 4)
-			s.logs = append(s.logs, code.LogLine{At: k.Now(), Level: lv, Text: fmt.Sprintf("tick %d", len(s.logs))})
+func demoLogViewer(log func(string)) {
+	k, c := pixel.K(), ui.Current()
+	now := c.Now()
+	lines := ui.NewSignalFunc([]code.LogLine{
+		{ID: "0", At: now.Add(-9 * time.Second), Level: code.Info, Text: "cartridge inserted"},
+		{ID: "1", At: now.Add(-8 * time.Second), Level: code.Debug, Text: "blew on the contacts"},
+		{ID: "2", At: now.Add(-6 * time.Second), Level: code.Warn, Text: "save battery low"},
+		{ID: "3", At: now.Add(-3 * time.Second), Level: code.Error, Text: "princess in another castle"},
+	}, nil)
+	least := ui.NewSignal(code.Info)
+	ui.Column().Style(s.Gap(k.D(4))).Children(func() {
+		code.LogViewer("Log", lines, least, code.LogViewerOptions{Height: 80}).OnChange(func() {
+			log(fmt.Sprintf("showing level %d and up", least.Peek()))
+		})
+		input.Button("+ LINE", func() {
+			n := len(lines.Peek())
+			lines.Set(append(slices.Clone(lines.Peek()), code.LogLine{ID: fmt.Sprint(n), At: c.Now(), Level: code.Level(n % 4), Text: fmt.Sprintf("tick %d", n)}))
 			log("added a line")
-		}
+		}, input.ButtonOptions{Size: input.Small})
 	})
 }
 
 var saveFile = []byte("SAVE\x01\x00\x00\x03ARIA\x00\x00\x00\x00HP\x00\x2aGOLD\x03\xe7\x00\x00\xff\xfe\x00\x10")
 
-func demoHexViewer(c *ui.Context, log func(string)) {
-	s := codeState(c)
-	if code.HexViewer(c, "save.dat", saveFile, &s.byte, code.HexViewerOptions{}).Changed {
-		log(fmt.Sprintf("offset %04X", s.byte))
-	}
+func demoHexViewer(log func(string)) {
+	at := ui.NewSignal(0)
+	code.HexViewer("save.dat", saveFile, at, code.HexViewerOptions{}).OnChange(func() { log(fmt.Sprintf("offset %04X", at.Peek())) })
 }
 
-func demoMemoryMap(c *ui.Context, log func(string)) {
-	code.MemoryMap(c, "Cartridge memory", []code.Bank{
-		{Name: "ROM0", Used: 15 << 10, Size: 16 << 10}, {Name: "ROM1", Used: 9 << 10, Size: 16 << 10},
-		{Name: "WRAM", Used: 3 << 10, Size: 8 << 10}, {Name: "VRAM", Used: 6 << 10, Size: 8 << 10},
+func demoMemoryMap(log func(string)) {
+	code.MemoryMap("Cartridge memory", []code.Bank{
+		{ID: "rom0", Name: "ROM0", Used: 15 << 10, Size: 16 << 10}, {ID: "rom1", Name: "ROM1", Used: 9 << 10, Size: 16 << 10},
+		{ID: "wram", Name: "WRAM", Used: 3 << 10, Size: 8 << 10}, {ID: "vram", Name: "VRAM", Used: 6 << 10, Size: 8 << 10},
 	}, code.MemoryMapOptions{})
 }
 
 const saveJSON = `{"player": {"name": "Aria", "level": 12, "alive": true,
  "items": ["sword", "potion", "map"], "pet": null}, "checkpoint": 3, "flags": {}}`
 
-func demoJSONTree(c *ui.Context, log func(string)) {
-	s := codeState(c)
-	if r := code.JSONTree(c, "save.json", saveJSON, &s.node, code.JSONTreeOptions{}); r.Changed || r.Toggled {
-		log("at " + s.node)
-	}
+func demoJSONTree(log func(string)) {
+	node := ui.NewSignal("")
+	at := func() { log("at " + node.Peek()) }
+	code.JSONTree("save.json", saveJSON, node, code.JSONTreeOptions{OnToggle: func(string, bool) { at() }}).OnChange(at)
 }
 
-func demoDiffView(c *ui.Context, log func(string)) {
+func demoDiffView(log func(string)) {
 	before := "speed = 4\njump = 2\nlives = 3\ncoins = 0"
 	after := "speed = 4\njump = 3\nlives = 3\ncoins = 0\nwarp = true"
-	code.DiffView(c, "settings.cfg", before, after, code.DiffViewOptions{})
+	code.DiffView("settings.cfg", before, after, code.DiffViewOptions{})
 }
 
-func demoCrashScreen(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := codeState(c)
-	if s.crashed {
-		if input.Button(c, "CRASH AGAIN", input.ButtonOptions{}).Clicked {
-			s.crashed = false
-			log("crashed again")
-		}
-		return
-	}
+func demoCrashScreen(log func(string)) {
+	c := ui.Current()
+	crashed := ui.NewSignal(false)
 	stack := []string{"main.loot(0x3)", "main.openChest(...)", "main.main()"}
-	if code.CrashScreen(c, "panic: index out of range [3] with length 3", stack, code.CrashScreenOptions{Width: 280}).Continue {
-		s.crashed = true
-		log("continued at " + k.Now().Format("15:04:05"))
-	}
+	pixel.Show(crashed, func() {
+		input.Button("CRASH AGAIN", func() {
+			crashed.Set(false)
+			log("crashed again")
+		}, input.ButtonOptions{})
+	}, func() {
+		code.CrashScreen("panic: index out of range [3] with length 3", stack, code.CrashScreenOptions{Width: 280, OnContinue: func() {
+			crashed.Set(true)
+			log("continued at " + c.Now().Format("15:04:05"))
+		}})
+	})
 }
 
-func demoFPSMeter(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := codeState(c)
+func demoFPSMeter(log func(string)) {
+	k := pixel.K()
 	// Made-up frames: mostly on time, now and then a hitch.
-	add := func(i int) {
+	add := func(all []time.Duration, i int) []time.Duration {
 		ms := 9 + 4*math.Sin(float64(i)/5)
 		if i%23 == 7 {
 			ms = 38
 		}
-		s.frames = append(s.frames[max(0, len(s.frames)-200):], time.Duration(ms*float64(time.Millisecond)))
+		return append(all[max(0, len(all)-200):], time.Duration(ms*float64(time.Millisecond)))
 	}
-	if len(s.frames) == 0 {
-		for i := range 56 {
-			add(i)
+	var first []time.Duration
+	for i := range 56 {
+		first = add(first, i)
+	}
+	frames := ui.NewSignalFunc(first, nil)
+	moving := func() bool { return !k.Reduce().Get() }
+	now := pulse(12, moving)
+	var last time.Time
+	ui.Watch(now.Get, func(t, _ time.Time) {
+		// A clock stepping back counts from its new time.
+		if t.Before(last) {
+			last = t
 		}
-	}
-	if !k.Reduce() {
-		if t := k.Tick(c, 12); s.last.IsZero() || k.Elapsed(&s.last) >= time.Second/12 {
-			s.last = k.Now()
-			add(t)
+		if !k.Reduce().Peek() && (last.IsZero() || t.Sub(last) >= time.Second/12) {
+			last = t
+			frames.Set(add(slices.Clone(frames.Peek()), int(t.UnixNano()/int64(time.Second/12))))
 		}
-	}
-	code.FPSMeter(c, "Frame times", s.frames, code.FPSMeterOptions{})
+	})
+	code.FPSMeter("Frame times", frames, code.FPSMeterOptions{})
 }
 
-func demoProfilerBars(c *ui.Context, log func(string)) {
+func demoProfilerBars(log func(string)) {
 	ms := func(f float64) time.Duration { return time.Duration(f * float64(time.Millisecond)) }
-	code.ProfilerBars(c, "One frame", code.Span{Name: "frame", Length: ms(16.7), Children: []code.Span{
+	code.ProfilerBars("One frame", pixel.Fixed(code.Span{Name: "frame", Length: ms(16.7), Children: []code.Span{
 		{Name: "input", Length: ms(1)},
 		{Name: "update", Start: ms(1), Length: ms(6), Children: []code.Span{
 			{Name: "physics", Start: ms(1), Length: ms(3)}, {Name: "ai", Start: ms(4), Length: ms(2.5)},
@@ -208,5 +183,5 @@ func demoProfilerBars(c *ui.Context, log func(string)) {
 			{Name: "sprites", Start: ms(7.5), Length: ms(5), Children: []code.Span{{Name: "dither", Start: ms(9), Length: ms(2)}}},
 			{Name: "text", Start: ms(12.5), Length: ms(2)},
 		}},
-	}}, code.ProfilerBarsOptions{Width: 260})
+	}}), code.ProfilerBarsOptions{Width: 260})
 }

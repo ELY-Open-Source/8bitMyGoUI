@@ -3,6 +3,7 @@ package gallery
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
@@ -33,179 +34,177 @@ var textEntries = []Entry{
 	{40, "ScrambleText", "解码字", "text", "Text that settles from random glyphs, left to right.", demoScrambleText},
 }
 
-func demoHeading(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Column(c).Gap(k.D(4)).Children(func() {
-		text.Heading(c, "LEVEL 1", text.HeadingOptions{Level: 1})
-		text.Heading(c, "Level 2", text.HeadingOptions{Level: 2, Slot: pixel.Accent})
-		text.Heading(c, "Level 3 第三级", text.HeadingOptions{Level: 3})
+func demoHeading(log func(string)) {
+	k := pixel.K()
+	ui.Column().Style(s.Gap(k.D(4))).Children(func() {
+		text.Heading("LEVEL 1", text.HeadingOptions{Level: 1})
+		text.Heading("Level 2", text.HeadingOptions{Level: 2, Slot: pixel.Accent})
+		text.Heading("Level 3 第三级", text.HeadingOptions{Level: 3})
 	})
 }
 
-func demoParagraph(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
+func demoParagraph(log func(string)) {
+	k := pixel.K()
 	words := "The cartridge slid into the slot with a click. The screen blinked twice, then the music began, and a small knight stepped out of the castle gate."
-	ui.Column(c).Gap(k.D(10)).Width(k.D(220)).Children(func() {
-		text.Paragraph(c, words, text.ParagraphOptions{Gap: 2})
-		text.Paragraph(c, words, text.ParagraphOptions{Align: text.Center, MaxLines: 2, Slot: pixel.Faint})
+	ui.Column().Style(s.Gap(k.D(10)), s.Width(k.D(220))).Children(func() {
+		text.Paragraph(words, text.ParagraphOptions{Gap: 2})
+		text.Paragraph(words, text.ParagraphOptions{Align: text.Center, MaxLines: 2, Slot: pixel.Faint})
 	})
 }
 
-func demoShadowText(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Column(c).Gap(k.D(4)).Children(func() {
-		text.ShadowText(c, "SCORE 004200", text.ShadowTextOptions{Slot: pixel.Accent, Scale: 2})
-		text.ShadowText(c, "Hi-score 最高分", text.ShadowTextOptions{})
+func demoShadowText(log func(string)) {
+	k := pixel.K()
+	ui.Column().Style(s.Gap(k.D(4))).Children(func() {
+		text.ShadowText("SCORE 004200", text.ShadowTextOptions{Slot: pixel.Accent, Scale: 2})
+		text.ShadowText("Hi-score 最高分", text.ShadowTextOptions{})
 	})
 }
 
-func demoOutlineText(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Box(c).Padding(k.D(6)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+func demoOutlineText(log func(string)) {
+	k := pixel.K()
+	box := ui.Box().Style(s.Padding(k.D(6)))
+	pixel.Paint(k, box, func(g pixel.Canvas) {
 		g.Dither(0, 0, g.W, g.H, pixel.Info, pixel.Good, 8)
-	}).Children(func() {
-		text.OutlineText(c, "STAGE CLEAR", text.OutlineTextOptions{Scale: 2})
+	}, nil)
+	box.Children(func() {
+		text.OutlineText("STAGE CLEAR", text.OutlineTextOptions{Scale: 2})
 	})
 }
 
-func demoGradientText(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Column(c).Gap(k.D(4)).Children(func() {
-		text.GradientText(c, "SUNSET", text.GradientTextOptions{Top: pixel.Warn, Bottom: pixel.Bad, Scale: 3})
-		text.GradientText(c, "Crystal 水晶", text.GradientTextOptions{Top: pixel.Info, Bottom: pixel.Magic, Scale: 2})
+func demoGradientText(log func(string)) {
+	k := pixel.K()
+	ui.Column().Style(s.Gap(k.D(4))).Children(func() {
+		text.GradientText("SUNSET", text.GradientTextOptions{Top: pixel.Warn, Bottom: pixel.Bad, Scale: 3})
+		text.GradientText("Crystal 水晶", text.GradientTextOptions{Top: pixel.Info, Bottom: pixel.Magic, Scale: 2})
 	})
 }
 
-func demoWaveText(c *ui.Context, log func(string)) {
-	text.WaveText(c, "~ WELCOME TO THE BEACH ~", text.WaveTextOptions{Slot: pixel.Info, Scale: 2})
+func demoWaveText(log func(string)) {
+	text.WaveText("~ WELCOME TO THE BEACH ~", text.WaveTextOptions{Slot: pixel.Info, Scale: 2})
 }
 
-func demoRainbowText(c *ui.Context, log func(string)) {
-	text.RainbowText(c, "SUPER PIXEL BROS", text.RainbowTextOptions{Scale: 2})
+func demoRainbowText(log func(string)) {
+	text.RainbowText("SUPER PIXEL BROS", text.RainbowTextOptions{Scale: 2})
 }
 
-func demoTypewriter(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
+func demoTypewriter(log func(string)) {
+	k := pixel.K()
 	lines := []string{
 		"Old man: It's dangerous to go alone. Take this cartridge.",
 		"Old man: Blow on it first. Trust me.",
 		"Old man: That's all I know. Off you go.",
 	}
-	at := ui.Local(c.Root(), demoKey("typewriter"), func() int { return 0 })
-	ui.Column(c).Gap(k.D(6)).Width(k.D(240)).Children(func() {
-		r := text.Typewriter(c, lines[*at], text.TypewriterOptions{CPS: 24})
-		if r.Done {
-			log(fmt.Sprintf("line %d done", *at+1))
-		}
-		if input.Button(c, "NEXT", input.ButtonOptions{}).Clicked {
-			*at = (*at + 1) % len(lines)
+	at := ui.NewSignal(0)
+	ui.Column().Style(s.Gap(k.D(6)), s.Width(k.D(240))).Children(func() {
+		text.Typewriter(func() string { return lines[at.Get()] }, text.TypewriterOptions{CPS: 24, OnDone: func() {
+			log(fmt.Sprintf("line %d done", at.Peek()+1))
+		}})
+		input.Button("NEXT", func() {
+			at.Set((at.Peek() + 1) % len(lines))
 			log("next line")
-		}
+		}, input.ButtonOptions{})
 	})
 }
 
-func demoMarquee(c *ui.Context, log func(string)) {
-	text.Marquee(c, "NEW HIGH SCORE! ★ INSERT COIN ★ PRESS START ★", text.MarqueeOptions{Width: 160, Slot: pixel.Accent})
+func demoMarquee(log func(string)) {
+	text.Marquee("NEW HIGH SCORE! ★ INSERT COIN ★ PRESS START ★", text.MarqueeOptions{Width: 160, Slot: pixel.Accent})
 }
 
-func demoBlinkText(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(12)).Children(func() {
-		text.BlinkText(c, "PRESS START", text.BlinkTextOptions{Scale: 2})
-		text.BlinkText(c, "LOW HP", text.BlinkTextOptions{Slot: pixel.Bad, FPS: 12})
+func demoBlinkText(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(12))).Children(func() {
+		text.BlinkText("PRESS START", text.BlinkTextOptions{Scale: 2})
+		text.BlinkText("LOW HP", text.BlinkTextOptions{Slot: pixel.Bad, FPS: 12})
 	})
 }
 
-func demoShakeText(c *ui.Context, log func(string)) {
-	text.ShakeText(c, "IT'S RIGHT BEHIND YOU", text.ShakeTextOptions{Slot: pixel.Bad, Scale: 2, Seed: 7})
+func demoShakeText(log func(string)) {
+	text.ShakeText("IT'S RIGHT BEHIND YOU", text.ShakeTextOptions{Slot: pixel.Bad, Scale: 2, Seed: 7})
 }
 
-func demoKbd(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(4)).AlignItems(ui.End).Children(func() {
+func demoKbd(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(4)), s.Align(s.End)).Children(func() {
 		for _, key := range []string{"↑", "↑", "↓", "↓", "←", "→", "←", "→", "B", "A"} {
-			text.Kbd(c, key, text.KbdOptions{})
+			text.Kbd(key, text.KbdOptions{})
 		}
-		text.Kbd(c, "START", text.KbdOptions{Pressed: true})
+		text.Kbd("START", text.KbdOptions{Pressed: pixel.Fixed(true)})
 	})
 }
 
-func demoCode(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(4)).AlignItems(ui.Center).Children(func() {
-		pixel.Text(c, "Call", pixel.TextOptions{})
-		text.Code(c, "pixel.Use(c, s)", text.CodeOptions{})
-		pixel.Text(c, "once per frame.", pixel.TextOptions{})
+func demoCode(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(4)), s.Align(s.Center)).Children(func() {
+		pixel.Text("Call", pixel.TextOptions{})
+		text.Code("pixel.Use(c, s)", text.CodeOptions{})
+		pixel.Text("once per frame.", pixel.TextOptions{})
 	})
 }
 
-func demoQuote(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Box(c).Width(k.D(240)).Children(func() {
-		text.Quote(c, "It's dangerous to go alone! Take this.", text.QuoteOptions{Cite: "An old man in a cave"})
+func demoQuote(log func(string)) {
+	k := pixel.K()
+	ui.Box().Style(s.Width(k.D(240))).Children(func() {
+		text.Quote("It's dangerous to go alone! Take this.", text.QuoteOptions{Cite: "An old man in a cave"})
 	})
 }
 
-func demoLink(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(12)).Children(func() {
-		if text.Link(c, "MyGo docs", "https://mygo.egoist.dev/docs/ui", text.LinkOptions{}).Clicked {
-			log("opened MyGo docs")
+func demoLink(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(12))).Children(func() {
+		text.Link("MyGo docs", "https://mygo.egoist.dev/docs/ui", text.LinkOptions{OnClick: func() { log("opened MyGo docs") }})
+		text.Link("Lost link", "https://example.com", text.LinkOptions{}).Disabled(true)
+	})
+}
+
+func demoSevenSegment(log func(string)) {
+	k := pixel.K()
+	ui.Column().Style(s.Gap(k.D(6))).Children(func() {
+		text.SevenSegment("12:59", text.SevenSegmentOptions{Scale: 2})
+		text.SevenSegment("-0042", text.SevenSegmentOptions{Slot: pixel.Good})
+	})
+}
+
+func demoOdometer(log func(string)) {
+	k := pixel.K()
+	score := ui.NewSignal(1990)
+	add := func(n int) func() {
+		return func() {
+			score.Set(score.Peek() + n)
+			log(fmt.Sprintf("score %d", score.Peek()))
 		}
-		text.Link(c, "Lost link", "https://example.com", text.LinkOptions{Disabled: true})
+	}
+	ui.Row().Style(s.Gap(k.D(8)), s.Align(s.Center)).Children(func() {
+		text.Odometer(score.Get, text.OdometerOptions{Digits: 6})
+		input.Button("+15", add(15), input.ButtonOptions{})
+		input.Button("+500", add(500), input.ButtonOptions{})
 	})
 }
 
-func demoSevenSegment(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		text.SevenSegment(c, "12:59", text.SevenSegmentOptions{Scale: 2})
-		text.SevenSegment(c, "-0042", text.SevenSegmentOptions{Slot: pixel.Good})
+func demoMicroText(log func(string)) {
+	k := pixel.K()
+	ui.Column().Style(s.Gap(k.D(4))).Children(func() {
+		text.MicroText("hp 32/40 mp 12/18", text.MicroTextOptions{})
+		text.MicroText("lv 99", text.MicroTextOptions{Slot: pixel.Accent, Scale: 3})
 	})
 }
 
-func demoOdometer(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	score := ui.Local(c.Root(), demoKey("odometer"), func() int { return 1990 })
-	ui.Row(c).Gap(k.D(8)).AlignItems(ui.Center).Children(func() {
-		text.Odometer(c, *score, text.OdometerOptions{Digits: 6})
-		if input.Button(c, "+15", input.ButtonOptions{}).Clicked {
-			*score += 15
-			log(fmt.Sprintf("score %d", *score))
-		}
-		if input.Button(c, "+500", input.ButtonOptions{}).Clicked {
-			*score += 500
-			log(fmt.Sprintf("score %d", *score))
-		}
+func demoHighlight(log func(string)) {
+	k := pixel.K()
+	ui.Column().Style(s.Gap(k.D(4))).Children(func() {
+		text.Highlight("Slime, King Slime, Metal Slime", "slime", text.HighlightOptions{})
+		text.Highlight("Potion, Hi-Potion, Ether", "potion", text.HighlightOptions{Mark: pixel.Info})
 	})
 }
 
-func demoMicroText(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Column(c).Gap(k.D(4)).Children(func() {
-		text.MicroText(c, "hp 32/40 mp 12/18", text.MicroTextOptions{})
-		text.MicroText(c, "lv 99", text.MicroTextOptions{Slot: pixel.Accent, Scale: 3})
-	})
-}
-
-func demoHighlight(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Column(c).Gap(k.D(4)).Children(func() {
-		text.Highlight(c, "Slime, King Slime, Metal Slime", "slime", text.HighlightOptions{})
-		text.Highlight(c, "Potion, Hi-Potion, Ether", "potion", text.HighlightOptions{Mark: pixel.Info})
-	})
-}
-
-func demoScrambleText(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
+func demoScrambleText(log func(string)) {
+	k := pixel.K()
 	words := []string{"ACCESS GRANTED", "DECRYPTING...", "WELCOME, PLAYER 1"}
-	at := ui.Local(c.Root(), demoKey("scramble"), func() int { return 0 })
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		text.ScrambleText(c, words[*at], text.ScrambleTextOptions{Slot: pixel.Good, Scale: 2})
-		if input.Button(c, "AGAIN", input.ButtonOptions{}).Clicked {
-			*at = (*at + 1) % len(words)
-			log("scramble " + words[*at])
-		}
+	at := ui.NewSignal(0)
+	ui.Column().Style(s.Gap(k.D(6))).Children(func() {
+		text.ScrambleText(func() string { return words[at.Get()] }, text.ScrambleTextOptions{Slot: pixel.Good, Scale: 2})
+		input.Button("AGAIN", func() {
+			at.Set((at.Peek() + 1) % len(words))
+			log("scramble " + words[at.Peek()])
+		}, input.ButtonOptions{})
 	})
 }

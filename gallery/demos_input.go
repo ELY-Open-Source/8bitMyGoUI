@@ -2,7 +2,9 @@ package gallery
 
 import (
 	"fmt"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -33,228 +35,197 @@ var inputEntries = []Entry{
 	{85, "SearchField", "搜索框", "input", "A field with a magnifier. Escape clears it, Enter searches.", demoSearchField},
 }
 
-type inputDemo struct {
-	toggle, music, sound, check, lever bool
-	toggles, mode, party               []bool
-	radio                              string
-	choice, level, count               int
-	volume, steps, low, high, fader    float64
-	price                              float64
-	name, secret, notes, query         string
-}
-
-func inputState(c *ui.Context) *inputDemo {
-	return ui.Local(c.Root(), demoKey("input"), func() inputDemo {
-		return inputDemo{music: true, toggles: []bool{true, false, false}, mode: []bool{false, true, false}, party: []bool{true, false, true},
-			radio: "knight", choice: 1, level: 3, count: 5, volume: 0.6, steps: 40, low: 20, high: 70, fader: 0.3, price: 9.5}
-	})
-}
-
-func demoButton(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		ui.Row(c).Gap(k.D(4)).AlignItems(ui.Center).Children(func() {
+func demoButton(log func(string)) {
+	k := pixel.K()
+	ui.Column().Style(s.Gap(k.D(6))).Children(func() {
+		ui.Row().Style(s.Gap(k.D(4)), s.Align(s.Center)).Children(func() {
 			for i, v := range []input.Variant{input.Primary, input.Normal, input.Ghost, input.Danger} {
 				name := []string{"PRIMARY", "NORMAL", "GHOST", "DANGER"}[i]
-				if input.Button(c, name, input.ButtonOptions{Variant: v}).Clicked {
-					log(name)
-				}
+				input.Button(name, func() { log(name) }, input.ButtonOptions{Variant: pixel.Fixed(v)})
 			}
 		})
-		ui.Row(c).Gap(k.D(4)).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(s.Gap(k.D(4)), s.Align(s.Center)).Children(func() {
 			for _, b := range []struct {
 				name string
 				o    input.ButtonOptions
-			}{{"Small", input.ButtonOptions{Size: input.Small}}, {"Save", input.ButtonOptions{Icon: icon.Save}}, {"BIG", input.ButtonOptions{Size: input.Large, Variant: input.Primary}}} {
-				if input.Button(c, b.name, b.o).Clicked {
-					log(b.name)
-				}
+			}{{"Small", input.ButtonOptions{Size: input.Small}}, {"Save", input.ButtonOptions{Icon: pixel.Fixed(icon.Save)}}, {"BIG", input.ButtonOptions{Size: input.Large, Variant: pixel.Fixed(input.Primary)}}} {
+				input.Button(b.name, func() { log(b.name) }, b.o)
 			}
-			input.Button(c, "Saving", input.ButtonOptions{Loading: true})
-			input.Button(c, "Off", input.ButtonOptions{Disabled: true})
+			// These two never act: one is busy, one is off.
+			input.Button("Saving", func() {}, input.ButtonOptions{Loading: pixel.Fixed(true)})
+			input.Button("Off", func() {}, input.ButtonOptions{}).Disabled(true)
 		})
 	})
 }
 
-func demoIconButton(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(4)).Children(func() {
+func demoIconButton(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(4))).Children(func() {
 		for _, n := range []icon.Named{{Name: "Play", Sprite: icon.Play}, {Name: "Pause", Sprite: icon.Pause}, {Name: "Stop", Sprite: icon.Stop}} {
-			if input.IconButton(c, n.Sprite, n.Name, input.IconButtonOptions{}).Clicked {
-				log(n.Name)
-			}
+			input.IconButton(pixel.Fixed(n.Sprite), n.Name, func() { log(n.Name) }, input.IconButtonOptions{})
 		}
-		if input.IconButton(c, icon.Trash, "Delete", input.IconButtonOptions{Variant: input.Danger}).Clicked {
-			log("Delete")
-		}
+		input.IconButton(pixel.Fixed(icon.Trash), "Delete", func() { log("Delete") }, input.IconButtonOptions{Variant: pixel.Fixed(input.Danger)})
 	})
 }
 
-func demoButtonGroup(c *ui.Context, log func(string)) {
-	labels := []string{"FIGHT", "MAGIC", "ITEM", "RUN"}
-	if r := input.ButtonGroup(c, labels, input.ButtonGroupOptions{Label: "Command"}); r.Clicked >= 0 {
-		log(labels[r.Clicked])
+func demoButtonGroup(log func(string)) {
+	commands := options("fight", "FIGHT", "magic", "MAGIC", "item", "ITEM", "run", "RUN")
+	input.ButtonGroup(commands, func(id string) { log(labelOf(commands, id)) }, input.ButtonGroupOptions{Label: "Command"})
+}
+
+func demoToggle(log func(string)) {
+	k := pixel.K()
+	music, sound := ui.NewSignal(true), ui.NewSignal(false)
+	ui.Row().Style(s.Gap(k.D(4))).Children(func() {
+		input.Toggle("MUSIC", music, input.ToggleOptions{Icon: pixel.Fixed(icon.Music)}).OnChange(func() {
+			log(fmt.Sprintf("music %v", music.Peek()))
+		})
+		input.Toggle("SOUND", sound, input.ToggleOptions{Icon: pixel.Fixed(icon.Volume)}).OnChange(func() {
+			log(fmt.Sprintf("sound %v", sound.Peek()))
+		})
+	})
+}
+
+// flags tells which of opts are among on.
+func flags(opts []input.Option, on []string) []bool {
+	out := make([]bool, len(opts))
+	for i, o := range opts {
+		out[i] = slices.Contains(on, o.ID)
 	}
+	return out
 }
 
-func demoToggle(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := inputState(c)
-	ui.Row(c).Gap(k.D(4)).Children(func() {
-		if input.Toggle(c, "MUSIC", &s.music, input.ToggleOptions{Icon: icon.Music}).Changed {
-			log(fmt.Sprintf("music %v", s.music))
-		}
-		if input.Toggle(c, "SOUND", &s.sound, input.ToggleOptions{Icon: icon.Volume}).Changed {
-			log(fmt.Sprintf("sound %v", s.sound))
-		}
+func demoToggleGroup(log func(string)) {
+	k := pixel.K()
+	style, mode := listSignal("b"), listSignal("normal")
+	styles := options("b", "B", "i", "I", "u", "U")
+	modes := options("easy", "EASY", "normal", "NORMAL", "hard", "HARD")
+	ui.Column().Style(s.Gap(k.D(6))).Children(func() {
+		input.ToggleGroup(styles, style, input.ToggleGroupOptions{Label: "Style"}).OnChange(func() {
+			log(fmt.Sprintf("style %v", flags(styles, style.Peek())))
+		})
+		input.ToggleGroup(modes, mode, input.ToggleGroupOptions{Single: true, Label: "Mode"}).OnChange(func() {
+			log(fmt.Sprintf("mode %v", flags(modes, mode.Peek())))
+		})
 	})
 }
 
-func demoToggleGroup(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := inputState(c)
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		if input.ToggleGroup(c, []string{"B", "I", "U"}, s.toggles, input.ToggleGroupOptions{Label: "Style"}).Changed {
-			log(fmt.Sprintf("style %v", s.toggles))
-		}
-		if input.ToggleGroup(c, []string{"EASY", "NORMAL", "HARD"}, s.mode, input.ToggleGroupOptions{Single: true, Label: "Mode"}).Changed {
-			log(fmt.Sprintf("mode %v", s.mode))
-		}
+func demoCheckbox(log func(string)) {
+	k := pixel.K()
+	check, locked := ui.NewSignal(false), ui.NewSignal(true)
+	ui.Column().Style(s.Gap(k.D(2))).Children(func() {
+		input.Checkbox("Remember me", check).OnChange(func() {
+			log(fmt.Sprintf("remember %v", check.Peek()))
+		})
+		input.Checkbox("Hard mode (locked)", locked).Disabled(true)
 	})
 }
 
-func demoCheckbox(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := inputState(c)
-	ui.Column(c).Gap(k.D(2)).Children(func() {
-		if input.Checkbox(c, "Remember me", &s.check, input.CheckboxOptions{}).Changed {
-			log(fmt.Sprintf("remember %v", s.check))
-		}
-		locked := true
-		input.Checkbox(c, "Hard mode (locked)", &locked, input.CheckboxOptions{Disabled: true})
+func demoCheckboxGroup(log func(string)) {
+	party := listSignal("knight", "thief")
+	jobs := options("knight", "Knight", "mage", "Mage", "thief", "Thief")
+	input.CheckboxGroup("Party", jobs, party).OnChange(func() {
+		log(fmt.Sprintf("party %v", flags(jobs, party.Peek())))
 	})
 }
 
-func demoCheckboxGroup(c *ui.Context, log func(string)) {
-	s := inputState(c)
-	if input.CheckboxGroup(c, "Party", []string{"Knight", "Mage", "Thief"}, s.party, input.CheckboxGroupOptions{}).Changed {
-		log(fmt.Sprintf("party %v", s.party))
-	}
-}
-
-func demoRadio(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := inputState(c)
-	ui.Column(c).Gap(k.D(2)).Children(func() {
+func demoRadio(log func(string)) {
+	k := pixel.K()
+	radio := ui.NewSignal("knight")
+	ui.Column().Style(s.Gap(k.D(2))).Children(func() {
 		for _, class := range []string{"knight", "mage", "thief"} {
-			if input.Radio(c, class, class, &s.radio, input.RadioOptions{}).Changed {
-				log("class " + class)
-			}
+			input.Radio(class, class, radio).OnChange(func() { log("class " + class) })
 		}
 	})
 }
 
-func demoRadioGroup(c *ui.Context, log func(string)) {
-	labels := []string{"Spring", "Summer", "Autumn", "Winter"}
-	s := inputState(c)
-	if input.RadioGroup(c, labels, &s.choice, input.RadioGroupOptions{Row: true, Label: "Season"}).Changed {
-		log("season " + labels[s.choice])
-	}
-}
-
-func demoSwitch(c *ui.Context, log func(string)) {
-	s := inputState(c)
-	if input.Switch(c, "Power", &s.lever, input.SwitchOptions{}).Changed {
-		log(fmt.Sprintf("power %v", s.lever))
-	}
-}
-
-func demoSlider(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := inputState(c)
-	ui.Row(c).Gap(k.D(6)).AlignItems(ui.Center).Children(func() {
-		if input.Slider(c, "Volume", &s.volume, input.SliderOptions{Width: 120}).Changed {
-			log(fmt.Sprintf("volume %.2f", s.volume))
-		}
-		pixel.Text(c, fmt.Sprintf("%3.0f%%", s.volume*100), pixel.TextOptions{})
+func demoRadioGroup(log func(string)) {
+	seasons := options("spring", "Spring", "summer", "Summer", "autumn", "Autumn", "winter", "Winter")
+	choice := ui.NewSignal("summer")
+	input.RadioGroup(seasons, choice, input.RadioGroupOptions{Row: true, Label: "Season"}).OnChange(func() {
+		log("season " + labelOf(seasons, choice.Peek()))
 	})
 }
 
-func demoStepSlider(c *ui.Context, log func(string)) {
-	s := inputState(c)
-	if input.StepSlider(c, "Speed", &s.steps, input.StepSliderOptions{Min: 0, Max: 100, Step: 20, Width: 120}).Changed {
-		log(fmt.Sprintf("speed %g", s.steps))
-	}
-}
-
-func demoRangeSlider(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := inputState(c)
-	ui.Row(c).Gap(k.D(6)).AlignItems(ui.Center).Children(func() {
-		if input.RangeSlider(c, "Level range", &s.low, &s.high, input.RangeSliderOptions{Min: 1, Max: 99, Width: 140}).Changed {
-			log(fmt.Sprintf("levels %.0f–%.0f", s.low, s.high))
-		}
-		pixel.Text(c, fmt.Sprintf("LV %.0f–%.0f", s.low, s.high), pixel.TextOptions{})
+func demoSwitch(log func(string)) {
+	lever := ui.NewSignal(false)
+	input.Switch("Power", lever, input.SwitchOptions{}).OnChange(func() {
+		log(fmt.Sprintf("power %v", lever.Peek()))
 	})
 }
 
-func demoFader(c *ui.Context, log func(string)) {
-	s := inputState(c)
-	if input.Fader(c, "Master", &s.fader, input.FaderOptions{}).Changed {
-		log(fmt.Sprintf("master %.2f", s.fader))
-	}
+func demoSlider(log func(string)) {
+	k := pixel.K()
+	volume := ui.NewSignal(0.6)
+	ui.Row().Style(s.Gap(k.D(6)), s.Align(s.Center)).Children(func() {
+		input.Slider("Volume", volume, input.SliderOptions{Width: 120}).OnChange(func() {
+			log(fmt.Sprintf("volume %.2f", volume.Peek()))
+		})
+		pixel.Text(func() string { return fmt.Sprintf("%3.0f%%", volume.Get()*100) }, pixel.TextOptions{})
+	})
 }
 
-func demoStepper(c *ui.Context, log func(string)) {
-	s := inputState(c)
-	if input.Stepper(c, "Lives", &s.count, input.StepperOptions{Min: 1, Max: 9}).Changed {
-		log(fmt.Sprintf("lives %d", s.count))
-	}
+func demoStepSlider(log func(string)) {
+	steps := ui.NewSignal(40.0)
+	input.StepSlider("Speed", steps, input.StepSliderOptions{Min: 0, Max: 100, Step: 20, Width: 120}).OnChange(func() {
+		log(fmt.Sprintf("speed %g", steps.Peek()))
+	})
 }
 
-func demoNumberInput(c *ui.Context, log func(string)) {
-	s := inputState(c)
-	if input.NumberInput(c, "Price", &s.price, input.NumberInputOptions{Min: 0, Max: 999, Step: 0.5, Width: 80}).Changed {
-		log(fmt.Sprintf("price %g", s.price))
-	}
+func demoRangeSlider(log func(string)) {
+	k := pixel.K()
+	low, high := ui.NewSignal(20.0), ui.NewSignal(70.0)
+	ui.Row().Style(s.Gap(k.D(6)), s.Align(s.Center)).Children(func() {
+		input.RangeSlider("Level range", low, high, input.RangeSliderOptions{Min: 1, Max: 99, Width: 140}).OnChange(func() {
+			log(fmt.Sprintf("levels %.0f–%.0f", low.Peek(), high.Peek()))
+		})
+		pixel.Text(func() string { return fmt.Sprintf("LV %.0f–%.0f", low.Get(), high.Get()) }, pixel.TextOptions{})
+	})
 }
 
-func demoTextInput(c *ui.Context, log func(string)) {
-	s := inputState(c)
-	r := input.TextInput(c, "Hero name", &s.name, input.TextInputOptions{Placeholder: "Your name 你的名字", MaxLength: 12})
-	if r.Changed {
-		log("name " + s.name)
-	}
-	if r.Submitted {
-		log("submitted " + s.name)
-	}
+func demoFader(log func(string)) {
+	fader := ui.NewSignal(0.3)
+	input.Fader("Master", fader, input.FaderOptions{}).OnChange(func() {
+		log(fmt.Sprintf("master %.2f", fader.Peek()))
+	})
 }
 
-func demoPasswordInput(c *ui.Context, log func(string)) {
-	s := inputState(c)
-	r := input.PasswordInput(c, "Password", &s.secret, input.PasswordInputOptions{Placeholder: "Password"})
-	if r.Changed {
-		log(fmt.Sprintf("%d characters", len([]rune(s.secret))))
-	}
-	if r.Submitted {
-		log("signed in")
-	}
+func demoStepper(log func(string)) {
+	count := ui.NewSignal(5)
+	input.Stepper("Lives", count, input.StepperOptions{Min: 1, Max: 9}).OnChange(func() {
+		log(fmt.Sprintf("lives %d", count.Peek()))
+	})
 }
 
-func demoTextArea(c *ui.Context, log func(string)) {
-	s := inputState(c)
-	if input.TextArea(c, "Notes", &s.notes, input.TextAreaOptions{Placeholder: "Dear diary...", MaxLength: 140, Width: 200, Lines: 4}).Changed {
-		log(fmt.Sprintf("%d characters", len([]rune(s.notes))))
-	}
+func demoNumberInput(log func(string)) {
+	price := ui.NewSignal(9.5)
+	root, _ := input.NumberInput("Price", price, input.NumberInputOptions{Min: 0, Max: 999, Step: 0.5, Width: 80})
+	root.OnChange(func() { log(fmt.Sprintf("price %g", price.Peek())) })
 }
 
-func demoSearchField(c *ui.Context, log func(string)) {
-	s := inputState(c)
-	r := input.SearchField(c, "Find items", &s.query, input.SearchFieldOptions{Placeholder: "Potion, sword...", Width: 160})
-	if r.Changed {
-		log("query " + s.query)
-	}
-	if r.Submitted {
-		log("search " + s.query)
-	}
+func demoTextInput(log func(string)) {
+	name := ui.NewSignal("")
+	root, _ := input.TextInput("Hero name", name, input.TextInputOptions{Placeholder: "Your name 你的名字", MaxLength: 12,
+		OnSubmit: func(v string) { log("submitted " + v) }})
+	root.OnChange(func() { log("name " + name.Peek()) })
+}
+
+func demoPasswordInput(log func(string)) {
+	secret := ui.NewSignal("")
+	root, _ := input.PasswordInput("Password", secret, input.PasswordInputOptions{Placeholder: "Password",
+		OnSubmit: func(string) { log("signed in") }})
+	root.OnChange(func() { log(fmt.Sprintf("%d characters", len([]rune(secret.Peek())))) })
+}
+
+func demoTextArea(log func(string)) {
+	notes := ui.NewSignal("")
+	root, _ := input.TextArea("Notes", notes, input.TextAreaOptions{Placeholder: "Dear diary...", MaxLength: 140, Width: 200, Lines: 4})
+	root.OnChange(func() { log(fmt.Sprintf("%d characters", len([]rune(notes.Peek())))) })
+}
+
+func demoSearchField(log func(string)) {
+	query := ui.NewSignal("")
+	root, _ := input.SearchField("Find items", query, input.SearchFieldOptions{Placeholder: "Potion, sword...", Width: 160,
+		OnSubmit: func(v string) { log("search " + v) }})
+	root.OnChange(func() { log("query " + query.Peek()) })
 }

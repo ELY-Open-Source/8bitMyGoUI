@@ -45,6 +45,12 @@ func Taskbar[V ui.ListValue[TaskWindow]](text string, windows V, active *ui.Sign
 	cur := ui.NewSignal(max(0, index(active.Peek())))
 	programs := func() bool { return o.Programs != nil && len(o.Programs()) > 0 }
 	tray := func() bool { return o.Tray != nil && len(o.Tray()) > 0 }
+	// Closed windows leave the cursor on the last one.
+	ui.Watch(func() int { return len(all.Get()) }, func(n, _ int) {
+		if n > 0 {
+			cur.Set(min(cur.Peek(), n-1))
+		}
+	})
 	now := minute(func() bool { return true })
 	pixel.Paint(k, row, func(g pixel.Canvas) {
 		g.Rect(0, 0, g.W, g.H, pixel.Face)

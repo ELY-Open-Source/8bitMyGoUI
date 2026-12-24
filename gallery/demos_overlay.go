@@ -2,8 +2,9 @@ package gallery
 
 import (
 	"fmt"
-	"time"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/display"
@@ -27,198 +28,183 @@ var overlayEntries = []Entry{
 	{185, "DialogueBox", "剧情对话", "overlay", "An RPG text box. A press shows the line, the next turns the page.", demoDialogueBox},
 }
 
-type overlayDemo struct {
-	dialog, alert, confirm, popover, sheet, lightbox, choice, pause, prompt, saving bool
-	drawer                                                                          display.Side
-	drawerOpen                                                                      bool
-	picture, page, step, cue                                                        int
-	name                                                                            string
-	notes                                                                           []overlay.Notification
-	spot                                                                            bool
-	since                                                                           time.Time
-}
-
-func overlayState(c *ui.Context) *overlayDemo {
-	return ui.Local(c.Root(), demoKey("overlay"), func() overlayDemo { return overlayDemo{step: 1} })
-}
-
-func demoDialog(c *ui.Context, log func(string)) {
-	s := overlayState(c)
-	if input.Button(c, "OPEN QUEST", input.ButtonOptions{}).Clicked {
-		s.dialog = true
+// opener is a button that sets open and logs it.
+func opener(name string, open *ui.Signal[bool], log func(string), o input.ButtonOptions) ui.Element {
+	return input.Button(name, func() {
+		open.Set(true)
 		log("open")
-	}
-	r := overlay.Dialog(c, "Quest", &s.dialog, overlay.DialogOptions{Actions: []string{"DECLINE", "ACCEPT"}}, func() {
-		text.Paragraph(c, "Bring three slime jellies to the baker. Reward: one warm pie.", text.ParagraphOptions{})
-	})
-	if r.Action >= 0 {
-		log([]string{"declined", "accepted"}[r.Action])
-	}
-	if r.Closed {
-		log("closed")
-	}
+	}, o)
 }
 
-func demoAlertDialog(c *ui.Context, log func(string)) {
-	s := overlayState(c)
-	if input.Button(c, "FIGHT BOSS", input.ButtonOptions{Variant: input.Danger}).Clicked {
-		s.alert = true
-		log("open")
-	}
-	buttons := []string{"NO", "HEAL"}
-	r := overlay.AlertDialog(c, "Low HP", "You have 3 HP. Heal before the boss?", &s.alert, overlay.AlertDialogOptions{Buttons: buttons, Default: 1})
-	if r.Pressed >= 0 {
-		log(buttons[r.Pressed])
-	}
-	if r.Closed {
-		log("closed")
-	}
+// actionLabel is the label of the action with id.
+func actionLabel(actions []overlay.Action, id string) string {
+	return actions[slices.IndexFunc(actions, func(a overlay.Action) bool { return a.ID == id })].Label
 }
 
-func demoConfirmDialog(c *ui.Context, log func(string)) {
-	s := overlayState(c)
-	if input.Button(c, "DROP SWORD", input.ButtonOptions{}).Clicked {
-		s.confirm = true
-		log("open")
-	}
-	r := overlay.ConfirmDialog(c, "Drop the legendary sword in the lava?", &s.confirm, overlay.ConfirmDialogOptions{})
-	if r.Confirmed {
-		log("dropped. it is gone.")
-	}
-	if r.Canceled {
-		log("kept the sword")
-	}
-}
-
-func demoPopover(c *ui.Context, log func(string)) {
-	s := overlayState(c)
-	b := input.Button(c, "MAP", input.ButtonOptions{Icon: icon.Map})
-	if b.Clicked {
-		s.popover = !s.popover
-		log(fmt.Sprintf("open %v", s.popover))
-	}
-	overlay.Popover(c, "Map", b.Element, &s.popover, overlay.PopoverOptions{}, func() {
-		pixel.Text(c, "You are here: Town.", pixel.TextOptions{})
-		pixel.Text(c, "Cave: 2 screens west.", pixel.TextOptions{Slot: pixel.Faint})
+func demoDialog(log func(string)) {
+	open := ui.NewSignal(false)
+	opener("OPEN QUEST", open, log, input.ButtonOptions{})
+	overlay.Dialog("Quest", open, overlay.DialogOptions{
+		Actions:  []overlay.Action{{ID: "declined", Label: "DECLINE"}, {ID: "accepted", Label: "ACCEPT"}},
+		OnAction: func(id string) { log(id) },
+		OnClose:  func() { log("closed") },
+	}, func() {
+		text.Paragraph("Bring three slime jellies to the baker. Reward: one warm pie.", text.ParagraphOptions{})
 	})
 }
 
-func demoTooltip(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	ui.Row(c).Gap(k.D(6)).Children(func() {
+func demoAlertDialog(log func(string)) {
+	open := ui.NewSignal(false)
+	opener("FIGHT BOSS", open, log, input.ButtonOptions{Variant: pixel.Fixed(input.Danger)})
+	buttons := []overlay.Action{{ID: "no", Label: "NO"}, {ID: "heal", Label: "HEAL"}}
+	overlay.AlertDialog("Low HP", "You have 3 HP. Heal before the boss?", open, overlay.AlertDialogOptions{
+		Buttons: buttons, Default: 1,
+		OnAction: func(id string) { log(actionLabel(buttons, id)) },
+		OnClose:  func() { log("closed") },
+	})
+}
+
+func demoConfirmDialog(log func(string)) {
+	open := ui.NewSignal(false)
+	opener("DROP SWORD", open, log, input.ButtonOptions{})
+	kept := func() { log("kept the sword") }
+	overlay.ConfirmDialog("Drop the legendary sword in the lava?", open, overlay.ConfirmDialogOptions{
+		OnAction: func(id string) {
+			if id == "yes" {
+				log("dropped. it is gone.")
+			} else {
+				kept()
+			}
+		},
+		OnClose: kept,
+	})
+}
+
+func demoPopover(log func(string)) {
+	open := ui.NewSignal(false)
+	b := input.Button("MAP", func() {
+		open.Set(!open.Peek())
+		log(fmt.Sprintf("open %v", open.Peek()))
+	}, input.ButtonOptions{Icon: pixel.Fixed(icon.Map)})
+	overlay.Popover("Map", b, open, overlay.PopoverOptions{}, func() {
+		pixel.Text("You are here: Town.", pixel.TextOptions{})
+		pixel.Text("Cave: 2 screens west.", pixel.TextOptions{Slot: pixel.Faint})
+	})
+}
+
+func demoTooltip(log func(string)) {
+	k := pixel.K()
+	ui.Row().Style(s.Gap(k.D(6))).Children(func() {
 		for _, t := range []struct {
 			art  *pixel.Sprite
 			name string
 			tip  string
 		}{{icon.Sword, "Attack", "Swing for 12 damage."}, {icon.Shield, "Defend", "Halve damage this turn."}, {icon.Flame, "Magic", "Costs 4 MP."}} {
-			overlay.Tooltip(c, t.tip, overlay.TooltipOptions{}, func() {
-				if input.IconButton(c, t.art, t.name, input.IconButtonOptions{}).Clicked {
-					log(t.name)
-				}
+			overlay.Tooltip(t.tip, overlay.TooltipOptions{}, func() {
+				input.IconButton(pixel.Fixed(t.art), t.name, func() { log(t.name) }, input.IconButtonOptions{})
 			})
 		}
 	})
 }
 
-func demoDrawer(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := overlayState(c)
-	ui.Row(c).Gap(k.D(6)).Children(func() {
-		if input.Button(c, "◀ LEFT", input.ButtonOptions{}).Clicked {
-			s.drawer, s.drawerOpen = display.Left, true
+func demoDrawer(log func(string)) {
+	k := pixel.K()
+	// A drawer's side is fixed: one per side.
+	left, right := ui.NewSignal(false), ui.NewSignal(false)
+	ui.Row().Style(s.Gap(k.D(6))).Children(func() {
+		input.Button("◀ LEFT", func() {
+			left.Set(true)
 			log("open left")
-		}
-		if input.Button(c, "RIGHT ▶", input.ButtonOptions{}).Clicked {
-			s.drawer, s.drawerOpen = display.Right, true
+		}, input.ButtonOptions{})
+		input.Button("RIGHT ▶", func() {
+			right.Set(true)
 			log("open right")
-		}
+		}, input.ButtonOptions{})
 	})
-	if overlay.Drawer(c, "Party", &s.drawerOpen, overlay.DrawerOptions{Side: s.drawer, Size: 120}, func() {
-		pixel.Text(c, "PARTY", pixel.TextOptions{Slot: pixel.Faint})
-		for _, h := range []string{"Aria  LV 7", "Brom  LV 5", "Cyra  LV 9"} {
-			pixel.Text(c, h, pixel.TextOptions{})
-		}
-	}).Closed {
-		log("drawer closed")
-	}
-}
-
-func demoSheet(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := overlayState(c)
-	if input.Button(c, "OPTIONS", input.ButtonOptions{Icon: icon.Settings}).Clicked {
-		s.sheet = true
-		log("open")
-	}
-	if overlay.Sheet(c, "Options", &s.sheet, overlay.SheetOptions{}, func() {
-		ui.Column(c).Gap(k.D(4)).Children(func() {
-			pixel.Text(c, "Music: ON", pixel.TextOptions{})
-			pixel.Text(c, "Text speed: FAST", pixel.TextOptions{})
-			pixel.Text(c, "Drag the bar down to close.", pixel.TextOptions{Slot: pixel.Faint})
+	for _, d := range []struct {
+		side display.Side
+		open *ui.Signal[bool]
+	}{{display.Left, left}, {display.Right, right}} {
+		overlay.Drawer("Party", d.open, overlay.DrawerOptions{Side: d.side, Size: 120, OnClose: func() { log("drawer closed") }}, func() {
+			pixel.Text("PARTY", pixel.TextOptions{Slot: pixel.Faint})
+			for _, h := range []string{"Aria  LV 7", "Brom  LV 5", "Cyra  LV 9"} {
+				pixel.Text(h, pixel.TextOptions{})
+			}
 		})
-	}).Closed {
-		log("sheet closed")
 	}
 }
 
-func demoHoverCard(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	overlay.HoverCard(c, "Aria", overlay.HoverCardOptions{}, func() {
-		pixel.Text(c, "@aria", pixel.TextOptions{Slot: pixel.Info})
+func demoSheet(log func(string)) {
+	k := pixel.K()
+	open := ui.NewSignal(false)
+	opener("OPTIONS", open, log, input.ButtonOptions{Icon: pixel.Fixed(icon.Settings)})
+	overlay.Sheet("Options", open, overlay.SheetOptions{OnClose: func() { log("sheet closed") }}, func() {
+		ui.Column().Style(s.Gap(k.D(4))).Children(func() {
+			pixel.Text("Music: ON", pixel.TextOptions{})
+			pixel.Text("Text speed: FAST", pixel.TextOptions{})
+			pixel.Text("Drag the bar down to close.", pixel.TextOptions{Slot: pixel.Faint})
+		})
+	})
+}
+
+func demoHoverCard(log func(string)) {
+	k := pixel.K()
+	overlay.HoverCard("Aria", overlay.HoverCardOptions{}, func() {
+		pixel.Text("@aria", pixel.TextOptions{Slot: pixel.Info})
 	}, func() {
-		ui.Row(c).Gap(k.D(6)).Children(func() {
-			display.Avatar(c, "Aria", display.AvatarOptions{})
-			ui.Column(c).Children(func() {
-				pixel.Text(c, "Aria", pixel.TextOptions{})
-				pixel.Text(c, "Knight · LV 7", pixel.TextOptions{Slot: pixel.Faint})
+		ui.Row().Style(s.Gap(k.D(6))).Children(func() {
+			display.Avatar("Aria", display.AvatarOptions{})
+			ui.Column().Children(func() {
+				pixel.Text("Aria", pixel.TextOptions{})
+				pixel.Text("Knight · LV 7", pixel.TextOptions{Slot: pixel.Faint})
 			})
 		})
 	})
 }
 
-var scenes = []struct {
+type postcard struct {
+	id   string
 	art  *pixel.Sprite
 	name string
-}{{icon.Home, "Town"}, {icon.Map, "Field"}, {icon.Skull, "Cave"}}
-
-func demoLightbox(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := overlayState(c)
-	ui.Row(c).Gap(k.D(4)).Children(func() {
-		for i, sc := range scenes {
-			if input.IconButton(c, sc.art, sc.name, input.IconButtonOptions{Size: input.Large}).Clicked {
-				s.picture, s.lightbox = i, true
-				log("open " + sc.name)
-			}
-		}
-	})
-	r := overlay.Lightbox(c, "Postcards", len(scenes), &s.picture, &s.lightbox, overlay.LightboxOptions{}, func(i int) {
-		ui.Column(c).AlignItems(ui.Center).Padding(k.D(8)).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
-			g.Frame(0, 0, g.W, g.H, pixel.Window, pixel.Well)
-		}).Children(func() {
-			display.Icon(c, scenes[i].art, display.IconOptions{Scale: 4, Label: scenes[i].name})
-			pixel.Text(c, scenes[i].name, pixel.TextOptions{})
-		})
-	})
-	if r.Changed {
-		log("showing " + scenes[s.picture].name)
-	}
-	if r.Closed {
-		log("closed")
-	}
 }
 
-func demoDialogueBox(c *ui.Context, log func(string)) {
-	s := overlayState(c)
+var postcards = []postcard{{"town", icon.Home, "Town"}, {"field", icon.Map, "Field"}, {"cave", icon.Skull, "Cave"}}
+
+func demoLightbox(log func(string)) {
+	k := pixel.K()
+	picture, open := ui.NewSignal(postcards[0].id), ui.NewSignal(false)
+	shown := func() string {
+		id := picture.Peek()
+		return postcards[slices.IndexFunc(postcards, func(sc postcard) bool { return sc.id == id })].name
+	}
+	ui.Row().Style(s.Gap(k.D(4))).Children(func() {
+		for _, sc := range postcards {
+			input.IconButton(pixel.Fixed(sc.art), sc.name, func() {
+				picture.Set(sc.id)
+				open.Set(true)
+				log("open " + sc.name)
+			}, input.IconButtonOptions{Size: input.Large})
+		}
+	})
+	overlay.Lightbox("Postcards", postcards, func(sc postcard) string { return sc.id }, picture, open, overlay.LightboxOptions{
+		OnChange: func() { log("showing " + shown()) },
+		OnClose:  func() { log("closed") },
+	}, func(sc postcard) {
+		painted(k, func(g pixel.Canvas) { g.Frame(0, 0, g.W, g.H, pixel.Window, pixel.Well) }).
+			Style(s.Direction(s.Vertical), s.Align(s.Center), s.Padding(k.D(8))).Children(func() {
+			display.Icon(sc.art, display.IconOptions{Scale: 4, Label: sc.name})
+			pixel.Text(sc.name, pixel.TextOptions{})
+		})
+	})
+}
+
+func demoDialogueBox(log func(string)) {
+	k := pixel.K()
+	page := ui.NewSignal(0)
 	pages := []string{"It is dangerous to go alone!", "Take this. It is a stick.", "Mostly harmless. Good luck."}
-	r := overlay.DialogueBox(c, pages, &s.page, overlay.DialogueBoxOptions{Name: "OLD MAN", Portrait: icon.User})
-	r.Element.Width(pixel.K(c).D(280))
-	if r.Changed {
-		log(fmt.Sprintf("page %d", s.page+1))
-	}
-	if r.Done {
-		s.page = 0
+	root := overlay.DialogueBox(pages, page, overlay.DialogueBoxOptions{Name: "OLD MAN", Portrait: icon.User, OnDone: func() {
+		page.Set(0)
 		log("the old man starts over")
-	}
+	}})
+	root.Style(s.Width(k.D(280))).OnChange(func() { log(fmt.Sprintf("page %d", page.Peek()+1)) })
 }

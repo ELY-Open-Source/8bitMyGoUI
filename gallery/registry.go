@@ -4,12 +4,13 @@ package gallery
 import (
 	"embed"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"reflect"
 	"runtime"
 	"slices"
 	"strings"
-
-	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -22,7 +23,7 @@ type Entry struct {
 	Name, Zh string
 	Category string
 	Summary  string
-	Demo     func(c *ui.Context, log func(string))
+	Demo     func(log func(string))
 }
 
 type Category struct {
@@ -109,13 +110,15 @@ func sources() map[string]string {
 		}
 		// A Windows checkout may bring CRLF.
 		src := strings.ReplaceAll(string(b), "\r\n", "\n")
-		for _, part := range strings.Split(src, "\nfunc ")[1:] {
-			end := strings.Index(part, "\n}\n")
-			if end < 0 {
-				panic("gallery: unterminated func in " + f.Name())
-			}
-			if name := part[:strings.IndexAny(part, "( ")]; name != "" {
-				out[name] = "func " + part[:end+2]
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, f.Name(), src, 0)
+		if err != nil {
+			panic(err)
+		}
+		// One-line helpers are funcs too: the parser finds their ends.
+		for _, d := range file.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil {
+				out[fn.Name.Name] = src[fset.Position(fn.Pos()).Offset:fset.Position(fn.End()).Offset]
 			}
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -35,267 +36,248 @@ var navigationEntries = []Entry{
 	{150, "DocumentTabs", "文档标签", "navigation", "Tabs you can close with × or Delete.", demoDocumentTabs},
 }
 
-type navDemo struct {
-	tab, vtab, side, toc, rail, bottom, level, node, doc int
-	page, dot                                            int
-	crumbs, docs                                         []string
-	palette                                              bool
-	router                                               *ui.Router
-	pen, fill                                            bool
-	newDocs                                              int
+func demoTabs(log func(string)) {
+	tab := ui.NewSignal("items")
+	names := options("items", "ITEMS", "magic", "MAGIC", "status", "STATUS")
+	body := map[string]string{"items": "Potion ×3, Ether ×1, Tent ×1", "magic": "Fire, Cure, Haste", "status": "HP 42/42  MP 12/18  LV 7"}
+	navigation.Tabs("Menu", names, tab, func() {
+		pixel.Text(func() string { return body[tab.Get()] }, pixel.TextOptions{})
+	}).OnChange(func() { log(labelOf(names, tab.Peek())) })
 }
 
-func navState(c *ui.Context) *navDemo {
-	return ui.Local(c.Root(), demoKey("navigation"), func() navDemo {
-		r := ui.NewRouter("/town")
-		r.Push("/field")
-		return navDemo{page: 5, dot: 1, level: 2, crumbs: []string{"World", "Cave", "B1", "B2"},
-			docs: []string{"map.txt", "save1.dat", "notes.md"}, router: r, pen: true}
+func demoVerticalTabs(log func(string)) {
+	tab := ui.NewSignal("video")
+	names := options("video", "Video", "audio", "Audio", "controls", "Controls")
+	navigation.VerticalTabs("Settings", names, tab, func() {
+		pixel.Text(func() string { return labelOf(names, tab.Get()) + " settings go here." }, pixel.TextOptions{Slot: pixel.Faint})
+	}).OnChange(func() { log(labelOf(names, tab.Peek())) })
+}
+
+func demoSidebar(log func(string)) {
+	side := ui.NewSignal("town")
+	// The log names an item by its place among all.
+	order := []string{"town", "field", "dungeon", "letters", "options"}
+	navigation.Sidebar("Places", []navigation.SidebarSection{
+		{ID: "world", Title: "WORLD", Items: []navigation.SidebarItem{{ID: "town", Icon: icon.Home, Label: "Town"}, {ID: "field", Icon: icon.Map, Label: "Field"}, {ID: "dungeon", Icon: icon.Skull, Label: "Dungeon"}}},
+		{ID: "inbox", Title: "INBOX", Items: []navigation.SidebarItem{{ID: "letters", Icon: icon.Mail, Label: "Letters", Badge: "3"}}},
+		{ID: "system", Title: "SYSTEM", Items: []navigation.SidebarItem{{ID: "options", Icon: icon.Settings, Label: "Options"}}},
+	}, side, navigation.SidebarOptions{}).OnChange(func() {
+		log(fmt.Sprintf("item %d", slices.Index(order, side.Peek())))
 	})
 }
 
-func demoTabs(c *ui.Context, log func(string)) {
-	s := navState(c)
-	names := []string{"ITEMS", "MAGIC", "STATUS"}
-	body := []string{"Potion ×3, Ether ×1, Tent ×1", "Fire, Cure, Haste", "HP 42/42  MP 12/18  LV 7"}
-	if navigation.Tabs(c, "Menu", names, &s.tab, navigation.TabsOptions{}, func() {
-		pixel.Text(c, body[s.tab], pixel.TextOptions{})
-	}).Changed {
-		log(names[s.tab])
-	}
+func demoBreadcrumbs(log func(string)) {
+	crumbs := listSignal(options("world", "World", "cave", "Cave", "b1", "B1", "b2", "B2")...)
+	navigation.Breadcrumbs("Path", crumbs, navigation.BreadcrumbsOptions{OnClick: func(id string) {
+		all := crumbs.Peek()
+		i := slices.IndexFunc(all, func(o input.Option) bool { return o.ID == id })
+		crumbs.Set(slices.Clip(all[:i+1]))
+		log("back to " + all[i].Label)
+	}})
+	pixel.Show(func() bool { return len(crumbs.Get()) < 4 }, func() {
+		input.Button("GO DEEPER", func() {
+			n := len(crumbs.Peek()) - 1
+			crumbs.Set(append(slices.Clip(crumbs.Peek()), input.Option{ID: fmt.Sprintf("b%d", n), Label: fmt.Sprintf("B%d", n)}))
+			log("deeper")
+		}, input.ButtonOptions{Size: input.Small})
+	})
 }
 
-func demoVerticalTabs(c *ui.Context, log func(string)) {
-	s := navState(c)
-	names := []string{"Video", "Audio", "Controls"}
-	if navigation.VerticalTabs(c, "Settings", names, &s.vtab, navigation.VerticalTabsOptions{}, func() {
-		pixel.Text(c, names[s.vtab]+" settings go here.", pixel.TextOptions{Slot: pixel.Faint})
-	}).Changed {
-		log(names[s.vtab])
-	}
+// menuLabel is the label of the item with id.
+func menuLabel(items []navigation.MenuItem, id string) string {
+	return items[slices.IndexFunc(items, func(it navigation.MenuItem) bool { return it.ID == id })].Label
 }
 
-func demoSidebar(c *ui.Context, log func(string)) {
-	s := navState(c)
-	if navigation.Sidebar(c, "Places", []navigation.SidebarSection{
-		{Title: "WORLD", Items: []navigation.SidebarItem{{Icon: icon.Home, Label: "Town"}, {Icon: icon.Map, Label: "Field"}, {Icon: icon.Skull, Label: "Dungeon"}}},
-		{Title: "INBOX", Items: []navigation.SidebarItem{{Icon: icon.Mail, Label: "Letters", Badge: "3"}}},
-		{Title: "SYSTEM", Items: []navigation.SidebarItem{{Icon: icon.Settings, Label: "Options"}}},
-	}, &s.side, navigation.SidebarOptions{}).Changed {
-		log(fmt.Sprintf("item %d", s.side))
-	}
+func demoCommandMenu(log func(string)) {
+	items := []navigation.MenuItem{{ID: "fight", Label: "FIGHT"}, {ID: "magic", Label: "MAGIC", Disabled: true}, {ID: "item", Label: "ITEM"}, {ID: "run", Label: "RUN"}}
+	navigation.CommandMenu("Command", items, navigation.CommandMenuOptions{
+		OnChoose: func(id string) { log(menuLabel(items, id)) },
+		OnCancel: func() { log("back") },
+	})
 }
 
-func demoBreadcrumbs(c *ui.Context, log func(string)) {
-	s := navState(c)
-	if r := navigation.Breadcrumbs(c, "Path", s.crumbs, navigation.BreadcrumbsOptions{}); r.Clicked >= 0 {
-		s.crumbs = s.crumbs[:r.Clicked+1]
-		log("back to " + s.crumbs[r.Clicked])
-	}
-	if len(s.crumbs) < 4 && input.Button(c, "GO DEEPER", input.ButtonOptions{Size: input.Small}).Clicked {
-		s.crumbs = append(s.crumbs, fmt.Sprintf("B%d", len(s.crumbs)-1))
-		log("deeper")
-	}
-}
-
-func demoCommandMenu(c *ui.Context, log func(string)) {
-	items := []navigation.MenuItem{{Label: "FIGHT"}, {Label: "MAGIC", Disabled: true}, {Label: "ITEM"}, {Label: "RUN"}}
-	r := navigation.CommandMenu(c, "Command", items, navigation.CommandMenuOptions{})
-	if r.Chosen >= 0 {
-		log(items[r.Chosen].Label)
-	}
-	if r.Canceled {
-		log("back")
-	}
-}
-
-func demoMenuBar(c *ui.Context, log func(string)) {
+func demoMenuBar(log func(string)) {
 	menus := []navigation.Menu{
-		{Title: "File", Items: []navigation.MenuItem{{Label: "New game"}, {Label: "Load", Icon: icon.FolderOpen}, {Label: "Save", Icon: icon.Save, Keys: "CTRL+S"}, {Separator: true}, {Label: "Quit"}}},
-		{Title: "Edit", Items: []navigation.MenuItem{{Label: "Undo", Keys: "CTRL+Z"}, {Label: "Redo", Keys: "CTRL+Y", Disabled: true}}},
-		{Title: "Help", Items: []navigation.MenuItem{{Label: "Controls"}, {Label: "About"}}},
+		{ID: "file", Title: "File", Items: []navigation.MenuItem{{ID: "new", Label: "New game"}, {ID: "load", Label: "Load", Icon: icon.FolderOpen}, {ID: "save", Label: "Save", Icon: icon.Save, Keys: "CTRL+S"}, {ID: "rule", Separator: true}, {ID: "quit", Label: "Quit"}}},
+		{ID: "edit", Title: "Edit", Items: []navigation.MenuItem{{ID: "undo", Label: "Undo", Keys: "CTRL+Z"}, {ID: "redo", Label: "Redo", Keys: "CTRL+Y", Disabled: true}}},
+		{ID: "help", Title: "Help", Items: []navigation.MenuItem{{ID: "controls", Label: "Controls"}, {ID: "about", Label: "About"}}},
 	}
-	if r := navigation.MenuBar(c, "Main menu", menus, navigation.MenuBarOptions{}); r.Item >= 0 {
-		log(menus[r.Menu].Title + " › " + menus[r.Menu].Items[r.Item].Label)
-	}
+	navigation.MenuBar("Main menu", menus, navigation.MenuBarOptions{OnChoose: func(menu, item string) {
+		m := menus[slices.IndexFunc(menus, func(m navigation.Menu) bool { return m.ID == menu })]
+		log(m.Title + " › " + menuLabel(m.Items, item))
+	}})
 }
 
-func demoDropdownMenu(c *ui.Context, log func(string)) {
-	items := []navigation.MenuItem{{Label: "Swap", Icon: icon.Refresh}, {Label: "Equip", Icon: icon.Sword}, {Label: "Status", Icon: icon.User}, {Separator: true}, {Label: "Dismiss", Icon: icon.Trash, Disabled: true}}
-	if r := navigation.DropdownMenu(c, "Party", items, navigation.DropdownMenuOptions{}); r.Chosen >= 0 {
-		log(items[r.Chosen].Label)
-	}
+func demoDropdownMenu(log func(string)) {
+	items := []navigation.MenuItem{{ID: "swap", Label: "Swap", Icon: icon.Refresh}, {ID: "equip", Label: "Equip", Icon: icon.Sword}, {ID: "status", Label: "Status", Icon: icon.User}, {ID: "rule", Separator: true}, {ID: "dismiss", Label: "Dismiss", Icon: icon.Trash, Disabled: true}}
+	navigation.DropdownMenu("Party", items, navigation.DropdownMenuOptions{OnChoose: func(id string) { log(menuLabel(items, id)) }})
 }
 
-func demoContextMenu(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	items := []navigation.MenuItem{{Label: "Inspect", Icon: icon.Search}, {Label: "Pet", Icon: icon.Heart}, {Separator: true}, {Label: "Throw", Icon: icon.Bolt}}
-	if r := navigation.ContextMenu(c, "Slime", items, navigation.ContextMenuOptions{}, func() {
-		ui.Box(c).Size(k.D(160), k.D(40)).Label("Right click the slime").Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+func demoContextMenu(log func(string)) {
+	k := pixel.K()
+	items := []navigation.MenuItem{{ID: "inspect", Label: "Inspect", Icon: icon.Search}, {ID: "pet", Label: "Pet", Icon: icon.Heart}, {ID: "rule", Separator: true}, {ID: "throw", Label: "Throw", Icon: icon.Bolt}}
+	navigation.ContextMenu("Slime", items, navigation.ContextMenuOptions{OnChoose: func(id string) { log(menuLabel(items, id)) }}, func() {
+		painted(k, func(g pixel.Canvas) {
 			g.Dither(0, 0, g.W, g.H, pixel.Face, pixel.Good, 2)
 			g.Text(8, 12, "Right click the slime", pixel.Faint, 1)
-		})
-	}); r.Chosen >= 0 {
-		log(items[r.Chosen].Label)
-	}
+		}).Style(s.Width(k.D(160)), s.Height(k.D(40))).Label("Right click the slime")
+	})
 }
 
-func demoPagination(c *ui.Context, log func(string)) {
-	s := navState(c)
-	if navigation.Pagination(c, "Pages", &s.page, 12, navigation.PaginationOptions{}).Changed {
-		log(fmt.Sprintf("page %d", s.page))
-	}
+func demoPagination(log func(string)) {
+	page := ui.NewSignal(5)
+	navigation.Pagination("Pages", page, 12).OnChange(func() { log(fmt.Sprintf("page %d", page.Peek())) })
 }
 
-func demoPageDots(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := navState(c)
+func demoPageDots(log func(string)) {
+	k := pixel.K()
+	dot := ui.NewSignal(1)
 	tips := []string{"Jump with Space.", "Hold Shift to run.", "Talk to everyone.", "Check the pots.", "Save often."}
-	ui.Column(c).Gap(k.D(4)).Children(func() {
-		pixel.Text(c, tips[s.dot-1], pixel.TextOptions{})
-		if navigation.PageDots(c, "Tips", &s.dot, len(tips), navigation.PageDotsOptions{}).Changed {
-			log(fmt.Sprintf("tip %d", s.dot))
-		}
+	ui.Column().Style(s.Gap(k.D(4))).Children(func() {
+		pixel.Text(func() string { return tips[dot.Get()-1] }, pixel.TextOptions{})
+		navigation.PageDots("Tips", dot, len(tips)).OnChange(func() { log(fmt.Sprintf("tip %d", dot.Peek())) })
 	})
 }
 
-func demoSteps(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := navState(c)
+func demoSteps(log func(string)) {
+	k := pixel.K()
+	level := ui.NewSignal(2)
 	stops := []string{"Gate", "Forest", "Cave", "Peak", "Castle"}
-	ui.Column(c).Gap(k.D(6)).Children(func() {
-		navigation.Steps(c, stops, s.level, navigation.StepsOptions{})
-		ui.Row(c).Gap(k.D(4)).Children(func() {
-			if input.Button(c, "BACK", input.ButtonOptions{Size: input.Small, Disabled: s.level == 0}).Clicked {
-				s.level--
-				log("at " + stops[s.level])
+	ui.Column().Style(s.Gap(k.D(6))).Children(func() {
+		navigation.Steps(stops, level.Get, navigation.StepsOptions{})
+		ui.Row().Style(s.Gap(k.D(4))).Children(func() {
+			step := func(name string, d, end int) {
+				off := ui.NewMemo(func() bool { return level.Get() == end })
+				b := input.Button(name, func() {
+					level.Set(level.Peek() + d)
+					log("at " + stops[level.Peek()])
+				}, input.ButtonOptions{Size: input.Small}).Disabled(off)
+				pixel.Park(b, off.Get)
 			}
-			if input.Button(c, "ONWARD", input.ButtonOptions{Size: input.Small, Disabled: s.level == len(stops)-1}).Clicked {
-				s.level++
-				log("at " + stops[s.level])
-			}
+			step("BACK", -1, 0)
+			step("ONWARD", 1, len(stops)-1)
 		})
 	})
 }
 
-func demoNavRail(c *ui.Context, log func(string)) {
-	s := navState(c)
-	items := []navigation.NavItem{{Icon: icon.Home, Label: "Home"}, {Icon: icon.Map, Label: "Map"}, {Icon: icon.Gem, Label: "Inventory"}, {Icon: icon.Settings, Label: "Options"}}
-	if navigation.NavRail(c, "Rail", items, &s.rail, navigation.NavRailOptions{}).Changed {
-		log(items[s.rail].Label)
-	}
+// navLabel is the label of the item with id.
+func navLabel(items []navigation.NavItem, id string) string {
+	return items[slices.IndexFunc(items, func(it navigation.NavItem) bool { return it.ID == id })].Label
 }
 
-func demoBottomNav(c *ui.Context, log func(string)) {
-	s := navState(c)
-	items := []navigation.NavItem{{Icon: icon.Home, Label: "Home"}, {Icon: icon.Flag, Label: "Quests"}, {Icon: icon.Chest, Label: "Bag"}, {Icon: icon.User, Label: "Me"}}
-	if navigation.BottomNav(c, "Bottom", items, &s.bottom, navigation.BottomNavOptions{}).Changed {
-		log(items[s.bottom].Label)
-	}
+func demoNavRail(log func(string)) {
+	rail := ui.NewSignal("home")
+	items := []navigation.NavItem{{ID: "home", Icon: icon.Home, Label: "Home"}, {ID: "map", Icon: icon.Map, Label: "Map"}, {ID: "inventory", Icon: icon.Gem, Label: "Inventory"}, {ID: "options", Icon: icon.Settings, Label: "Options"}}
+	navigation.NavRail("Rail", items, rail).OnChange(func() { log(navLabel(items, rail.Peek())) })
 }
 
-func demoCommandPalette(c *ui.Context, log func(string)) {
-	s := navState(c)
-	cmds := []navigation.MenuItem{{Label: "Save game", Keys: "CTRL+S"}, {Label: "Load game"}, {Label: "Toggle music"}, {Label: "Change palette", Keys: "P"}, {Label: "Rename hero"}, {Label: "Delete save", Disabled: true}}
-	if input.Button(c, "OPEN (CMD+K)", input.ButtonOptions{Size: input.Small}).Clicked {
-		s.palette = true
+func demoBottomNav(log func(string)) {
+	bottom := ui.NewSignal("home")
+	items := []navigation.NavItem{{ID: "home", Icon: icon.Home, Label: "Home"}, {ID: "quests", Icon: icon.Flag, Label: "Quests"}, {ID: "bag", Icon: icon.Chest, Label: "Bag"}, {ID: "me", Icon: icon.User, Label: "Me"}}
+	navigation.BottomNav("Bottom", items, bottom).OnChange(func() { log(navLabel(items, bottom.Peek())) })
+}
+
+func demoCommandPalette(log func(string)) {
+	open := ui.NewSignal(false)
+	cmds := []navigation.MenuItem{{ID: "save", Label: "Save game", Keys: "CTRL+S"}, {ID: "load", Label: "Load game"}, {ID: "music", Label: "Toggle music"}, {ID: "palette", Label: "Change palette", Keys: "P"}, {ID: "rename", Label: "Rename hero"}, {ID: "delete", Label: "Delete save", Disabled: true}}
+	input.Button("OPEN (CMD+K)", func() {
+		open.Set(true)
 		log("palette open")
-	}
-	if r := navigation.CommandPalette(c, "Commands", cmds, &s.palette, navigation.CommandPaletteOptions{}); r.Ran >= 0 {
-		log("ran " + cmds[r.Ran].Label)
-	}
+	}, input.ButtonOptions{Size: input.Small})
+	navigation.CommandPalette("Commands", cmds, open, navigation.CommandPaletteOptions{OnRun: func(id string) { log("ran " + menuLabel(cmds, id)) }})
 }
 
-func demoBackForward(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := navState(c)
-	ui.Row(c).Gap(k.D(6)).AlignItems(ui.Center).Children(func() {
-		if navigation.BackForward(c, s.router, navigation.BackForwardOptions{}).Moved {
-			log("now at " + s.router.Path())
-		}
-		pixel.Text(c, s.router.Path(), pixel.TextOptions{Slot: pixel.Accent})
+func demoBackForward(log func(string)) {
+	k := pixel.K()
+	router := ui.NewRouter("/town")
+	router.Push("/field")
+	ui.Row().Style(s.Gap(k.D(6)), s.Align(s.Center)).Children(func() {
+		navigation.BackForward(router, navigation.BackForwardOptions{OnMove: func() {
+			log("now at " + router.Path())
+		}})
+		pixel.Text(router.Path, pixel.TextOptions{Slot: pixel.Accent})
 		for _, place := range []string{"/castle", "/shop"} {
-			if input.Button(c, place, input.ButtonOptions{Size: input.Small}).Clicked {
-				s.router.Push(place)
+			input.Button(place, func() {
+				router.Push(place)
 				log("went to " + place)
-			}
+			}, input.ButtonOptions{Size: input.Small})
 		}
 	})
 }
 
-func demoTableOfContents(c *ui.Context, log func(string)) {
-	s := navState(c)
-	items := []navigation.TocItem{{Title: "Getting started"}, {Title: "Controls", Level: 1}, {Title: "Saving", Level: 1}, {Title: "Combat"}, {Title: "Magic", Level: 1}, {Title: "Credits"}}
-	if navigation.TableOfContents(c, "Manual", items, &s.toc, navigation.TableOfContentsOptions{}).Changed {
-		log(items[s.toc].Title)
-	}
+func demoTableOfContents(log func(string)) {
+	toc := ui.NewSignal("start")
+	items := []navigation.TocItem{{ID: "start", Title: "Getting started"}, {ID: "controls", Title: "Controls", Level: 1}, {ID: "saving", Title: "Saving", Level: 1}, {ID: "combat", Title: "Combat"}, {ID: "magic", Title: "Magic", Level: 1}, {ID: "credits", Title: "Credits"}}
+	navigation.TableOfContents("Manual", items, toc, navigation.TableOfContentsOptions{}).OnChange(func() {
+		log(items[slices.IndexFunc(items, func(it navigation.TocItem) bool { return it.ID == toc.Peek() })].Title)
+	})
 }
 
-func demoLevelSelect(c *ui.Context, log func(string)) {
-	s := navState(c)
+func demoLevelSelect(log func(string)) {
+	level := ui.NewSignal("1-3")
 	stages := []navigation.Stage{
-		{Name: "1-1", Cleared: true, Stars: 3}, {Name: "1-2", Cleared: true, Stars: 2}, {Name: "1-3", Cleared: true, Stars: 1},
-		{Name: "1-4"}, {Name: "1-5", Locked: true}, {Name: "2-1", Locked: true}, {Name: "2-2", Locked: true},
-		{Name: "2-3", Locked: true}, {Name: "2-4", Locked: true}, {Name: "BOSS", Locked: true},
+		{ID: "1-1", Name: "1-1", Cleared: true, Stars: 3}, {ID: "1-2", Name: "1-2", Cleared: true, Stars: 2}, {ID: "1-3", Name: "1-3", Cleared: true, Stars: 1},
+		{ID: "1-4", Name: "1-4"}, {ID: "1-5", Name: "1-5", Locked: true}, {ID: "2-1", Name: "2-1", Locked: true}, {ID: "2-2", Name: "2-2", Locked: true},
+		{ID: "2-3", Name: "2-3", Locked: true}, {ID: "2-4", Name: "2-4", Locked: true}, {ID: "boss", Name: "BOSS", Locked: true},
 	}
-	r := navigation.LevelSelect(c, "Stages", stages, &s.level, navigation.LevelSelectOptions{})
-	if r.Changed {
-		log("on " + stages[s.level].Name)
+	name := func(id string) string {
+		return stages[slices.IndexFunc(stages, func(st navigation.Stage) bool { return st.ID == id })].Name
 	}
-	if r.Chosen {
-		log("enter " + stages[s.level].Name)
-	}
+	navigation.LevelSelect("Stages", stages, level, navigation.LevelSelectOptions{OnChoose: func(id string) { log("enter " + name(id)) }}).
+		OnChange(func() { log("on " + name(level.Peek())) })
 }
 
-func demoWorldMap(c *ui.Context, log func(string)) {
-	s := navState(c)
-	nodes := []navigation.MapNode{{Name: "Home", X: 24, Y: 100}, {Name: "Woods", X: 84, Y: 70}, {Name: "Lake", X: 150, Y: 100}, {Name: "Tower", X: 120, Y: 28}, {Name: "Lair", X: 206, Y: 40, Locked: true}}
-	paths := [][2]int{{0, 1}, {1, 2}, {1, 3}, {3, 4}, {2, 4}}
-	r := navigation.WorldMap(c, "World", nodes, paths, &s.node, navigation.WorldMapOptions{})
-	if r.Changed {
-		log("walked to " + nodes[s.node].Name)
+func demoWorldMap(log func(string)) {
+	node := ui.NewSignal("home")
+	nodes := []navigation.MapNode{{ID: "home", Name: "Home", X: 24, Y: 100}, {ID: "woods", Name: "Woods", X: 84, Y: 70}, {ID: "lake", Name: "Lake", X: 150, Y: 100}, {ID: "tower", Name: "Tower", X: 120, Y: 28}, {ID: "lair", Name: "Lair", X: 206, Y: 40, Locked: true}}
+	paths := [][2]string{{"home", "woods"}, {"woods", "lake"}, {"woods", "tower"}, {"tower", "lair"}, {"lake", "lair"}}
+	name := func(id string) string {
+		return nodes[slices.IndexFunc(nodes, func(n navigation.MapNode) bool { return n.ID == id })].Name
 	}
-	if r.Entered {
-		log("entered " + nodes[s.node].Name)
-	}
+	navigation.WorldMap("World", nodes, paths, node, navigation.WorldMapOptions{OnEnter: func(id string) { log("entered " + name(id)) }}).
+		OnChange(func() { log("walked to " + name(node.Peek())) })
 }
 
-func demoToolbar(c *ui.Context, log func(string)) {
-	s := navState(c)
-	navigation.Toolbar(c, "Tools", navigation.ToolbarOptions{}, func() {
-		if input.Toggle(c, "", &s.pen, input.ToggleOptions{Icon: icon.Edit, Label: "Pen"}).Changed {
-			log(fmt.Sprintf("pen %v", s.pen))
-		}
-		if input.Toggle(c, "", &s.fill, input.ToggleOptions{Icon: icon.Drop, Label: "Fill"}).Changed {
-			log(fmt.Sprintf("fill %v", s.fill))
-		}
-		if input.IconButton(c, icon.Prev, "Undo", input.IconButtonOptions{}).Clicked {
-			log("undo")
-		}
-		if input.IconButton(c, icon.Trash, "Clear", input.IconButtonOptions{Variant: input.Danger}).Clicked {
-			log("clear")
-		}
+func demoToolbar(log func(string)) {
+	pen, ink := ui.NewSignal(true), ui.NewSignal(false)
+	navigation.Toolbar("Tools", navigation.ToolbarOptions{}, func() {
+		input.Toggle("", pen, input.ToggleOptions{Icon: pixel.Fixed(icon.Edit), Label: "Pen"}).OnChange(func() {
+			log(fmt.Sprintf("pen %v", pen.Peek()))
+		})
+		input.Toggle("", ink, input.ToggleOptions{Icon: pixel.Fixed(icon.Drop), Label: "Fill"}).OnChange(func() {
+			log(fmt.Sprintf("fill %v", ink.Peek()))
+		})
+		input.IconButton(pixel.Fixed(icon.Prev), "Undo", func() { log("undo") }, input.IconButtonOptions{})
+		input.IconButton(pixel.Fixed(icon.Trash), "Clear", func() { log("clear") }, input.IconButtonOptions{Variant: pixel.Fixed(input.Danger)})
 	})
 }
 
-func demoDocumentTabs(c *ui.Context, log func(string)) {
-	k := pixel.K(c)
-	s := navState(c)
-	ui.Column(c).Gap(k.D(4)).Children(func() {
-		r := navigation.DocumentTabs(c, "Files", s.docs, &s.doc, navigation.DocumentTabsOptions{})
-		if r.Changed {
-			log("open " + s.docs[s.doc])
-		}
-		if r.Closed >= 0 {
-			log("closed " + s.docs[r.Closed])
-			s.docs = slices.Delete(s.docs, r.Closed, r.Closed+1)
-			s.doc = max(0, min(s.doc, len(s.docs)-1))
-		}
-		if input.Button(c, "NEW TAB", input.ButtonOptions{Size: input.Small}).Clicked {
-			s.newDocs++
-			s.docs = append(s.docs, fmt.Sprintf("untitled%d.txt", s.newDocs))
+func demoDocumentTabs(log func(string)) {
+	k := pixel.K()
+	docs := listSignal(options("map", "map.txt", "save1", "save1.dat", "notes", "notes.md")...)
+	doc, made := ui.NewSignal("map"), 0
+	at := func(id string) int {
+		return slices.IndexFunc(docs.Peek(), func(o input.Option) bool { return o.ID == id })
+	}
+	ui.Column().Style(s.Gap(k.D(4))).Children(func() {
+		navigation.DocumentTabs("Files", docs, doc, navigation.DocumentTabsOptions{OnClose: func(id string) {
+			i, chosen := at(id), max(0, at(doc.Peek()))
+			log("closed " + docs.Peek()[i].Label)
+			rest := slices.Delete(slices.Clone(docs.Peek()), i, i+1)
+			docs.Set(rest)
+			// The chosen place stays, as far as the tabs reach.
+			if len(rest) > 0 {
+				doc.Set(rest[min(chosen, len(rest)-1)].ID)
+			}
+		}}).OnChange(func() { log("open " + docs.Peek()[at(doc.Peek())].Label) })
+		input.Button("NEW TAB", func() {
+			made++
+			id := fmt.Sprintf("untitled%d", made)
+			docs.Set(append(slices.Clip(docs.Peek()), input.Option{ID: id, Label: id + ".txt"}))
+			if len(docs.Peek()) == 1 {
+				doc.Set(id)
+			}
 			log("new tab")
-		}
+		}, input.ButtonOptions{Size: input.Small})
 	})
 }

@@ -25,10 +25,10 @@ func TestChatDemosLogNoTypedText(t *testing.T) {
 func TestPaletteInUseSpeaksTheLocale(t *testing.T) {
 	a, tt := open("/")
 	click(t, tt, "language")
-	if a.locale != pixel.Zh {
+	if a.locale.Peek() != pixel.Zh {
 		t.Fatal("no Chinese")
 	}
-	name := pixel.Palettes[a.palette].Name + ", 使用中"
+	name := pixel.Palettes[a.palette.Peek()].Name + ", 使用中"
 	if _, ok := tt.Find(name); !ok {
 		t.Fatalf("no %q in %q", name, tt.Texts())
 	}

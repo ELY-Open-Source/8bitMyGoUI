@@ -39,6 +39,7 @@ const dblock, dcols = 6, 32
 func DiskDefrag[V ui.BoolValue](text string, running V, o DiskDefragOptions) ui.Element {
 	k := pixel.K()
 	n := pixel.Or("DiskDefrag Blocks", o.Blocks, 160)
+	need(!pixel.IsNil(running), "DiskDefrag", text, "non-nil running")
 	on := pixel.Bool(running)
 	seed := o.Seed
 	if seed == 0 {

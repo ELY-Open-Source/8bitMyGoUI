@@ -118,12 +118,18 @@ func AppWindow(title string, x, y *ui.Signal[int], o AppWindowOptions, content f
 			}, input.IconButtonOptions{Size: input.Small})
 		})
 		body := ui.Box().Style(style.Width(k.D(w)), style.Height(k.D(h)), style.Overflow(style.Clip))
-		// Off, the body is veiled; MyGo turns its controls off.
+		// Off, the body is veiled and its content rests inert.
+		off := ui.NewSignal(false)
 		body.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			if g := k.Canvas(p, r); g.State(body).Disabled {
+			g := k.Canvas(p, r)
+			now := g.State(body).Disabled
+			if now != off.Peek() {
+				ui.Current().Post(func() { off.Set(now) })
+			}
+			if now {
 				g.Checker(0, 0, g.W, g.H, pixel.Face)
 			}
 		})
-		body.Children(content)
+		body.Children(func() { pixel.Scope(pixel.Settings{Inert: off.Get}, content) })
 	})
 }
