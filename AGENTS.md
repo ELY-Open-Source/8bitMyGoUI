@@ -1,21 +1,21 @@
 # AGENTS.md
 
 8bitMyGoUI: pixel-art components in the manner of 16-bit consoles, for MyGo native UI. Go module `github.com/ELY-Open-Source/8bitMyGoUI`.
-Progress truth: `TASKS.md`. Requirements: `PRD.md` and `docs/prd/components-*.md`.
+Progress truth: `TASKS.md`; for v1.0 CrychicUI's `TASKS.md`, section "v1.0". Requirements: `PRD.md` and `docs/prd/components-*.md`.
 
 ## Stack
 
 | Item | Value |
 | --- | --- |
 | Go | 1.27.3 (MyGo's minimum) |
-| MyGo | `github.com/egoist/mygo v0.8.3`, pinned in go.mod |
+| MyGo | `github.com/egoist/mygo v1.0.0-beta.15`, pinned in go.mod |
 | Font | Ark Pixel Font 12px proportional zh_Hans v2026.09.25 (OFL-1.1, `pixel/OFL.txt`). Rebuild: `go run ./tools/fontpack -in ark-pixel-12px-proportional-zh_hans.bdf` (BDF sha256 `535f7024…8c86`) |
 | QR | `rsc.io/qr v0.2.0` (BSD-3), encoder behind `display.QRCode` |
 | Diagrams | `github.com/Broderick-Westrope/pele-go v0.2.0` (MIT), pinned: Pele 1.10.0 in Go, Mermaid source to SVG, 33 types; only `diagram` imports it |
 | Web | `cmd/web` built with `GOOS=js GOARCH=wasm`; the browser runs the gallery under `ui.Tester`, whose clock the host moves with real time (at most 500 ms a call), and blits frames to a canvas |
 | Hosting | Cloudflare Workers static assets from `web/dist`; code on GitHub `github.com/ELY-Open-Source/8bitMyGoUI` |
 
-Read MyGo source before using an API: `$(go env GOMODCACHE)/github.com/egoist/mygo@v0.8.3` (`ui/*.go`, `docs/ui/*.md`). Never guess.
+Read MyGo source before using an API: `$(go env GOMODCACHE)/github.com/egoist/mygo@v1.0.0-beta.15` (`ui/*.go`, `style/*.go`, `docs/ui/*.md`). Never guess.
 
 ## Layout
 
@@ -44,48 +44,50 @@ Imports point down only. Same-tier imports are forbidden. `internal/archtest` en
 - Name palette slots, never colors. Every pixel must be a palette color.
 - Only axis-aligned rectangles reach the screen: no radius, path, shadow, gradient, opacity, scaled bitmap.
 - Tone comes from Bayer dither between two slots.
-- Animation steps through `Canvas.Step`, `Canvas.Busy` or `Kit.Tick`. No easing. Color cycling turns a band of slots a place each step: `Canvas.Cycled` remaps a drawn picture's slots; procedural art indexes `pixel.Cycle(band, step)`, which may repeat a slot.
+- Animation steps through `Canvas.Step` or `Canvas.Busy` in `Draw`, and through the signal of `pixel.Tick(fps)` where text or structure changes. No easing. Color cycling turns a band of slots a place each step: `Canvas.Cycled` remaps a drawn picture's slots; procedural art indexes `pixel.Cycle(band, step)`, which may repeat a slot.
 - Text through the pixel font only.
 
 ## MyGo rules
 
-- Use Bases, containers, `List`, `Router`, `Overlay`, `DialogBase`, `PopoverBase`, `FocusGroup`, `Local`, `HandleInput`, `TextCaret`, `Shortcut`, clipboard. Full list: PRD §2.4.
-- Never call styled widgets, `ui.Outline` (stroked arrows), `ui.GridView` (theme gaps, tinted choice), `Background`, `Border*`, `Radius`, `Shadow`, `Gradient`, `Opacity`, `Stripes`, `Tooltip`, `Menu`, `ContextMenu`, `Transition`, `Animate*`, `Loop`, `c.Toast*`, or painter calls other than `Fill` and `Clip`. Only `pixel` calls `After`.
-- A disabled element never paints. Interactive components draw on an enabled shell; the base inside fills it, carries behavior, label and `Disabled`, and turns MyGo's focus ring off.
+- A view or component body runs once. What changes is a signal, read in a binding, memo or `Effect`, which write nothing. Handlers read with `Peek` and write with `Set`; a `Watch` writes in its apply.
+- Structure changes through `pixel`'s `Show`, `For`, `Dynamic`, `DynamicOn`, `List`, `Overlay`, `PopoverBase` and `DialogBase`: bodies run later, so these capture the settings and enter them again. Other late bodies (rows of `ui.TreeBase` and `ui.ForStore`, `ui.MenuBase`, `ui.AttachTo`, `ui.ToastViewportBase`) enter them with `in := pixel.Keep()`, made in the component body. archtest bans the raw `ui` forms of the first eight outside `pixel`.
+- Use Bases, containers, `Router`, `FocusGroup`, `OnKey`, `OnShortcut`, `OnPointer`, `Shortcut`, the clipboard. Split panes, trees and menus sit on `ui.Split`, `ui.TreeBase` and `ui.MenuBase`. A split sets `Gap` and the component draws the divider; the pixel theme's clear accent hides the line MyGo draws while it is dragged. A table is a `pixel.List` with the roles `RoleTable`, `RoleRow`, `RoleColumnHeader` and `RoleCell`, `RowCount` and `ColumnCount`.
+- Never call other styled widgets, `ui.Table` (its line, padding and row height miss the dots), `ui.OutlineTable`, `ui.GridView` (theme gaps, tinted choice), `mygo/style`'s `s.Background`, `s.Border*`, `s.Radius`, `s.Shadow`, `s.Opacity`, `s.Blur`, `s.Scale`, `s.Rotate`, `s.Enter`, `s.Exit`, state styles such as `s.Hover`, `ui.GradientFill`, `ui.BorderGradient`, `ui.Stripes`, `Tooltip`, `Menu`, `ContextMenu`, `Animate*`, `Spring`, `Keyframes`, `Loop`, `LivePose`, `LiveOpacity`, `ui.Dialog`, `ui.DialogFor`, toasts other than `ui.ToastViewportBase` with `c.AddToast`, or painter calls other than `Fill` and `Clip`. Only `pixel` calls `RepaintAfter` and `c.After`.
+- State made in a component, branch or row goes with it. A row is remade when its item changes, a `List` row when it scrolls back: keep what must last outside. Never return an element made in a deferred body.
+- `Bounds` is for handlers and `Draw`; a binding that needs the laid-out size reads `el.Size()`, zero in the body. A goroutine touches no element or signal: it calls `c.Post`.
 
 ## Component rules
 
-- Signatures and results: PRD §5.1, held by archtest `TestComponentsTakeTheirOptions`: `Name` takes `NameOptions` and returns `NameResult`, one component per file. Zero options give the default look; required values are parameters. Sizes in options are dots.
-- `k := pixel.K(c)` once per component; layout sizes through `k.D(n)`. Integer options default through `pixel.Or`.
-- Custom-drawn controls end their Draw with `g.Finish(st)`. Grids of cells moved by arrows use `pixel.Pad`; custom-drawn sliders use `input.SlideBase`; every clock runs at S5's 4–15 fps (`checkFPS` panics otherwise): a blink is `g.Step(4)%4 < 2`, a timer counts quarter seconds, and a view that changes on whole seconds asks `k.At`; one-shot timing steps with `k.Since`, which holds at zero when the clock steps back; a stored start is read through `k.Elapsed(&t)`, which moves it to now when the clock steps back; drawing from time quantizes it to whole frames (`Truncate(time.Second / 15)`); a decorative one-shot on a cue steps with `k.Shot`, which Reduce Motion spends whole; a view that changes at a known moment asks `k.At`; a two-way slide (bars, fades, wipes) steps with `k.Toward`, which turns from where it is.
-- A one-shot effect inside a lasting view starts when its cue changes (a `Cue` option read through `k.Cue`, or a value that rises), never on its first frame. A state screen (`ErrorState`, `SuccessState`) starts when it appears. Decorative motion jumps to its end under Reduce Motion; countdowns and loaders keep time.
-- Containers take content as a final `func()`; interactive results are `NameResult`.
-- A Clicked, Shortcut, Changed or drag during the build makes MyGo build the frame again, so what they change shows at once. State changed any other way after its element was built (`Pressed`, `Edit.Changed`, a drag's release) is read at paint time, or set on the element after its children.
-- Never call `Selected`. The pixel theme keeps MyGo's row highlights clear, since scrolled rows sit between dots: draw chosen rows yourself.
-- A disabled or inert scroll view must not move: cover it, so the wheel stops above it.
-- Read pointers and keys only while `base.IsDisabled()` is false, never by the `Disabled` option alone: `pixel.Shell` disables the base under Inert too, and a drag begun before stays pressed. MyGo still hands a key to a base that turned off this frame, so keys go through `pixel.Shortcut` (archtest bans an element's own `Shortcut`); a container that stays enabled, or a wrapper around an editor, also checks its own off state. `pixel.Editor` turns away text typed in a veil's first frame; read an edited value after building its editor, or gate the read. A `HandleInput` handler runs before the build learns the base is off: it records, and the build applies only while the base is enabled.
-- MyGo's value bases (`ToggleBase`, `SwitchBase`, `CheckboxBase`, `RadioBase`, `SegmentedBase`, `TabsBase`, `CollapsibleBase`) turn their value while built, before `Disabled` applies, so a key in a veil's first frame lands. Hand them a copy; keep only turns of an enabled base.
-- MyGo paints a disabled element and all inside it at half opacity, and only a disabled element reads as disabled to assistive technology. Disable only drawless bases, as `pixel.Shell` does. A container with drawn content stays enabled, parks its focus, ignores input and says `DISABLED` in its description.
-- A press focuses the nearest focusable element under it, or nothing, and a focusable element keeps the click: clicks never reach its ancestors. A control that acts on a press is that focusable element. A `DialogBase` moves the focus inside as it opens and keeps Tab there, but only onto something focusable: make its panel focusable, ring off, and build its children in `pixel.Harbor(c, panel, …)` so controls turning off park their focus there and get it back. A closing overlay hands the focus back to its opener: MyGo notes the opener after building the overlay, so focus an element as it appears with `pixel.AutoFocus`, never `AutoFocus` (archtest bans it). While a press is on, the elements around it stay `Hovered`: ask `Pressed`, and tell a press-given focus by focus arriving under the pointer.
-- Lone modifiers and Caps Lock reach `HandleInput` as `ui.KeyUnknown`: a handler that reacts to any key skips them or returns false, so Alt stays the menu bar's.
-- Enter and Space click a focused clickable element unless a `Shortcut` takes them. Take them wherever a click reads the pointer's position.
-- Under `pixel.Settings.Inert` (a busy veil) `pixel.Shell` disables every base and gives the focus back after. A popup sits above any veil: a control closes its popup when disabled or inert. If the popup held the focus, focus the opener and `pixel.Park` it in that frame; tell it by `Focused` on the popup's controls, since MyGo links parents only after a frame.
-- Elements are known by their place among siblings. Wrap one whose earlier siblings come and go in `ui.Box(c).Key(k)`, or it loses focus and state. Rows the caller removes are keyed by a name that must be unique: panic on twins.
-- Hosts send a key's release with its press, so tell a held key by its repeats.
-- Clip only boxes that sit on whole dots; split widths with whole-dot shares, not equal `Grow`. `Grow` starts from zero size, so never use it on a content-sized child.
-- `List` row builders run during layout: wrap them in `pixel.Lazy(c, row)`. A click met there lands after the build; keep it in `Local` state, invalidate, and report it next frame.
-- Single-key shortcuts only while `pixel.Typing(c)` is false; MyGo routes shortcuts before a focused field.
+- `Name` takes its required values, then `NameOptions`, then a container's content as a final `func()`; no `*ui.Context`, one component per file. `c := ui.Current()` inside, only for a window service. Zero options give the default look. Sizes in options are dots.
+- An edited value is a `*ui.Signal[T]` the caller owns, never `*T`; slices and maps come in a `ui.NewSignalFunc`. An edit sets it, then calls `root.SetChanged()` once, not when the value is unchanged. A click that ends a mixed state is an edit even if the signal already held the result. Callers use `OnChange`. It does not bubble: around an inner input, forward with `inner.OnChange(func() { root.SetChanged() })`. A root that is itself a MyGo base or input reports its own edits: no `SetChanged` beside it.
+- The component owns `OnClick`, `OnHover` and `OnPress` on every element it returns: a second call replaces the first. An action is a required func when it is the component's purpose (`input.Button("Save", save, …)`), else `OnX func(...)` in the options. Nobody chains those three on a library element.
+- Return the root only; another element, root first, only when the caller needs it for layout or focus. Never return a result to poll. A component whose root is a dialog returns nothing: it reports through `OnAction func(id string)` and `OnClose func()`.
+- State in options (`Loading`, `Busy`, `Open`, `Error`, `ReadOnly`) is `func() T`, nil for zero. `Disabled` for the whole root is left out: callers chain `.Disabled(v)`. A component never calls it on the root it returns: `Loading` and `Busy` guard the handler and set `.Busy(v)`. A parameter whose change v0.8.3 showed (it animated it, redrew it, or a demo or test changes it) takes `ui.StringValue`, `ui.FloatValue`, another constraint of `ui/reactive.go`, or `ui.ListValue[T]`, else `func() T`. Names, variants, sizes, icons and fixed choices are plain, read once. Unsure: follow it.
+- Lists take items and a key, never an index alone, fixed lists included. `For` drops twins silently: panic on them.
+- Fail fast: panic on programmer errors, with the component's name and the caller's label. Check fixed input in the body, a followed value inside its binding. Never swallow an error.
+- `k := pixel.K()` once per component; `Dot` is fixed for a view's life, so layout sizes are plain `k.D(n)`. Integer options default through `pixel.Or`.
+- `Draw` reads signals with `Peek`; an `Effect` reads the same signals and calls `Repaint`. Pick palette slots inside `Draw`, never in the body; a cached picture is a memo of the palette.
+- Custom-drawn controls end their Draw with `g.Finish`. Grids of cells moved by arrows use `pixel.Pad`; custom-drawn sliders use `input.SlideBase`.
+- Time is the window's clock (`c.Now`, `g.Now` in `Draw`), never `time.Now`; randomness is seeded; demos too. `pixel` cancels every `c.After` in `ui.OnCleanup`.
+- Every clock runs at S5's 4–15 fps (`checkFPS` panics otherwise): a blink is `g.Step(4)%4 < 2`, a timer counts quarter seconds, drawing from time quantizes it to whole frames (`Truncate(time.Second / 15)`). A view that changes at a known moment asks `pixel.At`. A two-way slide makes `m := pixel.Toward(el, on, fps, n)` in the body and steps with `g.Slide(m)` in `Draw`, turning from where it is. Time since a stored start is `g.Now()` less that start, held at zero when the clock steps back.
+- A one-shot effect inside a lasting view starts when its cue changes (`m := pixel.Cued(el, cue, fps, done)` in the body, `g.Shot(m)` in `Draw`) or a value rises, never as it mounts. A state screen (`ErrorState`, `SuccessState`) starts when it appears. Decorative motion jumps to its end under Reduce Motion; countdowns and loaders keep time.
+- Controls are built with `pixel.Shell`, which turns MyGo's focus ring off and parks the focus under `pixel.Settings.Inert`; it never calls `.Disabled`, which the caller owns. A busy veil is one `.Disabled(busy)` on a container inside the root, around the veiled part, whose content enters a `pixel.Scope` with `Inert` set, so `g.Finish` does not dither it. A disabled element, with all inside it, takes no pointer, key, wheel or focus, and a press held on it ends in `PointerCancel`. The pixel theme sets `DisableAutoDimming`, so it draws at full color and `g.Finish` shows the state as it paints.
+- An element that turns off drops the focus for good: `pixel.Park(el, off)` gives it back. `Shell` parks for inert parts only: whoever chains `.Disabled(v)` on a control also calls `pixel.Park(el, v)` where the focus should return. A popup stays open and live when its anchor turns off: the control closes it, and parks the focus the popup held.
+- A dialog focuses its first focusable element (`AutoFocus` picks another), keeps Tab inside and hands the focus back to its opener. Leave its panel unfocusable, or the panel takes the focus.
+- A press focuses the nearest focusable element under it, or nothing; a focusable or clickable element keeps the click from its ancestors. Enter and Space click the focused element unless its `OnKey` takes them, as it must where a click reads the pointer's position. A pressed element stays hovered as the pointer leaves it: ask `Pressed`. The elements around it hover only while the pointer is over them. A link takes Enter alone; on a toggle a window shortcut for Enter goes first.
+- Lone modifiers and Caps Lock reach `OnKey` as `ui.KeyUnknown`: a handler for any key returns false for them, so Alt stays the menu bar's. The web host sends a key's release with its press: tell a held key by its repeats, not by `OnKeyUp`.
+- `ui.Shortcut` leaves typing keys to a focused field; any other handler of such keys asks `c.FocusTakesText()` first.
+- Never call `Element.Selected(v)`, which adds the accent look (a row's `r.Selected()` only asks); `Checked` tells the state. The pixel theme keeps MyGo's row highlights clear: draw chosen rows yourself.
+- Every field, button and plot has a name; name, value and states follow the picture.
+- Clip only boxes that sit on whole dots; split widths with whole-dot shares, not equal `s.Grow`, which starts from zero size: never use it on a content-sized child.
 - Copy shown by a component comes from `k.Msg`; business copy comes from the caller. Ark Pixel 12px lacks some hanzi: `TestMessagesHaveGlyphs` holds every message to the font, `TestGalleryTextHasGlyphs` every gallery name and summary.
 - Item slots look alike everywhere: draw them with `data.DrawSlot` or `data.ItemSlot`.
-- Fail fast: panic on programmer errors such as bad options. Never swallow an error.
 - Composites log state changes: `slog.Debug("8bit: <component> <event>", …)`. Never log secrets, nor anything typed or copied: log counts. The gallery logs which demo spoke, not what it said.
-- A `ui.Element` is a handle that expires before the next build pass: never keep one across passes; bind a `ui.Handle` instead (`Handle.Bounds(c)` works between builds). No goroutines touching elements.
-- `Context` methods answer only during a build: an input handler reads the clipboard through `c.Services()`.
 - `diagram` walks pele-go's SVG once (`parse`) onto a plate of dots, a palette slot each: Pele measures text with `pixel.Measure` at the font's 12 px, so one unit of its layout is one dot. Paths flatten to polylines (`flatten`); fills take the dots whose centers the outline winds around, strokes walk whole dots with a square brush that inks its leading edges inside the plate, and the plate leaves as rectangles (`cells`). No style's length may cost more work than the plate holds: a length is held to two plates' sides (`dots`). An element, attribute, transform or Pele token (`--_*`, `--pele-*`) the walker does not know is an error, never a guess, fallback or not: add it when pele-go moves. `testdata/corpus.json` holds Mermaid's documentation examples for all 33 types.
 - What the dot grid makes of a diagram: a color takes the nearest palette slot; opacity is a Bayer dither level; the pixel font has one face, so font weight, style and family are read and dropped, and a font size picks a whole scale of 1–4; text under a quarter turn turns with its dots, under any other turn it stays level at its anchor; outlined text rings its dots.
 - A diagram's own `style` values read as CSS within this subset: colors as hex, names, `rgb()`, `hsl()` in degrees, `color-mix(in srgb)` and `var()`; opacity as a number or a percentage; lengths in px, pt, pc, in, cm, mm, q, em and rem; font-size keywords and percentages. A style beats an attribute, a later declaration an earlier one, em reads the element's final font size. A value outside the subset drops as CSS drops an invalid one and leaves the earlier value.
-- `diagram.Mermaid` keeps its plate in `Local` and renders again only when the source or the palette's colors change. With room it draws one dot a unit; in a narrower box it shrinks by a whole factor (`shrink`), each block keeping the dot farthest in color from Back, so frames and edges hold while 12 px text stops reading from a factor of 2: give a diagram its width, or scroll it. Cells are kept per factor. A source Pele rejects shows `feedback.Alert` with Pele's message after its line and column; nothing panics on a diagram's text. Its log holds byte counts, sizes and Pele's code, line and column, never the source.
-- Files under 500 lines. Comments: one line, ten words at most, only when needed. No dead code, no versioned APIs.
+- `diagram.Mermaid` keeps its plate in a memo of the source and the palette's colors. With room it draws one dot a unit; in a narrower box it shrinks by a whole factor (`shrink`), each block keeping the dot farthest in color from Back, so frames and edges hold while 12 px text stops reading from a factor of 2: give a diagram its width, or scroll it. Cells are kept per factor. A source Pele rejects shows `feedback.Alert` with Pele's message after its line and column; nothing panics on a diagram's text. Its log holds byte counts, sizes and Pele's code, line and column, never the source.
+- Files under 500 lines. Comments: one line, ten words at most, only when needed. No dead code, no `TODO(mygo 1.0)`, no old and new form side by side, no versioned APIs.
 
 ## Gallery entry
 
@@ -93,11 +95,12 @@ Each component adds one `Entry` in `gallery/demos_<category>.go`: ID, Name, Zh, 
 
 ## Tests
 
-- `go vet ./... && go test ./...` before reporting done.
-- `tt.Click(label)` refuses a label whose center reaches another control, as a veil over it or a list row inside a labeled list: click those by position with `find` and `tt.ClickAt`.
-- Behavior tests drive `ui.Tester` and assert values. Timed components take `pixel.Settings.Now` from a test clock. The Tester clock stands still until `Advance`; measure `pixel.Due()` against `tt.Now()`. `Tester.Focused(label)` is also true when an ancestor holds the focus.
+- Before reporting done, per package: `go vet`, `go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.15 vet ./<package>` (it covers the folders below too), the `silent` linter, the test that gallery, docs and examples chain no `OnClick`, `OnHover` or `OnPress` on a library element, and `go test` with `-run` or `-timeout 60m`; then look at pictures from before and after. Every UI test ends with `Untracked`, `OwnedWrites`, `StaticEffects` and `StoreWrites` empty.
+- Every value-bound component has a test that edits as a user and asserts the caller's `OnChange`, and one that sets the signal from outside and asserts the new look.
+- `tt.Click(label)` refuses a label whose center reaches another control, as a veil over it or a list row inside a labeled list: click those by position with `find` and `tt.ClickAt`. On a disabled control it returns nil and does nothing: assert the value.
+- Behavior tests drive `ui.Tester` and assert values. Its clock starts at `TesterOptions.Now` and moves 16 ms with every step; wait with `Advance`; `NextTimer` and `FrameRequested` tell the next repaint. After setting a signal, call `tt.Frame()`. The Tester's clock never steps back: test that on `pixel`'s step funcs. `Tester.Focused(label)` is also true when the focusable element around it holds the focus.
 - `gallery` checks every entry under every palette: only palette colors, whole dots. Demos that call `pixel.Scope`, and the home and entry pages, may show other palettes. `PIXEL_SHOTS=<dir> go test ./gallery -run TestInvariants` writes PNGs for visual review.
-- `gallery` also sweeps all demos: keys, typing, clicks and the wheel as a veil falls log nothing; a clock stepping back crashes nothing and shows no new negative number; every Tab stop has a name; every gallery word has glyphs; the README's counts match the registry.
+- `gallery` also sweeps all demos: keys, typing, clicks and the wheel as a veil falls log nothing; every Tab stop has a name; every gallery word has glyphs; the README's counts match the registry.
 - Web: `npm install && npm test` in `web/` builds `web/dist` and runs Playwright on a local server; `BASE_URL=<url> npx playwright test` checks a deployed site. Tests read `window.__8bit` (`ready`, `stats()`, `texts()`, `page()`, `find(label)`, `log`). Every page must end without console or page errors; a test that expects some says so in an annotation. The budget test logs first frame, p50 and p95 (Go's share plus the canvas blit) and the wasm's brotli bytes, and holds them to PRD §6.
 
 ## Deploy
@@ -109,7 +112,7 @@ Each component adds one `Entry` in `gallery/demos_<category>.go`: ID, Name, Zh, 
 
 ## Review
 
-Each TASKS.md item is reviewed in a Herdr pane split to the right, by `codex --yolo -m gpt-6.1-sol -c model_reasoning_effort=high -c service_tier=fast`. At most three rounds. The reviewer reports defects against PRD and this file, ends with `VERDICT: PASS` or `VERDICT: FAIL`, and does not reject work for missing enhancements. After a third FAIL, the coordinator fixes each defect, proves the fix red then green, and records both in TASKS.md.
+Each TASKS.md item is reviewed in the Herdr pane `mygo-reviewer` (Codex, read-only). At most three rounds. The reviewer reports defects against PRD and this file, ends with `VERDICT: PASS` or `VERDICT: FAIL`, and does not reject work for missing enhancements. After a third FAIL the item is marked `[!]` in TASKS.md with what is unsolved, committed and pushed, and the next one starts.
 
 ## Secrets
 
