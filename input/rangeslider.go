@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -12,60 +13,55 @@ import (
 type RangeSliderOptions struct {
 	Min, Max float64
 	Width    int
-	Disabled bool
 }
 
-type RangeSliderResult = SliderResult
-
-// RangeSlider sets *low and *high with two uncrossing knobs.
-func RangeSlider(c *ui.Context, text string, low, high *float64, o RangeSliderOptions) RangeSliderResult {
-	k := pixel.K(c)
+// RangeSlider sets low and high with two uncrossing knobs.
+func RangeSlider(text string, low, high *ui.Signal[float64], o RangeSliderOptions) ui.Element {
+	needs("RangeSlider", text, "low signal", low)
+	needs("RangeSlider", text, "high signal", high)
 	lo, hi := bounds(o.Min, o.Max)
 	w := pixel.Or("RangeSlider Width", o.Width, 96)
-	was := [2]float64{*low, *high}
-	e := ui.Box(c).Size(k.D(w), k.D(12)).Role(ui.RoleGroup).Label(text)
-	e.Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		a, b := knobAt(*low, lo, hi, g.W-6), knobAt(*high, lo, hi, g.W-6)
+	k, r := pixel.K(), rail{lo: lo, hi: hi}
+	el := ui.Box().Role(ui.RoleGroup).Label(text).Style(style.Size(k.D(w), style.Length(k.D(12))))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		a, b := knobAt(low.Peek(), lo, hi, g.W-6), knobAt(high.Peek(), lo, hi, g.W-6)
 		g.Frame(0, 4, g.W, 4, pixel.Sunken, pixel.Well)
 		g.Rect(a+3, 5, b-a, 2, pixel.Accent)
-	}).Children(func() {
-		knob(c, k, e, low, rail{lo: lo, hi: *high, label: text + " low", disabled: o.Disabled}, lo, hi, w)
-		knob(c, k, e, high, rail{lo: *low, hi: hi, label: text + " high", disabled: o.Disabled}, lo, hi, w)
+	}, func() {
+		if a, b := low.Get(), high.Get(); a > b {
+			panic(fmt.Sprintf("input: RangeSlider low %v above high %v", a, b))
+		}
 	})
-	if *low > *high {
-		panic(fmt.Sprintf("input: RangeSlider low %v above high %v", *low, *high))
+	edited := func() {
+		slog.Debug("8bit: range slider", "label", text, "low", low.Peek(), "high", high.Peek())
+		el.SetChanged()
 	}
-	changed := was != [2]float64{*low, *high}
-	if changed {
-		slog.Debug("8bit: range slider", "label", text, "low", *low, "high", *high)
-	}
-	return SliderResult{Element: e, Changed: changed}
+	return el.Children(func() {
+		knob(k, el, text+" low", low, r, w, func(x float64) float64 { return max(lo, min(high.Peek(), x)) }, edited)
+		knob(k, el, text+" high", high, r, w, func(x float64) float64 { return max(low.Peek(), min(hi, x)) }, edited)
+	})
 }
 
-// knob is one draggable end, fenced by r.lo and r.hi.
-func knob(c *ui.Context, k pixel.Kit, track ui.Element, v *float64, r rail, lo, hi float64, w int) {
-	shell, base, st := pixel.Shell(c, func() ui.Element {
-		return ui.Box(c).Focusable().Role(ui.RoleSlider).Label(r.label).Description(fmtValue(*v)).Disabled(r.disabled)
-	})
-	set := func(x float64) { *v = max(r.lo, min(r.hi, x)) }
-	if !base.IsDisabled() {
-		if _, _, held := base.Dragged(); held {
-			px, _, _ := base.PointerPosition()
-			t := track.Bounds()
-			set(lo + float64((base.Bounds().X+px-t.X)/max(1, t.W))*(hi-lo))
-		}
-		step := (hi - lo) / 20
-		if pixel.Shortcut(base, 0, ui.KeyLeft) || pixel.Shortcut(base, 0, ui.KeyDown) {
-			set(*v - step)
-		}
-		if pixel.Shortcut(base, 0, ui.KeyRight) || pixel.Shortcut(base, 0, ui.KeyUp) {
-			set(*v + step)
+// knob is one draggable end; fence holds its value.
+func knob(k pixel.Kit, track ui.Element, name string, v *ui.Signal[float64], r rail, w int, fence func(float64) float64, edited func()) {
+	el := sliding(name, v, r).Style(style.Position(style.Absolute), style.Top(k.D(1)), style.Size(k.D(6), style.Length(k.D(10))),
+		style.Left(func() float32 { return k.D(knobAt(v.Get(), r.lo, r.hi, w-6)) }))
+	set := func(x float64) {
+		if x = fence(x); x != v.Peek() {
+			v.Set(x)
+			edited()
 		}
 	}
-	shell.Absolute().Left(k.D(knobAt(*v, lo, hi, w-6))).Top(k.D(1)).Size(k.D(6), k.D(10)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		g.Frame(0, 0, 6, 10, pixel.Raised, pixel.Face)
-		g.Finish(st)
+	keys := r.keys(v, set)
+	el.OnKey(func(ev ui.KeyEvent) bool { return ev.Key != ui.KeyHome && ev.Key != ui.KeyEnd && keys(ev) })
+	el.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Button == 0 && (ev.Kind == ui.PointerPress || ev.Kind == ui.PointerMove) {
+			t := track.Bounds()
+			set(r.lo + float64((ev.Window.X-t.X)/max(1, t.W))*(r.hi-r.lo))
+		}
 	})
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		g.Frame(0, 0, 6, 10, pixel.Raised, pixel.Face)
+		g.Finish(g.State(el))
+	}, nil)
 }

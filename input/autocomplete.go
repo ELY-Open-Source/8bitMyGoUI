@@ -13,42 +13,63 @@ import (
 type AutocompleteOptions struct {
 	Placeholder string
 	// Width is in dots; zero means 120.
-	Width    int
-	Disabled bool
-}
-
-type AutocompleteResult struct {
-	Element ui.Element
-	// Accepted reports a completion taken by Tab or Enter.
-	Changed, Accepted, Submitted bool
+	Width int
+	// OnAccept hears a completion taken by Tab or Enter.
+	OnAccept func(text string)
+	// OnSubmit hears Enter with nothing to complete.
+	OnSubmit func(text string)
 }
 
 // Autocomplete ghosts the first completion; Tab or Enter takes it.
-func Autocomplete(c *ui.Context, text string, value *string, suggestions []string, o AutocompleteOptions) AutocompleteResult {
-	k := pixel.K(c)
-	ed, e := field(c, value, pixel.EditorOptions{Label: text, Placeholder: o.Placeholder, Disabled: o.Disabled}, o.Width, nil, nil, nil)
-	res := AutocompleteResult{Element: e, Changed: ed.Changed, Submitted: ed.Submitted}
-	best := completion(suggestions, *value)
-	// Keys reach the wrapper; the editor's state gates them.
-	on := best != "" && !ed.Input.IsDisabled()
-	tab, enter := on && pixel.Shortcut(e, 0, ui.KeyTab), on && pixel.Shortcut(e, 0, ui.KeyEnter)
-	if tab || enter {
-		*value, res.Changed, res.Accepted = best, true, true
-		slog.Debug("8bit: autocomplete accepted", "label", text, "runes", utf8.RuneCountInString(best))
-		return res
+func Autocomplete[V ui.ListValue[string]](text string, value *ui.Signal[string], suggestions V, o AutocompleteOptions) ui.Element {
+	needs("Autocomplete", text, "value signal", value)
+	needs("Autocomplete", text, "suggestions", suggestions)
+	k, list := pixel.K(), stringsOf(suggestions)
+	root, editor := field(value, pixel.EditorOptions{Label: text, Placeholder: o.Placeholder, OnSubmit: o.OnSubmit}, o.Width, nil, nil, nil)
+	forward(editor, root)
+	best := ui.NewMemo(func() string { return completion(list(), value.Get()) })
+	editor.Description(best)
+	editor.OnKey(func(ev ui.KeyEvent) bool {
+		whole := best.Peek()
+		if ev.Mods != 0 || ev.Key != ui.KeyTab && ev.Key != ui.KeyEnter || whole == "" {
+			return false
+		}
+		value.Set(whole)
+		slog.Debug("8bit: autocomplete accepted", "label", text, "runes", utf8.RuneCountInString(whole))
+		root.SetChanged()
+		if o.OnAccept != nil {
+			o.OnAccept(whole)
+		}
+		return true
+	})
+	ready := false
+	editor.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if !ready || best.Peek() == "" {
+			return
+		}
+		g, typed := k.Canvas(p, r), value.Peek()
+		rest := string([]rune(best.Peek())[utf8.RuneCountInString(typed):])
+		if x := pixel.Measure(typed); x+pixel.Measure(rest) <= g.W {
+			g.Text(x, 0, rest, pixel.Faint, 1)
+		}
+	})
+	k.Follow(editor, func() {
+		best.Get()
+		value.Get()
+		ready = true
+	})
+	return root
+}
+
+// stringsOf reads any list, for bindings.
+func stringsOf[V ui.ListValue[string]](items V) func() []string {
+	switch x := any(items).(type) {
+	case []string:
+		return func() []string { return x }
+	case func() []string:
+		return x
 	}
-	if best != "" {
-		ed.Input.Description(best)
-		typed := *value
-		ed.Element.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
-			rest := string([]rune(best)[len([]rune(typed)):])
-			if x := pixel.Measure(typed); x+pixel.Measure(rest) <= g.W {
-				g.Text(x, 0, rest, pixel.Faint, 1)
-			}
-		})
-	}
-	return res
+	return any(items).(interface{ Get() []string }).Get
 }
 
 // completion is the first suggestion extending v, ignoring case.

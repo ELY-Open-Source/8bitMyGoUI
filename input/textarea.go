@@ -2,8 +2,10 @@ package input
 
 import (
 	"fmt"
+	"math"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -15,56 +17,44 @@ type TextAreaOptions struct {
 	MaxLength int
 	// Width is zero for 160 dots, Lines zero for 4.
 	Width, Lines int
-	Disabled     bool
 	// EnterSends submits on Enter; Shift+Enter breaks lines.
 	EnterSends bool
+	// OnSubmit hears Cmd+Enter, or Enter with EnterSends.
+	OnSubmit func(text string)
 }
-
-type areaKey struct{}
-
-type areaState struct {
-	scroll ui.ScrollState
-	line   int
-	text   string
-	// held is last frame's offset, kept while disabled.
-	held float32
-}
-
-type TextAreaResult = TextInputResult
 
 // TextArea wraps lines in its own scroll, following the caret.
-func TextArea(c *ui.Context, text string, value *string, o TextAreaOptions) TextAreaResult {
-	k := pixel.K(c)
+func TextArea(text string, value *ui.Signal[string], o TextAreaOptions) (root, editor ui.Element) {
+	needs("TextArea", text, "value signal", value)
+	k, state := pixel.K(), ui.NewScrollState()
 	lines := pixel.Or("TextArea Lines", o.Lines, 4)
-	col := ui.Column(c).Width(k.D(pixel.Or("TextArea Width", o.Width, 160))).Gap(k.D(2))
-	st := ui.Local(col, areaKey{}, func() areaState { return areaState{line: -1} })
-	// Disabled or inert, the view holds still.
-	if o.Disabled || pixel.Current(c).Inert {
-		st.scroll.Y = st.held
-	}
-	var ed pixel.Edit
-	col.Children(func() {
-		view := ui.Scroll(c).TrackScroll(&st.scroll).Height(k.D(lines*pixel.LineHeight+6)).Padding(k.D(3), k.D(4))
-		view.Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
-			g.Frame(0, 0, g.W, g.H, pixel.Sunken, pixel.Well)
-		}).Children(func() {
-			ed = pixel.Editor(c, value, pixel.EditorOptions{Multiline: true, Label: text, Placeholder: o.Placeholder, MaxLength: o.MaxLength, Disabled: o.Disabled, EnterSends: o.EnterSends})
+	root = ui.Column().Style(style.Width(k.D(pixel.Or("TextArea Width", o.Width, 160))), style.Gap(k.D(2)))
+	root.Children(func() {
+		// The frame's padding stays out of the scroll.
+		frame := ui.Box().Style(style.Width(style.Fill), style.Height(k.D(lines*pixel.LineHeight+6)), style.Padding(k.D(3), k.D(4)), style.NoShrink(true))
+		pixel.Paint(k, frame, func(g pixel.Canvas) { g.Frame(0, 0, g.W, g.H, pixel.Sunken, pixel.Well) }, nil)
+		frame.Children(func() {
+			ui.ScrollView().TrackScroll(state).Scrollbars(false).Style(style.Width(style.Fill), style.Height(k.D(lines*pixel.LineHeight))).Children(func() {
+				editor = pixel.Editor(value, pixel.EditorOptions{Multiline: true, Label: text, Placeholder: o.Placeholder, MaxLength: o.MaxLength, EnterSends: o.EnterSends, OnSubmit: submitted(text, o.OnSubmit)})
+			})
 		})
-		// Keep the caret's line in view after it moves.
-		if ed.Line != st.line || *value != st.text {
-			top, bottom := k.D(ed.Line*pixel.LineHeight), k.D((ed.Line+1)*pixel.LineHeight)
-			if y := max(min(st.scroll.Y, top), bottom-k.D(lines*pixel.LineHeight)); y != st.scroll.Y {
-				st.scroll.Y = y
-				view.TrackScroll(&st.scroll)
-			}
-			st.line, st.text = ed.Line, *value
-		}
-		st.held = st.scroll.Y
 		if o.MaxLength > 0 {
-			count := fmt.Sprintf("%d/%d", utf8.RuneCountInString(*value), o.MaxLength)
-			ui.Row(c).Justify(ui.End).Children(func() { pixel.Text(c, count, pixel.TextOptions{Slot: pixel.Faint}) })
+			count := func() string { return fmt.Sprintf("%d/%d", utf8.RuneCountInString(value.Get()), o.MaxLength) }
+			ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() { pixel.Text(count, pixel.TextOptions{Slot: pixel.Faint}) })
 		}
 	})
-	return result(col, ed, text)
+	// The app's text puts the caret at its end.
+	ours := value.Peek()
+	state.ScrollTo(0, math.MaxFloat32)
+	ui.Watch(value.Get, func(v, _ string) {
+		if v != ours {
+			ours = v
+			state.ScrollTo(0, math.MaxFloat32)
+		}
+	})
+	editor.OnChange(func() {
+		ours = value.Peek()
+		root.SetChanged()
+	})
+	return root, editor
 }

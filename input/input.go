@@ -25,6 +25,13 @@ const (
 	Large
 )
 
+// check panics on a variant no button has.
+func (v Variant) check() {
+	if v > Danger {
+		panic(fmt.Sprintf("input: unknown Variant %d", v))
+	}
+}
+
 // metrics are a size's height, padding, text top and scale.
 func (s Size) metrics() (h, pad, top, scale int) {
 	switch s {
@@ -46,9 +53,6 @@ func face(g pixel.Canvas, v Variant, st pixel.State, on bool) (ink pixel.Slot, d
 		fill, ink = pixel.Accent, pixel.AccentInk
 	case Danger:
 		fill, ink = pixel.Bad, pixel.AccentInk
-	case Normal, Ghost:
-	default:
-		panic(fmt.Sprintf("input: unknown Variant %d", v))
 	}
 	if st.Press || on {
 		dy = 1
@@ -76,6 +80,13 @@ func face(g pixel.Canvas, v Variant, st pixel.State, on bool) (ink pixel.Slot, d
 		}
 	}
 	return ink, dy
+}
+
+// needs panics unless a component got its required part.
+func needs(name, label, part string, v any) {
+	if pixel.IsNil(v) {
+		panic(fmt.Sprintf("input: %s %q requires non-nil %s", name, label, part))
+	}
 }
 
 // label is s, or the fallback when s is empty.

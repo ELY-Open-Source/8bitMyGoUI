@@ -1,493 +1,375 @@
 package input_test
 
 import (
-	"image"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type clock struct{ t time.Time }
-
-func (c *clock) now() time.Time { return c.t }
-
-func view(w, h int, clk *clock, build func(c *ui.Context)) *ui.Tester {
-	if clk == nil {
-		clk = &clock{time.Unix(3_000_000, 0)}
-	}
-	return ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Now: clk.now})
-		build(c)
-	}, w, h)
-}
-
-func find(t *testing.T, tt *ui.Tester, label string) ui.Rect {
+func view(t *testing.T, w, h float32, build func()) *uitest.Window {
 	t.Helper()
-	r, ok := tt.Find(label)
-	if !ok {
-		t.Fatalf("no %q in %q", label, tt.Texts())
-	}
-	return r
+	return uitest.Open(t, w, h, uitest.Options{}, build)
 }
 
-func click(t *testing.T, tt *ui.Tester, label string) {
-	t.Helper()
-	if err := tt.Click(label); err != nil {
-		t.Fatal(err)
-	}
-}
+func none() {}
+
+func middle(r ui.Rect) ui.Point { return ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2} }
 
 // slots are the palette slots of a box's dots.
-func slots(t *testing.T, img *image.RGBA, r ui.Rect) []pixel.Slot {
-	t.Helper()
-	var out []pixel.Slot
-	for y := int(r.Y); y < int(r.Y+r.H); y += 2 {
-		for x := int(r.X); x < int(r.X+r.W); x += 2 {
-			c, found := img.RGBAAt(x, y), false
-			for s, pc := range pixel.SpringDay.Colors {
-				if pc.R == c.R && pc.G == c.G && pc.B == c.B {
-					out, found = append(out, pixel.Slot(s)), true
-					break
-				}
-			}
-			if !found {
-				t.Fatalf("pixel %d,%d off the palette", x, y)
-			}
+func slots(w *uitest.Window, r ui.Rect) (out []pixel.Slot) {
+	d := w.Dots()
+	for y := int(r.Y) / 2; y < int(r.Y+r.H)/2; y++ {
+		for x := int(r.X) / 2; x < int(r.X+r.W)/2; x++ {
+			out = append(out, d.At(x, y))
 		}
 	}
 	return out
 }
 
 // ink is where a box holds Ink, ignoring its background.
-func ink(t *testing.T, img *image.RGBA, r ui.Rect) []bool {
-	t.Helper()
-	var out []bool
-	for _, s := range slots(t, img, r) {
+func ink(w *uitest.Window, r ui.Rect) (out []bool) {
+	for _, s := range slots(w, r) {
 		out = append(out, s == pixel.Ink)
 	}
 	return out
 }
 
-func has(s []pixel.Slot, want pixel.Slot) bool {
-	for _, v := range s {
-		if v == want {
-			return true
-		}
-	}
-	return false
-}
-
-func TestButtonClicksKeysLoadingAndSizes(t *testing.T) {
-	clicks, opts := 0, input.ButtonOptions{Variant: input.Primary}
-	tt := view(400, 200, nil, func(c *ui.Context) {
-		if input.Button(c, "GO", opts).Clicked {
-			clicks++
-		}
-		input.Button(c, "S", input.ButtonOptions{Size: input.Small})
-		input.Button(c, "L", input.ButtonOptions{Size: input.Large})
-	})
-	click(t, tt, "GO")
-	tt.Key(0, ui.KeyEnter)
-	if clicks != 2 {
-		t.Fatalf("click and Enter gave %d clicks", clicks)
-	}
-	if !has(slots(t, tt.Image(), find(t, tt, "GO")), pixel.Accent) {
-		t.Fatal("a primary button has no Accent face")
-	}
-	if s, l := find(t, tt, "S"), find(t, tt, "L"); s.H != 2*pixel.LineHeight || l.H != 2*(2*pixel.LineHeight+4) {
-		t.Fatalf("small %v, large %v", s.H, l.H)
-	}
-	r := find(t, tt, "GO")
-	top := func() pixel.Slot { return slots(t, tt.Image(), ui.Rect{X: r.X + r.W/2, Y: r.Y, W: 2, H: 2})[0] }
-	up := top()
-	tt.Press(r.X+r.W/2, r.Y+r.H/2)
-	if top() == up {
-		t.Fatal("pressing did not sink the face")
-	}
-	tt.Release(r.X+r.W/2, r.Y+r.H/2)
-	opts.Loading = true
-	tt.Frame()
-	click(t, tt, "GO")
-	opts.Loading, opts.Disabled = false, true
-	tt.Frame()
-	click(t, tt, "GO")
-	if clicks != 3 {
-		t.Fatalf("loading or disabled clicked: %d clicks", clicks)
-	}
-}
-
 func TestIconButtonNeedsAName(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("a nameless icon button did not panic")
-		}
-	}()
-	view(100, 100, nil, func(c *ui.Context) { input.IconButton(c, icon.Star, "", input.IconButtonOptions{}) })
+	view(t, 100, 100, func() {
+		uitest.MustPanic(t, "input: IconButton needs a name", func() {
+			input.IconButton(pixel.Fixed(icon.Star), "", none, input.IconButtonOptions{})
+		})
+	})
+}
+
+func TestIconButtonFollowsItsIconAndName(t *testing.T) {
+	art, name, clicks := ui.NewSignal(icon.Eye), ui.NewSignal("Show"), 0
+	w := view(t, 100, 100, func() {
+		input.IconButton(art.Get, name, func() { clicks++ }, input.IconButtonOptions{Variant: pixel.Fixed(input.Primary)})
+	})
+	if _, _, wide, high := w.Box("Show"); wide != high || wide != pixel.LineHeight+4 {
+		t.Errorf("an icon button is %d×%d dots", wide, high)
+	}
+	before := slots(w, w.Find("Show"))
+	if !slices.Contains(before, pixel.Accent) {
+		t.Error("a primary icon button has no Accent face")
+	}
+	uitest.Set(w, art, icon.EyeOff)
+	uitest.Set(w, name, "Hide")
+	if slices.Equal(before, slots(w, w.Find("Hide"))) {
+		t.Error("the new icon was not drawn")
+	}
+	w.Click("Hide")
+	if clicks != 1 {
+		t.Errorf("one click ran the action %d times", clicks)
+	}
 }
 
 func TestButtonGroupIsOneTabStop(t *testing.T) {
-	got := -1
-	tt := view(400, 100, nil, func(c *ui.Context) {
-		if r := input.ButtonGroup(c, []string{"A", "B", "C"}, input.ButtonGroupOptions{}); r.Clicked >= 0 {
-			got = r.Clicked
-		}
-		input.Button(c, "after", input.ButtonOptions{})
+	var got []string
+	w := view(t, 400, 100, func() {
+		input.ButtonGroup([]input.Option{{ID: "a", Label: "A"}, {ID: "b", Label: "B"}, {ID: "c", Label: "C"}},
+			func(id string) { got = append(got, id) }, input.ButtonGroupOptions{Label: "Command"})
+		input.Button("after", none, input.ButtonOptions{})
 	})
-	tt.Key(0, ui.KeyTab)
-	tt.Key(0, ui.KeyRight)
-	tt.Key(0, ui.KeyEnter)
-	if got != 1 {
-		t.Fatalf("Tab, Right, Enter clicked %d", got)
+	w.Key(0, ui.KeyTab)
+	w.Key(0, ui.KeyRight)
+	w.Key(0, ui.KeyEnter)
+	if !slices.Equal(got, []string{"b"}) {
+		t.Fatalf("Tab, Right, Enter clicked %v", got)
 	}
-	tt.Key(0, ui.KeyTab)
-	if !tt.Focused("after") {
+	w.Key(0, ui.KeyTab)
+	if !w.Focused("after") {
 		t.Fatal("Tab did not leave the group")
 	}
-}
-
-func TestTogglesChecksAndSwitch(t *testing.T) {
-	var on, checked, lever bool
-	modes := []bool{true, false, false}
-	tt := view(500, 200, nil, func(c *ui.Context) {
-		input.Toggle(c, "MUSIC", &on, input.ToggleOptions{})
-		input.Checkbox(c, "Remember", &checked, input.CheckboxOptions{})
-		input.Switch(c, "Power", &lever, input.SwitchOptions{})
-		input.ToggleGroup(c, []string{"E", "N", "H"}, modes, input.ToggleGroupOptions{Single: true})
+	// Neighbors share one edge.
+	ax, _, wide, _ := w.Box("A")
+	if bx, _, _, _ := w.Box("B"); bx != ax+wide-1 {
+		t.Errorf("B starts at %d, want %d", bx, ax+wide-1)
+	}
+	view(t, 100, 100, func() {
+		uitest.MustPanic(t, `input: ButtonGroup "Twins" duplicate key a (keys must be unique)`, func() {
+			input.ButtonGroup([]input.Option{{ID: "a"}, {ID: "a"}}, func(string) {}, input.ButtonGroupOptions{Label: "Twins"})
+		})
 	})
-	click(t, tt, "MUSIC")
-	click(t, tt, "Remember")
-	tt.Key(0, ui.KeySpace)
-	click(t, tt, "Power")
-	click(t, tt, "H")
-	if !on || checked || !lever || modes[0] || !modes[2] {
-		t.Fatalf("toggle %v, checkbox %v after Space, switch %v, modes %v", on, checked, lever, modes)
-	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("a short state slice did not panic")
-		}
-	}()
-	view(100, 100, nil, func(c *ui.Context) {
-		input.ToggleGroup(c, []string{"a", "b"}, []bool{true}, input.ToggleGroupOptions{})
-	})
-}
-
-func TestCheckboxGroupParent(t *testing.T) {
-	checked := []bool{true, false}
-	tt := view(300, 200, nil, func(c *ui.Context) {
-		input.CheckboxGroup(c, "Party", []string{"Knight", "Mage"}, checked, input.CheckboxGroupOptions{})
-	})
-	if !has(slots(t, tt.Image(), find(t, tt, "Party")), pixel.Accent) {
-		t.Fatal("a half-checked group shows no mixed mark")
-	}
-	click(t, tt, "Party")
-	if !checked[0] || !checked[1] {
-		t.Fatalf("parent on a mixed group checked %v", checked)
-	}
-	click(t, tt, "Party")
-	if checked[0] || checked[1] {
-		t.Fatalf("parent on a full group left %v", checked)
-	}
-}
-
-func TestRadiosChoose(t *testing.T) {
-	class, season := "knight", 0
-	tt := view(400, 200, nil, func(c *ui.Context) {
-		input.Radio(c, "knight", "knight", &class, input.RadioOptions{})
-		input.Radio(c, "mage", "mage", &class, input.RadioOptions{})
-		input.Button(c, "before", input.ButtonOptions{})
-		input.RadioGroup(c, []string{"Spring", "Summer", "Autumn"}, &season, input.RadioGroupOptions{})
-	})
-	click(t, tt, "mage")
-	click(t, tt, "mage")
-	if class != "mage" {
-		t.Fatalf("radio left %q", class)
-	}
-	click(t, tt, "Autumn")
-	if season != 2 {
-		t.Fatalf("click chose %d", season)
-	}
-	click(t, tt, "before")
-	tt.Key(0, ui.KeyTab)
-	if !tt.Focused("Autumn") || season != 2 {
-		t.Fatal("Tab entered elsewhere than the chosen radio, or chose")
-	}
-	tt.Key(0, ui.KeyUp)
-	if season != 1 {
-		t.Fatalf("Up chose %d, want 1", season)
-	}
 }
 
 func TestSlidersDragKeysAndSteps(t *testing.T) {
-	v, s, low, high, f := 0.0, 0.0, 20.0, 60.0, 0.0
-	disabled := false
-	tt := view(500, 300, nil, func(c *ui.Context) {
-		ui.Column(c).Gap(10).Children(func() {
-			input.Slider(c, "vol", &v, input.SliderOptions{Width: 100, Disabled: disabled})
-			input.StepSlider(c, "speed", &s, input.StepSliderOptions{Min: 0, Max: 100, Step: 20, Width: 100})
-			input.RangeSlider(c, "lv", &low, &high, input.RangeSliderOptions{Min: 0, Max: 100, Width: 100})
-			input.Fader(c, "master", &f, input.FaderOptions{Height: 50})
+	v, s, f := ui.NewSignal(0.0), ui.NewSignal(0.0), ui.NewSignal(0.0)
+	low, high, off := ui.NewSignal(20.0), ui.NewSignal(60.0), ui.NewSignal(false)
+	w := view(t, 500, 300, func() {
+		ui.Column().Style(style.Gap(10), style.Align(style.Start)).Children(func() {
+			input.Slider("vol", v, input.SliderOptions{Width: 100}).Disabled(off)
+			input.StepSlider("speed", s, input.StepSliderOptions{Min: 0, Max: 100, Step: 20, Width: 100})
+			input.RangeSlider("lv", low, high, input.RangeSliderOptions{Min: 0, Max: 100, Width: 100})
+			input.Fader("master", f, input.FaderOptions{Height: 50})
 		})
 	})
-	r := find(t, tt, "vol")
-	tt.ClickAt(r.X+r.W*0.75, r.Y+r.H/2)
-	if v < 0.7 || v > 0.8 {
-		t.Fatalf("a click three quarters along set %v", v)
+	r := w.Find("vol")
+	w.ClickAt(ui.Point{X: r.X + r.W*0.75, Y: r.Y + r.H/2})
+	if v.Peek() < 0.7 || v.Peek() > 0.8 {
+		t.Fatalf("a click three quarters along set %v", v.Peek())
 	}
-	tt.Key(0, ui.KeyHome)
-	tt.Key(0, ui.KeyRight)
-	if v != 0.05 {
-		t.Fatalf("Home then Right gave %v, want 0.05", v)
+	w.Key(0, ui.KeyHome)
+	w.Key(0, ui.KeyRight)
+	if v.Peek() != 0.05 {
+		t.Fatalf("Home then Right gave %v, want 0.05", v.Peek())
 	}
-	sr := find(t, tt, "speed")
-	tt.ClickAt(sr.X+100*2*0.33, sr.Y+sr.H/2)
-	if s != 40 {
-		t.Fatalf("a third along snapped to %v, want 40", s)
+	sr := w.Find("speed")
+	w.ClickAt(ui.Point{X: sr.X + 100*2*0.33, Y: sr.Y + sr.H/2})
+	if s.Peek() != 40 {
+		t.Fatalf("a third along snapped to %v, want 40", s.Peek())
 	}
-	tt.Key(0, ui.KeyRight)
-	if _, shown := tt.Find("60"); s != 60 || !shown {
-		t.Fatalf("Right stepped to %v, shown %v, want 60", s, shown)
+	w.Key(0, ui.KeyRight)
+	if s.Peek() != 60 || !w.Shows("60") {
+		t.Fatalf("Right stepped to %v, shown %v, want 60", s.Peek(), w.Shows("60"))
 	}
-	lowKnob := find(t, tt, "lv low")
-	tt.Press(lowKnob.X+lowKnob.W/2, lowKnob.Y+lowKnob.H/2)
-	tt.Move(lowKnob.X+190, lowKnob.Y+lowKnob.H/2)
-	tt.Release(lowKnob.X+190, lowKnob.Y+lowKnob.H/2)
-	if low != high {
-		t.Fatalf("dragging low past high left %v and %v", low, high)
+	p := middle(w.Find("lv low"))
+	w.Press(p, 0)
+	w.MoveTo(ui.Point{X: p.X + 184, Y: p.Y})
+	w.Release(ui.Point{X: p.X + 184, Y: p.Y})
+	if low.Peek() != high.Peek() {
+		t.Fatalf("dragging low past high left %v and %v", low.Peek(), high.Peek())
 	}
-	fr := find(t, tt, "master")
-	tt.ClickAt(fr.X+fr.W/2, fr.Y+2)
-	if f < 0.9 {
-		t.Fatalf("a click at the fader's top set %v", f)
+	fr := w.Find("master")
+	w.ClickAt(ui.Point{X: fr.X + fr.W/2, Y: fr.Y + 2})
+	if f.Peek() < 0.9 {
+		t.Fatalf("a click at the fader's top set %v", f.Peek())
 	}
-	disabled, v = true, 0.5
-	tt.Frame()
-	tt.ClickAt(r.X+2, r.Y+r.H/2)
-	if v != 0.5 {
+	off.Set(true)
+	uitest.Set(w, v, 0.5)
+	w.ClickAt(ui.Point{X: r.X + 2, Y: r.Y + r.H/2})
+	if v.Peek() != 0.5 {
 		t.Fatal("a disabled slider moved")
 	}
 }
 
+// valueCase is a control on fresh state, and its readers.
+type valueCase struct {
+	name, label string
+	key         ui.Key
+	build       func() (el ui.Element, value func() float64, set func())
+}
+
+func floatCase(name, label string, key ui.Key, to float64, build func(v *ui.Signal[float64]) ui.Element) valueCase {
+	return valueCase{name, label, key, func() (ui.Element, func() float64, func()) {
+		v := ui.NewSignal(0.5)
+		return build(v), v.Peek, func() { v.Set(to) }
+	}}
+}
+
+func intCase(name, label string, key ui.Key, build func(v *ui.Signal[int]) ui.Element) valueCase {
+	return valueCase{name, label, key, func() (ui.Element, func() float64, func()) {
+		v := ui.NewSignal(3)
+		return build(v), func() float64 { return float64(v.Peek()) }, func() { v.Set(1) }
+	}}
+}
+
+func TestOnChangeHearsEachEditAndTheLookFollows(t *testing.T) {
+	cases := []valueCase{
+		floatCase("Slider", "x", ui.KeyRight, 0.1, func(v *ui.Signal[float64]) ui.Element { return input.Slider("x", v, input.SliderOptions{}) }),
+		floatCase("StepSlider", "x", ui.KeyRight, 0.1, func(v *ui.Signal[float64]) ui.Element {
+			return input.StepSlider("x", v, input.StepSliderOptions{})
+		}),
+		floatCase("Fader", "x", ui.KeyUp, 0.1, func(v *ui.Signal[float64]) ui.Element { return input.Fader("x", v, input.FaderOptions{}) }),
+		floatCase("Knob", "x", ui.KeyUp, 0.1, func(v *ui.Signal[float64]) ui.Element { return input.Knob("x", v, input.KnobOptions{}) }),
+		floatCase("RangeSlider low", "x", ui.KeyRight, 0.1, func(v *ui.Signal[float64]) ui.Element {
+			return input.RangeSlider("x", v, ui.NewSignal(0.9), input.RangeSliderOptions{})
+		}),
+		intCase("Stepper", "x", ui.KeyRight, func(v *ui.Signal[int]) ui.Element { return input.Stepper("x", v, input.StepperOptions{Max: 9}) }),
+		intCase("Rating", "x", ui.KeyRight, func(v *ui.Signal[int]) ui.Element { return input.Rating("x", v, input.RatingOptions{}) }),
+	}
+	ran := 0
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ran++
+			changes := 0
+			var value func() float64
+			var set func()
+			w := view(t, 400, 200, func() {
+				var el ui.Element
+				el, value, set = tc.build()
+				el.OnChange(func() { changes++ })
+			})
+			before := value()
+			w.Key(0, ui.KeyTab)
+			w.Key(0, tc.key)
+			if value() <= before || changes != 1 {
+				t.Fatalf("a key moved %v to %v with %d changes", before, value(), changes)
+			}
+			look := slots(w, w.Find(tc.label))
+			set()
+			w.Frame()
+			if changes != 1 {
+				t.Errorf("the app's own Set was heard as an edit")
+			}
+			if slices.Equal(look, slots(w, w.Find(tc.label))) {
+				t.Error("a value set from outside does not show")
+			}
+		})
+	}
+	if ran == 0 {
+		t.Fatal("no case ran")
+	}
+}
+
+func TestAnEditThatChangesNothingIsSilent(t *testing.T) {
+	v, n, changes := ui.NewSignal(1.0), ui.NewSignal(9), 0
+	heard := func() { changes++ }
+	w := view(t, 400, 200, func() {
+		input.Slider("vol", v, input.SliderOptions{}).OnChange(heard)
+		input.Stepper("Lives", n, input.StepperOptions{Max: 9}).OnChange(heard)
+	})
+	w.Key(0, ui.KeyTab)
+	w.Key(0, ui.KeyEnd)
+	w.Key(0, ui.KeyRight)
+	w.Key(0, ui.KeyTab)
+	w.Key(0, ui.KeyUp)
+	if changes != 0 || v.Peek() != 1 || n.Peek() != 9 {
+		t.Errorf("%d changes at the top, %v and %d", changes, v.Peek(), n.Peek())
+	}
+}
+
+func TestSlideBaseLeavesTheDrawing(t *testing.T) {
+	v, changes := ui.NewSignal(0.0), 0
+	w := view(t, 300, 100, func() {
+		input.SlideBase("dial", v, input.RailOptions{Max: 8, Step: 1}).Style(style.Size(160, 20)).OnChange(func() { changes++ })
+	})
+	r := w.Find("dial")
+	w.ClickAt(ui.Point{X: r.X + 82, Y: r.Y + 5})
+	if a, _ := w.AccessNamed("dial"); v.Peek() != 4 || changes != 1 || a.Role != ui.RoleSlider || a.Value != "4" {
+		t.Errorf("half way set %v, %d changes, reads %q as %v", v.Peek(), changes, a.Value, a.Role)
+	}
+}
+
 func TestStepperRepeatsWhileHeld(t *testing.T) {
-	clk := &clock{time.Unix(3_000_000, 0)}
-	n := 5
-	tt := view(300, 100, clk, func(c *ui.Context) {
-		input.Stepper(c, "Lives", &n, input.StepperOptions{Min: 0, Max: 20})
+	n, changes := ui.NewSignal(5), 0
+	w := view(t, 300, 100, func() {
+		input.Stepper("Lives", n, input.StepperOptions{Min: 0, Max: 20}).OnChange(func() { changes++ })
 	})
-	r := find(t, tt, "Lives")
-	right := r.X + r.W + 4 + 12
-	tt.Press(right, r.Y+r.H/2)
-	if n != 6 {
-		t.Fatalf("a press stepped to %d", n)
+	r := w.Find("Lives")
+	right := ui.Point{X: r.X + r.W + 4 + 12, Y: r.Y + r.H/2}
+	w.Press(right, 0)
+	if n.Peek() != 6 || changes != 1 {
+		t.Fatalf("a press stepped to %d with %d changes", n.Peek(), changes)
 	}
-	clk.t = clk.t.Add(300 * time.Millisecond)
-	tt.Frame()
-	if n != 6 {
-		t.Fatalf("repeat began early: %d", n)
+	w.Advance(300 * time.Millisecond)
+	if n.Peek() != 6 {
+		t.Fatalf("repeat began early: %d", n.Peek())
 	}
-	clk.t = clk.t.Add(400 * time.Millisecond)
-	tt.Frame()
-	tt.Release(right, r.Y+r.H/2)
-	if n != 9 {
-		t.Fatalf("700 ms held gave %d, want 9", n)
+	w.Advance(400 * time.Millisecond)
+	w.Release(right)
+	if n.Peek() != 9 {
+		t.Fatalf("700 ms held gave %d, want 9", n.Peek())
 	}
-	click(t, tt, "Lives")
-	tt.Key(0, ui.KeyDown)
-	if n != 8 {
-		t.Fatalf("Down stepped to %d", n)
+	w.Advance(time.Second)
+	if n.Peek() != 9 {
+		t.Fatalf("a released arrow went on to %d", n.Peek())
 	}
-	n = 30
-	tt.Key(0, ui.KeyUp)
-	if n != 20 {
-		t.Fatalf("Up past the top gave %d", n)
+	w.Click("Lives")
+	w.Key(0, ui.KeyDown)
+	if n.Peek() != 8 {
+		t.Fatalf("Down stepped to %d", n.Peek())
 	}
-}
-
-func TestNumberInputParsesAndSteps(t *testing.T) {
-	v := 5.0
-	tt := view(300, 100, nil, func(c *ui.Context) {
-		input.NumberInput(c, "Price", &v, input.NumberInputOptions{Min: 0, Max: 10})
-	})
-	click(t, tt, "Price")
-	tt.Key(ui.Cmd, ui.KeyA)
-	tt.Type("7.5")
-	if v != 7.5 {
-		t.Fatalf("typing 7.5 left %v", v)
+	n.Set(30)
+	w.Key(0, ui.KeyUp)
+	if n.Peek() != 20 {
+		t.Fatalf("Up past the top gave %d", n.Peek())
 	}
-	border := func() []pixel.Slot {
-		r := find(t, tt, "Price")
-		return slots(t, tt.Image(), ui.Rect{X: r.X, Y: r.Y - 6, W: r.W, H: 2})
-	}
-	tt.Type("x")
-	if v != 7.5 || !has(border(), pixel.Bad) {
-		t.Fatalf("bad text changed the value to %v, or the edge stayed: %v", v, border()[:3])
-	}
-	tt.Key(ui.Cmd, ui.KeyA)
-	tt.Type("9")
-	tt.Key(0, ui.KeyUp)
-	tt.Key(0, ui.KeyUp)
-	if v != 10 {
-		t.Fatalf("Up twice from 9 gave %v, want the max 10", v)
-	}
-}
-
-func TestFieldsTypeSubmitClear(t *testing.T) {
-	name, query, secret := "", "slime", "abc"
-	submits := 0
-	tt := view(500, 300, nil, func(c *ui.Context) {
-		if input.TextInput(c, "Name", &name, input.TextInputOptions{MaxLength: 3}).Submitted {
-			submits++
-		}
-		input.SearchField(c, "Find", &query, input.SearchFieldOptions{})
-		input.PasswordInput(c, "Secret", &secret, input.PasswordInputOptions{})
-	})
-	click(t, tt, "Name")
-	tt.Type("Link!")
-	tt.Key(0, ui.KeyEnter)
-	if name != "Lin" || submits != 1 {
-		t.Fatalf("name %q, submits %d", name, submits)
-	}
-	click(t, tt, "Find")
-	tt.Key(0, ui.KeyEscape)
-	if query != "" {
-		t.Fatalf("Escape left %q", query)
-	}
-	secretInk := func() []bool {
-		r := find(t, tt, "Secret")
-		return ink(t, tt.Image(), ui.Rect{X: r.X, Y: r.Y, W: r.W, H: r.H})
-	}
-	masked := secretInk()
-	click(t, tt, "Show")
-	if equal(secretInk(), masked) {
-		t.Fatal("the eye did not reveal the password in the same frame")
-	}
-	click(t, tt, "Find")
-	query = "potion"
-	tt.Frame()
-	tt.Key(0, ui.KeyEscape)
-	r := find(t, tt, "Find")
-	shown := ink(t, tt.Image(), r)
-	tt.Frame()
-	if query != "" || !equal(shown, ink(t, tt.Image(), r)) {
-		t.Fatalf("Escape left %q, or showed the old text a frame", query)
-	}
-}
-
-func TestTextAreaFollowsTheCaret(t *testing.T) {
-	notes := ""
-	tt := view(400, 300, nil, func(c *ui.Context) {
-		input.TextArea(c, "Notes", &notes, input.TextAreaOptions{Lines: 2, MaxLength: 50})
-		pixel.Text(c, "F", pixel.TextOptions{})
-	})
-	click(t, tt, "Notes")
-	tt.Type("A\nB\nC\nD\nE\nF")
-	if _, ok := tt.Find("11/50"); !ok {
-		t.Fatalf("no character count in %q", tt.Texts())
-	}
-	area, ref := find(t, tt, "Notes"), find(t, tt, "F")
-	img := tt.Image()
-	glyph := ink(t, img, ui.Rect{X: ref.X, Y: ref.Y, W: ref.W, H: ref.H})
-	last := ink(t, img, ui.Rect{X: area.X, Y: area.Y + area.H - ref.H, W: ref.W, H: ref.H})
-	if !equal(glyph, last) {
-		t.Fatal("the caret's line F is not the bottom line in view")
-	}
-}
-
-func equal[T comparable](a, b []T) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 func TestStepSliderStaysOnStepsWithinMax(t *testing.T) {
-	s := 0.0
-	tt := view(300, 100, nil, func(c *ui.Context) {
-		input.StepSlider(c, "odd", &s, input.StepSliderOptions{Min: 0, Max: 10, Step: 6})
+	s := ui.NewSignal(0.0)
+	w := view(t, 300, 100, func() {
+		input.StepSlider("odd", s, input.StepSliderOptions{Min: 0, Max: 10, Step: 6})
 	})
-	click(t, tt, "odd")
-	tt.Key(0, ui.KeyEnd)
-	if s != 6 {
-		t.Fatalf("End went to %v, want the last step 6", s)
+	w.Click("odd")
+	w.Key(0, ui.KeyEnd)
+	if s.Peek() != 6 {
+		t.Fatalf("End went to %v, want the last step 6", s.Peek())
 	}
-	f := 0.0
-	tt = view(300, 100, nil, func(c *ui.Context) {
-		input.StepSlider(c, "tenths", &f, input.StepSliderOptions{Min: 0, Max: 0.3, Step: 0.1})
+	f := ui.NewSignal(0.0)
+	w = view(t, 300, 100, func() {
+		input.StepSlider("tenths", f, input.StepSliderOptions{Min: 0, Max: 0.3, Step: 0.1})
 	})
-	click(t, tt, "tenths")
-	tt.Key(0, ui.KeyEnd)
-	if math.Abs(f-0.3) > 1e-9 {
-		t.Fatalf("End over tenths went to %v, want 0.3", f)
+	w.Click("tenths")
+	w.Key(0, ui.KeyEnd)
+	if math.Abs(f.Peek()-0.3) > 1e-9 {
+		t.Fatalf("End over tenths went to %v, want 0.3", f.Peek())
 	}
 }
 
-func TestNumberInputRejectsNaNAndSyncsAtOnce(t *testing.T) {
-	v, changes := 5.0, 0
-	tt := view(300, 100, nil, func(c *ui.Context) {
-		if input.NumberInput(c, "N", &v, input.NumberInputOptions{Min: 0, Max: 10}).Changed {
-			changes++
+func TestFieldErrorFollows(t *testing.T) {
+	bad := ui.NewSignal("")
+	w := view(t, 300, 200, func() {
+		input.Field("Call sign", input.FieldOptions{Description: "Shown.", Error: bad.Get}, func() { input.Button("X", none, input.ButtonOptions{}) })
+	})
+	uitest.Set(w, bad, "Taken!")
+	if r := w.Find("Taken!"); r.Y <= w.Find("Shown.").Y {
+		t.Error("the error is not below the description")
+	}
+	uitest.Set(w, bad, "")
+	if w.Shows("Taken!") {
+		t.Error("the error stayed")
+	}
+}
+
+func TestCoreControlsPanic(t *testing.T) {
+	v, n := ui.NewSignal(0.5), ui.NewSignal(1)
+	ran := 0
+	view(t, 300, 200, func() {
+		for want, fn := range map[string]func(){
+			"input: range 2 to 1 is empty":               func() { input.Slider("a", v, input.SliderOptions{Min: 2, Max: 1}) },
+			"input: Step -1 is negative":                 func() { input.Knob("a", v, input.KnobOptions{Step: -1}) },
+			"pixel: Slider Width -1 is negative":         func() { input.Slider("a", v, input.SliderOptions{Width: -1}) },
+			"input: Stepper range 3 to 1 is empty":       func() { input.Stepper("a", n, input.StepperOptions{Min: 3, Max: 1}) },
+			"pixel: Rating Max -1 is negative":           func() { input.Rating("a", n, input.RatingOptions{Max: -1}) },
+			"input: HoldButton Duration -1ns":            func() { input.HoldButton("a", none, input.HoldButtonOptions{Duration: -1}) },
+			"input: unknown Size 9":                      func() { input.Button("a", none, input.ButtonOptions{Size: 9}) },
+			"input: unknown Variant 9":                   func() { input.Button("a", none, input.ButtonOptions{Variant: pixel.Fixed(input.Variant(9))}) },
+			"input: Button requires non-nil text":        func() { input.Button((func() string)(nil), none, input.ButtonOptions{}) },
+			`input: Button "a" requires non-nil onClick`: func() { input.Button("a", nil, input.ButtonOptions{}) },
+			"input: RangeSlider low 0.8 above high 0.2": func() {
+				input.RangeSlider("a", ui.NewSignal(0.8), ui.NewSignal(0.2), input.RangeSliderOptions{})
+			},
+		} {
+			ran++
+			uitest.MustPanic(t, want, fn)
 		}
 	})
-	r := find(t, tt, "N")
-	border := func() []pixel.Slot { return slots(t, tt.Image(), ui.Rect{X: r.X, Y: r.Y - 6, W: r.W, H: 2}) }
-	field := func() []bool { return ink(t, tt.Image(), r) }
-	eight := 8.0
-	ref := view(300, 100, nil, func(c *ui.Context) {
-		input.NumberInput(c, "N", &eight, input.NumberInputOptions{Min: 0, Max: 10})
-	})
-	shows8 := func() bool { return equal(field(), ink(t, ref.Image(), r)) }
-	v = 8
-	tt.Frame()
-	if !shows8() {
-		t.Fatal("an outside change did not show at once")
-	}
-	click(t, tt, "N")
-	v = 3
-	tt.Frame()
-	eight = 3
-	ref.Frame()
-	click(t, ref, "N")
-	if !shows8() {
-		t.Fatal("a focused field ignored an outside change")
-	}
-	click(t, tt, "N")
-	tt.Key(ui.Cmd, ui.KeyA)
-	tt.Type("NaN")
-	if v != 3 || !has(border(), pixel.Bad) {
-		t.Fatalf("NaN set %v or left the edge plain", v)
-	}
-	tt.Key(ui.Cmd, ui.KeyA)
-	tt.Type("10")
-	changes = 0
-	tt.Key(0, ui.KeyUp)
-	if v != 10 || changes != 0 {
-		t.Fatalf("Up at the max gave %v with %d changes", v, changes)
+	if ran == 0 {
+		t.Fatal("no case ran")
 	}
 }
 
-func TestDisabledTextAreaHoldsStill(t *testing.T) {
-	notes, disabled := "A\nB\nC\nD\nE\nF", false
-	tt := view(400, 300, nil, func(c *ui.Context) {
-		input.TextArea(c, "Notes", &notes, input.TextAreaOptions{Lines: 2, Disabled: disabled})
+func TestStepperHoldsTheAppsValueInRange(t *testing.T) {
+	n, changes := ui.NewSignal(30), 0
+	w := view(t, 300, 100, func() {
+		input.Stepper("Lives", n, input.StepperOptions{Max: 20}).OnChange(func() { changes++ })
 	})
-	disabled = true
-	tt.Frame()
-	r := find(t, tt, "Notes")
-	before := ink(t, tt.Image(), r)
-	// The caret's line keeps it at the bottom; wheel up.
-	tt.Scroll(r.X+10, r.Y+10, 0, -64)
-	if !equal(before, ink(t, tt.Image(), find(t, tt, "Notes"))) {
-		t.Fatal("a disabled text area scrolled")
+	if n.Peek() != 20 {
+		t.Errorf("a first value past the top stayed %d", n.Peek())
+	}
+	uitest.Set(w, n, -5)
+	if a, _ := w.AccessNamed("Lives"); n.Peek() != 0 || a.Value != "0" || changes != 0 {
+		t.Errorf("a later one became %d, read %q, with %d changes", n.Peek(), a.Value, changes)
+	}
+}
+
+func TestTabEntersARatingAtItsMark(t *testing.T) {
+	n := ui.NewSignal(3)
+	w := view(t, 300, 100, func() { input.Rating("Stars", n, input.RatingOptions{}) })
+	w.Key(0, ui.KeyTab)
+	if a, _ := w.AccessNamed("3/5"); !a.Focused || !a.Checked || n.Peek() != 3 {
+		t.Errorf("Tab reads %+v and left %d", a, n.Peek())
 	}
 }

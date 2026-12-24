@@ -3,6 +3,7 @@ package input
 import (
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -10,85 +11,100 @@ import (
 
 type SelectOptions struct {
 	// Width is in dots; zero fits the longest option.
-	Width    int
-	Disabled bool
-}
-
-type SelectResult struct {
-	Element ui.Element
-	Changed bool
+	Width int
 }
 
 // Select picks one option from a popup list.
-func Select(c *ui.Context, text string, value *string, options []string, o SelectOptions) SelectResult {
-	k := pixel.K(c)
-	off := o.Disabled || pixel.Current(c).Inert
-	var sel ui.SelectParts[string]
-	var shell, base ui.Element
-	var st pixel.State
-	// Re-keying on each off state forgets an open popup.
-	ui.Box(c).Key(off).Children(func() {
-		shell, base, st = pixel.Shell(c, func() ui.Element {
-			sel = ui.SelectBase(c, value)
-			return sel.Trigger.Label(text).Disabled(o.Disabled)
-		})
-	})
-	shell.Size(k.D(pixel.Or("Select Width", o.Width, widest(options)+22)), k.D(pixel.LineHeight+4)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		ink, dy := face(g, Normal, st, sel.Open() && !off)
-		g.Text(6, 2+dy, *value, ink, 1)
+func Select[V ui.ListValue[Option]](text string, value *ui.Signal[string], options V, o SelectOptions) ui.Element {
+	needs("Select", text, "value signal", value)
+	k, in, all, open := pixel.K(), pixel.Keep(), listed("Select", text, options), ui.NewSignal(false)
+	fixed := pixel.Or("Select Width", o.Width, 0)
+	shown := ui.NewMemo(func() string { return labelOf(all.Get(), value.Get()) })
+	sel := ui.SelectBaseOpen(value, open)
+	el := pixel.Shell(sel.Trigger.Label(text).Value(shown))
+	el.Style(style.Width(func() float32 {
+		if fixed > 0 {
+			return k.D(fixed)
+		}
+		return k.D(widest(all.Get()) + 22)
+	}), style.Height(k.D(pixel.LineHeight+4)))
+	el.OnChange(func() { slog.Debug("8bit: select", "label", text, "value", value.Peek()) })
+	shut := shutter(el, open)
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		st := g.State(el)
+		off := st.Disabled || k.Inert().Peek()
+		shut(off)
+		ink, dy := face(g, Normal, st, open.Peek() && !off)
+		g.Text(6, 2+dy, shown.Peek(), ink, 1)
 		g.Sprite(g.W-10, (g.H-tinyDown.H)/2+dy, tinyDown, 0, ink, 1)
 		g.Finish(st)
+	}, func() {
+		open.Get()
+		shown.Get()
 	})
-	if !off {
-		sel.Popup(func(panel ui.Element) {
-			menu(c, panel, func() {
-				for _, opt := range options {
-					item := sel.Item(opt).Label(opt)
-					row(k, item, opt, item.Highlighted(), opt == *value)
-				}
+	sel.Popup(func(panel ui.Element) {
+		in(func() {
+			menu(panel, func() {
+				each(all, func(id string, label *ui.Memo[string]) {
+					item := sel.Item(id).Label(label)
+					row(item, label, item.Focused, func() bool { return value.Get() == id })
+				})
 			})
 		})
-	}
-	res := SelectResult{Element: shell, Changed: base.Changed()}
-	if res.Changed {
-		slog.Debug("8bit: select", "label", text, "value", *value)
-	}
-	return res
+		// Unset, MyGo leaves 4 DIPs, off the dots.
+	}, ui.Placement{})
+	return el
 }
 
-// widest is the widest option's width in dots.
-func widest(options []string) int {
-	w := 0
-	for _, opt := range options {
-		w = max(w, pixel.Measure(opt))
+// shutter closes open as el paints off, parking its focus.
+func shutter(el ui.Element, open *ui.Signal[bool]) func(off bool) {
+	c, held := ui.Current(), false
+	return func(off bool) {
+		switch {
+		case off && open.Peek():
+			c.Post(func() {
+				if open.Peek() {
+					held = c.FocusInOverlay()
+					open.Set(false)
+				}
+			})
+		case !off && held:
+			held = false
+			c.Post(func() {
+				// Focus comes back unless something else took it.
+				if !c.Root().FocusWithin() && !c.FocusInOverlay() {
+					el.Focus()
+				}
+			})
+		}
 	}
-	return w
 }
 
 // menu frames a popup panel as a game window.
-func menu(c *ui.Context, panel ui.Element, fn func()) {
-	k := pixel.K(c)
-	panel.Padding(k.D(3)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		g.Frame(0, 0, g.W, g.H, pixel.Window, pixel.Face)
-	}).Children(func() {
-		ui.Column(c).AlignItems(ui.Stretch).Children(fn)
-	})
+func menu(panel ui.Element, fn func()) {
+	k := pixel.K()
+	panel.Style(style.Padding(k.D(3)))
+	pixel.Paint(k, panel, func(g pixel.Canvas) { g.Frame(0, 0, g.W, g.H, pixel.Window, pixel.Face) }, nil)
+	panel.Children(func() { ui.Column().Style(style.Align(style.Stretch)).Children(fn) })
 }
 
 // row draws an option; a hand marks the lit one.
-func row(k pixel.Kit, item ui.Element, text string, lit, chosen bool) {
-	item.Height(k.D(pixel.LineHeight)).MinWidth(k.D(pixel.Measure(text) + 16)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+func row(item ui.Element, text *ui.Memo[string], lit, chosen func() bool) {
+	k, bright, on := pixel.K(), ui.NewMemo(lit), ui.NewMemo(chosen)
+	item.Style(style.Height(k.D(pixel.LineHeight)), style.MinWidth(func() float32 { return k.D(pixel.Measure(text.Get()) + 16) }))
+	pixel.Paint(k, item, func(g pixel.Canvas) {
 		ink := pixel.Ink
-		if chosen {
+		if on.Peek() {
 			ink = pixel.Accent
 		}
-		if lit {
+		if bright.Peek() {
 			g.Rect(0, 0, g.W, g.H, pixel.Lit)
 			g.Sprite(1, (g.H-pixel.Hand.H)/2, pixel.Hand, 0, pixel.Edge, 1)
 		}
-		g.Text(13, 0, text, ink, 1)
+		g.Text(13, 0, text.Peek(), ink, 1)
+	}, func() {
+		text.Get()
+		bright.Get()
+		on.Get()
 	})
 }

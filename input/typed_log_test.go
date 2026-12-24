@@ -3,6 +3,7 @@ package input_test
 import (
 	"bytes"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,31 +12,40 @@ import (
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 )
 
-func TestLogsCountWhatWasTyped(t *testing.T) {
+// logged collects the debug log until the test ends.
+func logged(t *testing.T) *bytes.Buffer {
 	var buf bytes.Buffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	defer slog.SetDefault(prev)
-	name, tags, hero := "", []string{}, "Hero"
-	tt := view(500, 400, nil, func(c *ui.Context) {
-		input.NameEntry(c, "Initials", &name, input.NameEntryOptions{})
-		input.TokenField(c, "Tags", &tags, input.TokenFieldOptions{})
-		input.EditableText(c, "Name", &hero, input.EditableTextOptions{})
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return &buf
+}
+
+func TestLogsCountWhatWasTyped(t *testing.T) {
+	buf := logged(t)
+	name, tags, hero := ui.NewSignal(""), ui.NewSignalFunc([]string{}, slices.Equal[[]string]), ui.NewSignal("Hero")
+	w := view(t, 500, 400, func() {
+		input.NameEntry("Initials", name, input.NameEntryOptions{})
+		input.TokenField("Tags", tags, input.TokenFieldOptions{})
+		input.EditableText("Name", hero, input.EditableTextOptions{})
 	})
-	tt.Key(0, ui.KeyTab)
-	tt.Key(0, ui.KeyRight)
+	w.Key(0, ui.KeyTab)
+	w.Key(0, ui.KeyRight)
 	for range 4 {
-		tt.Key(0, ui.KeyEnter)
+		w.Key(0, ui.KeyEnter)
 	}
-	tt.Key(0, ui.KeyTab)
-	tt.Type("zork")
-	tt.Key(0, ui.KeyEnter)
-	tt.Key(0, ui.KeyTab)
-	tt.Key(0, ui.KeyEnter)
-	tt.Type("Quux")
-	tt.Key(0, ui.KeyEnter)
-	if name != "BBB" || len(tags) != 1 || !strings.HasSuffix(hero, "Quux") {
-		t.Fatalf("typed %q, %q, %q", name, tags, hero)
+	w.Key(0, ui.KeyTab)
+	w.Type("zork")
+	w.Key(0, ui.KeyEnter)
+	w.Key(0, ui.KeyTab)
+	w.Key(0, ui.KeyEnter)
+	w.Type("Quux")
+	w.Key(0, ui.KeyEnter)
+	if name.Peek() != "BBB" || len(tags.Peek()) != 1 || !strings.HasSuffix(hero.Peek(), "Quux") {
+		t.Fatalf("typed %q, %q, %q", name.Peek(), tags.Peek(), hero.Peek())
+	}
+	if !strings.Contains(buf.String(), "8bit: name entered") || !strings.Contains(buf.String(), "8bit: text edited") {
+		t.Fatalf("the edits are not in the log: %s", buf.String())
 	}
 	for _, s := range []string{"BBB", "zork", "Quux"} {
 		if strings.Contains(buf.String(), s) {
@@ -45,33 +55,25 @@ func TestLogsCountWhatWasTyped(t *testing.T) {
 }
 
 func TestAutocompleteLogsNoWords(t *testing.T) {
-	var buf bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	defer slog.SetDefault(prev)
-	q := ""
-	tt := view(400, 200, nil, func(c *ui.Context) {
-		input.Autocomplete(c, "Find", &q, []string{"QuuxSecret"}, input.AutocompleteOptions{})
+	buf, q := logged(t), ui.NewSignal("")
+	w := view(t, 400, 200, func() {
+		input.Autocomplete("Find", q, []string{"QuuxSecret"}, input.AutocompleteOptions{})
 	})
-	tt.Key(0, ui.KeyTab)
-	tt.Type("Quu")
-	tt.Key(0, ui.KeyTab)
-	if q != "QuuxSecret" || strings.Contains(buf.String(), "Secret") {
-		t.Fatalf("value %q; the log has the word: %v", q, strings.Contains(buf.String(), "Secret"))
+	w.Key(0, ui.KeyTab)
+	w.Type("Quu")
+	w.Key(0, ui.KeyTab)
+	if q.Peek() != "QuuxSecret" || strings.Contains(buf.String(), "Secret") {
+		t.Fatalf("value %q; the log has the word: %v", q.Peek(), strings.Contains(buf.String(), "Secret"))
 	}
 }
 
 func TestComboboxLogsNoWords(t *testing.T) {
-	var buf bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	defer slog.SetDefault(prev)
-	v := ""
-	tt := view(400, 300, nil, func(c *ui.Context) { input.Combobox(c, "Find", &v, []string{"QuuxSecret"}, input.ComboboxOptions{}) })
-	tt.Key(0, ui.KeyTab)
-	tt.Type("QuuxSecret")
-	tt.Key(0, ui.KeyEnter)
-	if v != "QuuxSecret" || strings.Contains(buf.String(), "QuuxSecret") {
-		t.Fatalf("value %q; the log has the word: %v", v, strings.Contains(buf.String(), "QuuxSecret"))
+	buf, v := logged(t), ui.NewSignal("")
+	w := view(t, 400, 300, func() { input.Combobox("Find", v, []string{"QuuxSecret"}, input.ComboboxOptions{}) })
+	w.Key(0, ui.KeyTab)
+	w.Type("QuuxSecret")
+	w.Key(0, ui.KeyEnter)
+	if v.Peek() != "QuuxSecret" || strings.Contains(buf.String(), "QuuxSecret") {
+		t.Fatalf("value %q; the log has the word: %v", v.Peek(), strings.Contains(buf.String(), "QuuxSecret"))
 	}
 }

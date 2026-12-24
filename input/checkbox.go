@@ -21,37 +21,34 @@ var (
 	`)
 )
 
-type CheckboxOptions struct {
-	Disabled bool
-}
-
-type CheckboxResult struct {
-	Element ui.Element
-	Changed bool
-}
-
 // Checkbox is a labeled 8×8 box with a hand-placed check.
-func Checkbox(c *ui.Context, text string, checked *bool, o CheckboxOptions) CheckboxResult {
-	k := pixel.K(c)
-	// The base turns before it learns it is off.
-	on := *checked
-	shell, base, st := pixel.Shell(c, func() ui.Element { return ui.CheckboxBase(c, &on).Label(text).Disabled(o.Disabled) })
-	changed := on != *checked && !base.IsDisabled()
-	if changed {
-		*checked = on
-	}
-	mark := check
-	if !*checked {
-		mark = nil
-	}
-	shell.Size(k.D(12+pixel.Measure(text)), k.D(pixel.LineHeight)).Draw(func(p *ui.Painter, r ui.Rect) {
-		box(k.Canvas(p, r), text, mark, st)
+func Checkbox[L ui.StringValue](text L, checked *ui.Signal[bool]) ui.Element {
+	read := words("Checkbox", text)
+	needs("Checkbox", read.Peek(), "checked signal", checked)
+	el := pixel.Shell(ui.CheckboxBase(checked).Label(read))
+	el.OnChange(func() { slog.Debug("8bit: checkbox", "label", read.Peek(), "checked", checked.Peek()) })
+	return boxed(el, 12, read, ticked(checked.Get))
+}
+
+// ticked is the check while on holds.
+func ticked(on func() bool) *ui.Memo[*pixel.Sprite] {
+	return ui.NewMemo(func() *pixel.Sprite {
+		if on() {
+			return check
+		}
+		return nil
 	})
-	res := CheckboxResult{Element: shell, Changed: changed}
-	if res.Changed {
-		slog.Debug("8bit: checkbox", "label", text, "checked", *checked)
-	}
-	return res
+}
+
+// boxed draws el as a box with its text.
+func boxed(el ui.Element, lead int, text *ui.Memo[string], mark *ui.Memo[*pixel.Sprite]) ui.Element {
+	k := pixel.K()
+	el.Style(line(k, lead, text))
+	pixel.Paint(k, el, func(g pixel.Canvas) { box(g, text.Peek(), mark.Peek(), g.State(el)) }, func() {
+		text.Get()
+		mark.Get()
+	})
+	return el
 }
 
 // box draws the 8×8 box, its mark and the label.

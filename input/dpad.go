@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -22,64 +23,72 @@ const (
 
 func (d Direction) String() string { return [...]string{"none", "up", "down", "left", "right"}[d] }
 
-type DPadOptions struct {
-	Disabled bool
-}
-
-type DPadResult struct {
-	Element ui.Element
-	// Pressed is the arm pressed this frame.
-	Pressed Direction
-}
-
-type dpadKey struct{}
-
-// flash is the arm a key lit, and when.
+// flash is the arm a press lit, and when.
 type flash struct {
 	arm Direction
 	at  time.Time
 }
 
+// flashTime is how long an arm stays lit.
+const flashTime = 150 * time.Millisecond
+
 // DPad is a cross pad reporting arrows and pressed arms.
-func DPad(c *ui.Context, text string, o DPadOptions) DPadResult {
-	k := pixel.K(c)
-	shell, base, st := pixel.Shell(c, func() ui.Element {
-		return ui.Box(c).Focusable().Role(ui.RoleGroup).Label(text).Disabled(o.Disabled)
-	})
-	lit := ui.Local(base, dpadKey{}, func() flash { return flash{} })
-	res := DPadResult{Element: shell}
-	for _, m := range []struct {
-		key ui.Key
-		arm Direction
-	}{{ui.KeyUp, Up}, {ui.KeyDown, Down}, {ui.KeyLeft, Left}, {ui.KeyRight, Right}} {
-		if pixel.Shortcut(base, 0, m.key) {
-			res.Pressed = m.arm
+func DPad(text string, onPress func(arm Direction)) ui.Element {
+	needs("DPad", text, "onPress", onPress)
+	k, c := pixel.K(), ui.Current()
+	lit, under := ui.NewSignal(flash{}), ui.NewSignal(None)
+	press := func(arm Direction) {
+		if arm == None {
+			return
 		}
+		lit.Set(flash{arm, c.Now()})
+		slog.Debug("8bit: dpad", "label", text, "arm", arm)
+		onPress(arm)
 	}
-	// Taking Enter and Space keeps keys from clicking.
-	pixel.Shortcut(base, 0, ui.KeyEnter)
-	pixel.Shortcut(base, 0, ui.KeySpace)
-	at := func() Direction {
-		x, y, _ := base.PointerPosition()
-		return armAt(int(x/k.Dot()), int(y/k.Dot()))
-	}
-	if base.Clicked() {
-		res.Pressed = at()
-	}
-	if res.Pressed != None {
-		*lit = flash{res.Pressed, k.Now()}
-		slog.Debug("8bit: dpad", "label", text, "arm", res.Pressed)
-	}
-	down := None
-	if k.Elapsed(&lit.at) < 150*time.Millisecond {
-		down = lit.arm
-		k.Tick(c, 10)
-	}
-	if st.Press {
-		down = at()
-	}
-	shell.Size(k.D(36), k.D(36)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := pixel.Shell(ui.Box().Focusable().Role(ui.RoleGroup).Label(text)).Style(style.Size(k.D(36), style.Length(k.D(36))))
+	el.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 {
+			return false
+		}
+		switch ev.Key {
+		case ui.KeyUp:
+			press(Up)
+		case ui.KeyDown:
+			press(Down)
+		case ui.KeyLeft:
+			press(Left)
+		case ui.KeyRight:
+			press(Right)
+		// Taking Enter and Space keeps keys from clicking.
+		case ui.KeyEnter, ui.KeySpace:
+		default:
+			return false
+		}
+		return true
+	})
+	el.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Button != 0 && ev.Kind != ui.PointerCancel {
+			return
+		}
+		arm := armAt(int(ev.X/k.Dot()), int(ev.Y/k.Dot()))
+		if ev.Kind == ui.PointerPress || ev.Kind == ui.PointerMove {
+			under.Set(arm)
+			return
+		}
+		under.Set(None)
+		if ev.Kind == ui.PointerRelease && ev.X >= 0 && ev.Y >= 0 && ev.X < k.D(36) && ev.Y < k.D(36) {
+			press(arm)
+		}
+	})
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		down, st := None, g.State(el)
+		if g.Now().Sub(lit.Peek().at) < flashTime {
+			down = lit.Peek().arm
+			g.Busy(10)
+		}
+		if st.Press {
+			down = under.Peek()
+		}
 		g.Rect(12, 0, 12, 36, pixel.Edge)
 		g.Rect(0, 12, 36, 12, pixel.Edge)
 		for _, a := range []struct {
@@ -96,8 +105,11 @@ func DPad(c *ui.Context, text string, o DPadOptions) DPadResult {
 		}
 		g.Rect(13, 13, 10, 10, pixel.Shade)
 		g.Finish(st)
+	}, func() {
+		lit.Get()
+		under.Get()
 	})
-	return res
+	return el
 }
 
 // armAt is the arm under a dot of the pad.

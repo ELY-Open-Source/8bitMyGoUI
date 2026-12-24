@@ -3,21 +3,16 @@ package input
 import (
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 type VirtualKeyboardOptions struct {
-	Disabled bool
+	// OnSubmit hears the enter key.
+	OnSubmit func(text string)
 }
-
-type VirtualKeyboardResult struct {
-	Element            ui.Element
-	Changed, Submitted bool
-}
-
-type keyboardKey struct{}
 
 // caps are ten keys a row; \b erases, \n enters.
 var caps = []rune("1234567890QWERTYUIOPASDFGHJKL\bZXCVBNM- \n")
@@ -40,44 +35,49 @@ var (
 	`)
 )
 
-// VirtualKeyboard types into *value from keys on screen.
-func VirtualKeyboard(c *ui.Context, text string, value *string, o VirtualKeyboardOptions) VirtualKeyboardResult {
-	k := pixel.K(c)
-	col := ui.Column(c).Gap(k.D(4))
-	cur := ui.Local(col, keyboardKey{}, func() int { return 0 })
-	res := VirtualKeyboardResult{Element: col}
-	col.Children(func() {
-		ui.Box(c).Size(k.D(140), k.D(pixel.LineHeight+4)).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+// VirtualKeyboard types into value from keys on screen.
+func VirtualKeyboard(text string, value *ui.Signal[string], o VirtualKeyboardOptions) ui.Element {
+	needs("VirtualKeyboard", text, "value signal", value)
+	k, cur := pixel.K(), ui.NewSignal(0)
+	root := ui.Column().Style(style.Gap(k.D(4)))
+	pick := func(i int) {
+		v := value.Peek()
+		switch r := caps[i]; r {
+		case '\b':
+			rs := []rune(v)
+			if len(rs) == 0 {
+				return
+			}
+			value.Set(string(rs[:len(rs)-1]))
+			root.SetChanged()
+		case '\n':
+			slog.Debug("8bit: keyboard entered", "label", text)
+			if o.OnSubmit != nil {
+				o.OnSubmit(v)
+			}
+		default:
+			value.Set(v + string(r))
+			root.SetChanged()
+		}
+	}
+	return root.Children(func() {
+		line := ui.Box().Style(style.Size(k.D(140), style.Length(k.D(pixel.LineHeight+4))))
+		pixel.Paint(k, line, func(g pixel.Canvas) {
 			well(g, pixel.Edge, false)
-			rs := []rune(*value)
+			rs := []rune(value.Peek())
 			for len(rs) > 0 && pixel.Measure(string(rs))+10 > g.W {
 				rs = rs[1:]
 			}
 			g.Text(3, 2, string(rs), pixel.Ink, 1)
 			g.Rect(4+pixel.Measure(string(rs)), 4, 5, 12, pixel.Accent)
-		})
-		shell, base, st, picked := pixel.Pad(c, text, 10, len(caps), 14, pixel.LineHeight, cur, o.Disabled)
-		if picked >= 0 {
-			switch r := caps[picked]; r {
-			case '\b':
-				if rs := []rune(*value); len(rs) > 0 {
-					*value, res.Changed = string(rs[:len(rs)-1]), true
-				}
-			case '\n':
-				res.Submitted = true
-			default:
-				*value, res.Changed = *value+string(r), true
-			}
-		}
-		base.Description(*value)
-		focused := base.Focused()
-		shell.Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+		}, func() { value.Get() })
+		pad := pixel.Pad(text, pixel.Fixed(pixel.Cells{Cols: 10, N: len(caps), W: 14, H: pixel.LineHeight}), cur, pick)
+		pad.Description(value)
+		pixel.Paint(k, pad, func(g pixel.Canvas) {
 			for i, cp := range caps {
 				x, y := i%10*14, i/10*pixel.LineHeight
 				fill := pixel.Face
-				if focused && i == *cur {
+				if pad.Focused() && i == cur.Peek() {
 					fill = pixel.Lit
 				}
 				g.Frame(x, y, 13, pixel.LineHeight-1, pixel.Raised, fill)
@@ -95,11 +95,7 @@ func VirtualKeyboard(c *ui.Context, text string, value *string, o VirtualKeyboar
 					g.Text(x+(13-pixel.Measure(l))/2, y, l, pixel.Ink, 1)
 				}
 			}
-			g.Finish(st)
-		})
+			g.Finish(g.State(pad))
+		}, func() { cur.Get() })
 	})
-	if res.Submitted {
-		slog.Debug("8bit: keyboard entered", "label", text)
-	}
-	return res
 }

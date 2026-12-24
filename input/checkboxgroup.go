@@ -1,72 +1,64 @@
 package input
 
 import (
-	"fmt"
 	"log/slog"
+	"slices"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type CheckboxGroupOptions struct {
-	Disabled bool
-}
-
-type CheckboxGroupResult struct {
-	Element ui.Element
-	Changed bool
-}
-
-// count is how many boxes are checked.
-func count(checked []bool) int {
-	n := 0
-	for _, v := range checked {
-		if v {
-			n++
-		}
-	}
-	return n
-}
-
 // CheckboxGroup puts a parent box over children; partial shows mixed.
-func CheckboxGroup(c *ui.Context, text string, items []string, checked []bool, o CheckboxGroupOptions) CheckboxGroupResult {
-	if len(items) != len(checked) {
-		panic(fmt.Sprintf("input: CheckboxGroup has %d items and %d states", len(items), len(checked)))
-	}
-	k := pixel.K(c)
-	all := count(checked) == len(checked) && len(checked) > 0
-	res := CheckboxGroupResult{}
-	res.Element = ui.Column(c).Gap(k.D(2)).Role(ui.RoleGroup).Children(func() {
-		shell, base, st := pixel.Shell(c, func() ui.Element {
-			return ui.CheckboxBase(c, &all).Label(text).Disabled(o.Disabled)
-		})
-		shell.Size(k.D(12+pixel.Measure(text)), k.D(pixel.LineHeight)).Draw(func(p *ui.Painter, r ui.Rect) {
-			var mark *pixel.Sprite
-			switch n := count(checked); {
-			case n == len(checked) && n > 0:
-				mark = check
-			case n > 0:
-				mark = dash
+func CheckboxGroup[L ui.StringValue, V ui.ListValue[Option]](text L, options V, checked *ui.Signal[[]string]) ui.Element {
+	read := words("CheckboxGroup", text)
+	needs("CheckboxGroup", read.Peek(), "checked signal", checked)
+	k, list := pixel.K(), listed("CheckboxGroup", read.Peek(), options)
+	// count is how many boxes are checked.
+	count := ui.NewMemo(func() (n int) {
+		for _, opt := range list.Get() {
+			if slices.Contains(checked.Get(), opt.ID) {
+				n++
 			}
-			box(k.Canvas(p, r), text, mark, st)
-		})
-		if base.Changed() && !base.IsDisabled() {
-			for i := range checked {
-				checked[i] = all
-			}
-			res.Changed = true
 		}
-		ui.Column(c).Gap(k.D(2)).Padding(0, 0, 0, k.D(12)).Children(func() {
-			for i, it := range items {
-				if Checkbox(c, it, &checked[i], CheckboxOptions{Disabled: o.Disabled}).Changed {
-					res.Changed = true
+		return n
+	})
+	all := ui.NewMemo(func() bool { return count.Get() > 0 && count.Get() == len(list.Get()) })
+	mixed := ui.NewMemo(func() bool { return count.Get() > 0 && !all.Get() })
+	root := ui.Column().Role(ui.RoleGroup).Style(style.Gap(k.D(2)))
+	set := func(to []string) {
+		checked.Set(to)
+		slog.Debug("8bit: checkbox group", "label", read.Peek(), "checked", to)
+		root.SetChanged()
+	}
+	return root.Children(func() {
+		parent := turner(ui.RoleCheckBox, read, all, func() {
+			// IDs outside the options stay as they are.
+			to := slices.Clone(checked.Peek())
+			for _, opt := range list.Peek() {
+				if slices.Contains(to, opt.ID) == all.Peek() {
+					to = flip(to, opt.ID)
 				}
 			}
+			if len(list.Peek()) > 0 {
+				set(to)
+			}
+		}).AccessMixed(mixed)
+		boxed(parent, 12, read, ui.NewMemo(func() *pixel.Sprite {
+			switch {
+			case all.Get():
+				return check
+			case mixed.Get():
+				return dash
+			}
+			return nil
+		}))
+		ui.Column().Style(style.Gap(k.D(2)), style.Padding(0, 0, 0, k.D(12))).Children(func() {
+			each(list, func(id string, label *ui.Memo[string]) {
+				on := holds(checked, id)
+				boxed(turner(ui.RoleCheckBox, label, on, func() { set(flip(checked.Peek(), id)) }), 12, label, ticked(on.Get))
+			})
 		})
 	})
-	if res.Changed {
-		slog.Debug("8bit: checkbox group", "label", text, "checked", checked)
-	}
-	return res
 }

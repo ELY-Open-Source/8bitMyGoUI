@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/display"
@@ -14,68 +15,65 @@ import (
 type TokenFieldOptions struct {
 	Placeholder string
 	// Width is in dots; zero means 200.
-	Width    int
-	Disabled bool
+	Width int
 }
-
-type TokenFieldResult struct {
-	Element ui.Element
-	Changed bool
-}
-
-type tokenKey struct{}
-
-// editorSlot keys the editor so added tags keep its focus.
-type editorSlot struct{}
 
 // TokenField shows tokens as tags; Enter or comma adds.
-func TokenField(c *ui.Context, text string, tokens *[]string, o TokenFieldOptions) TokenFieldResult {
-	k := pixel.K(c)
-	e := ui.Row(c).Wrap().Width(k.D(pixel.Or("TokenField Width", o.Width, 200))).Padding(k.D(3), k.D(4)).Gap(k.D(3)).AlignItems(ui.Center)
-	e.Role(ui.RoleGroup).Label(text).Description(strings.Join(*tokens, ", "))
-	draft := ui.Local(e, tokenKey{}, func() string { return "" })
-	// The row stays enabled, so off is checked here.
-	off := o.Disabled || pixel.Current(c).Inert
-	res := TokenFieldResult{Element: e}
-	add := func(s string) {
-		if s = strings.TrimSpace(s); s != "" && !slices.Contains(*tokens, s) {
-			*tokens, res.Changed = append(*tokens, s), true
-		}
+func TokenField(text string, tokens *ui.Signal[[]string], o TokenFieldOptions) ui.Element {
+	needs("TokenField", text, "tokens signal", tokens)
+	k, draft := pixel.K(), ui.NewSignal("")
+	root := ui.Row().Role(ui.RoleGroup).Label(text).Description(func() string { return strings.Join(tokens.Get(), ", ") })
+	root.Style(style.Wrap(true), style.Width(k.D(pixel.Or("TokenField Width", o.Width, 200))), style.Padding(k.D(3), k.D(4)), style.Gap(k.D(3)), style.Align(style.Center))
+	// set takes a slice the caller has never seen.
+	set := func(list []string) {
+		tokens.Set(list)
+		slog.Debug("8bit: tokens", "label", text, "tokens", len(list))
+		root.SetChanged()
 	}
-	// A comma typed since the last frame cuts the draft.
-	if parts := strings.Split(*draft, ","); len(parts) > 1 && !off {
-		for _, p := range parts[:len(parts)-1] {
-			add(p)
-		}
-		*draft = parts[len(parts)-1]
-	}
-	if !off && pixel.Shortcut(e, 0, ui.KeyEnter) {
-		add(*draft)
-		*draft = ""
-	}
-	if !off && *draft == "" && len(*tokens) > 0 && pixel.Shortcut(e, 0, ui.KeyBackspace) {
-		*tokens, res.Changed = (*tokens)[:len(*tokens)-1], true
-	}
-	var ed pixel.Edit
-	e.Children(func() {
-		for i := 0; i < len(*tokens); i++ {
-			tok, removed := (*tokens)[i], false
-			ui.Box(c).Key(tok).Children(func() {
-				removed = display.Tag(c, tok, display.TagOptions{Removable: true, Disabled: o.Disabled}).Removed
-			})
-			if removed {
-				*tokens, res.Changed = slices.Delete(*tokens, i, i+1), true
-				i--
+	add := func(parts ...string) {
+		list := slices.Clone(tokens.Peek())
+		for _, s := range parts {
+			if s = strings.TrimSpace(s); s != "" && !slices.Contains(list, s) {
+				list = append(list, s)
 			}
 		}
-		ui.Box(c).Key(editorSlot{}).Grow(1).MinWidth(k.D(40)).Children(func() {
-			ed = pixel.Editor(c, draft, pixel.EditorOptions{Label: text, Placeholder: o.Placeholder, Disabled: o.Disabled})
-		})
-	})
-	focus := ed.Focused
-	e.Draw(func(p *ui.Painter, r ui.Rect) { well(k.Canvas(p, r), pixel.Edge, focus) })
-	if res.Changed {
-		slog.Debug("8bit: tokens", "label", text, "tokens", len(*tokens))
+		if len(list) > len(tokens.Peek()) {
+			set(list)
+		}
 	}
-	return res
+	remove := func(tok string) {
+		set(slices.DeleteFunc(slices.Clone(tokens.Peek()), func(s string) bool { return s == tok }))
+	}
+	var editor ui.Element
+	root.Children(func() {
+		pixel.For(tokens, func(tok string) string { return tok }, func(tok string) {
+			display.Tag(tok, display.TagOptions{Removable: true, OnRemove: func() { remove(tok) }})
+		})
+		editor = pixel.Editor(draft, pixel.EditorOptions{Label: text, Placeholder: o.Placeholder}).Style(style.Grow(1), style.MinWidth(k.D(40)))
+	})
+	// A typed or pasted comma cuts the draft.
+	editor.OnChange(func() {
+		if parts := strings.Split(draft.Peek(), ","); len(parts) > 1 {
+			draft.Set(parts[len(parts)-1])
+			add(parts[:len(parts)-1]...)
+		}
+	})
+	editor.OnKey(func(ev ui.KeyEvent) bool {
+		list := tokens.Peek()
+		switch {
+		case ev.Mods != 0:
+			return false
+		case ev.Key == ui.KeyEnter:
+			s := draft.Peek()
+			draft.Set("")
+			add(s)
+		case ev.Key == ui.KeyBackspace && draft.Peek() == "" && len(list) > 0:
+			set(slices.Clone(list[:len(list)-1]))
+		default:
+			return false
+		}
+		return true
+	})
+	pixel.Paint(k, root, func(g pixel.Canvas) { well(g, pixel.Edge, editor.Focused()) }, func() { editor.Focused() })
+	return root
 }

@@ -4,21 +4,16 @@ import (
 	"log/slog"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 type NameEntryOptions struct {
-	Disabled bool
+	// OnConfirm hears the name as END is picked.
+	OnConfirm func(name string)
 }
-
-type NameEntryResult struct {
-	Element            ui.Element
-	Changed, Confirmed bool
-}
-
-type nameKey struct{}
 
 const (
 	nameLen = 3
@@ -27,46 +22,53 @@ const (
 )
 
 // NameEntry spells arcade initials from a letter grid; END confirms.
-func NameEntry(c *ui.Context, text string, name *string, o NameEntryOptions) NameEntryResult {
-	k := pixel.K(c)
-	col := ui.Column(c).Gap(k.D(6)).AlignItems(ui.Center)
-	cur := ui.Local(col, nameKey{}, func() int { return 0 })
-	res := NameEntryResult{Element: col}
-	col.Children(func() {
-		ui.Box(c).Size(k.D(nameLen*16-4), k.D(16)).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+func NameEntry(text string, name *ui.Signal[string], o NameEntryOptions) ui.Element {
+	needs("NameEntry", text, "name signal", name)
+	k, cur := pixel.K(), ui.NewSignal(0)
+	root := ui.Column().Style(style.Gap(k.D(6)), style.Align(style.Center))
+	pick := func(i int) {
+		v := name.Peek()
+		switch {
+		case i == nameDel && v != "":
+			name.Set(v[:len(v)-1])
+			root.SetChanged()
+		case i == nameEnd && v != "":
+			slog.Debug("8bit: name entered", "label", text, "runes", utf8.RuneCountInString(v))
+			if o.OnConfirm != nil {
+				o.OnConfirm(v)
+			}
+		case i < nameDel && len(v) < nameLen:
+			v += string(rune('A' + i))
+			name.Set(v)
+			if len(v) == nameLen {
+				cur.Set(nameEnd)
+			}
+			root.SetChanged()
+		}
+	}
+	return root.Children(func() {
+		slots := ui.Box().Style(style.Size(k.D(nameLen*16-4), style.Length(k.D(16))))
+		pixel.Paint(k, slots, func(g pixel.Canvas) {
+			v := name.Peek()
 			for i := range nameLen {
 				x := i * 16
-				if i < len(*name) {
-					l := (*name)[i : i+1]
+				if i < len(v) {
+					l := v[i : i+1]
 					g.Text(x+(12-pixel.Measure(l))/2, 0, l, pixel.Accent, 1)
 				}
 				ink := pixel.Edge
-				if i == len(*name) {
+				if i == len(v) {
 					ink = pixel.Accent
 				}
 				g.Rect(x, 14, 12, 2, ink)
 			}
-		})
-		shell, base, st, picked := pixel.Pad(c, text, 7, nameEnd+1, 14, pixel.LineHeight, cur, o.Disabled)
-		switch {
-		case picked == nameDel && len(*name) > 0:
-			*name, res.Changed = (*name)[:len(*name)-1], true
-		case picked == nameEnd && len(*name) > 0:
-			res.Confirmed = true
-		case picked >= 0 && picked < nameDel && len(*name) < nameLen:
-			*name, res.Changed = *name+string(rune('A'+picked)), true
-			if len(*name) == nameLen {
-				*cur = nameEnd
-			}
-		}
-		base.Description(*name)
-		focused := base.Focused()
-		shell.Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+		}, func() { name.Get() })
+		pad := pixel.Pad(text, pixel.Fixed(pixel.Cells{Cols: 7, N: nameEnd + 1, W: 14, H: pixel.LineHeight}), cur, pick)
+		pad.Description(name)
+		pixel.Paint(k, pad, func(g pixel.Canvas) {
 			for i := range nameEnd + 1 {
 				x, y := i%7*14, i/7*pixel.LineHeight
-				if focused && i == *cur {
+				if pad.Focused() && i == cur.Peek() {
 					g.Cursor(x, y, 14, pixel.LineHeight)
 				}
 				switch i {
@@ -79,13 +81,9 @@ func NameEntry(c *ui.Context, text string, name *string, o NameEntryOptions) Nam
 					g.Text(x+(14-pixel.Measure(l))/2, y, l, pixel.Ink, 1)
 				}
 			}
-			g.Finish(st)
-		})
+			g.Finish(g.State(pad))
+		}, func() { cur.Get() })
 	})
-	if res.Confirmed {
-		slog.Debug("8bit: name entered", "label", text, "runes", utf8.RuneCountInString(*name))
-	}
-	return res
 }
 
 // caption centers a cell's word, in micro when possible.

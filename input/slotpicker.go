@@ -4,77 +4,76 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type SlotPickerOptions struct {
-	Disabled bool
-}
-
-type SlotPickerResult struct {
-	Element ui.Element
-	Changed bool
-}
-
-type reelKey struct{}
-
-// reel holds a drag's and the wheel's leftover DIPs.
-type reel struct {
-	drag, wheel float32
-	changed     bool
-}
-
 // SlotPicker spins a looping reel; the centered option is chosen.
-func SlotPicker(c *ui.Context, text string, value *int, options []string, o SlotPickerOptions) SlotPickerResult {
-	k := pixel.K(c)
-	n := len(options)
-	if *value < 0 || *value >= n {
-		panic(fmt.Sprintf("input: SlotPicker value %d outside %d options", *value, n))
-	}
-	shell, base, st := pixel.Shell(c, func() ui.Element {
-		return ui.Box(c).Focusable().Role(ui.RoleSlider).Label(text).Description(options[*value]).Disabled(o.Disabled)
-	})
-	s := ui.Local(base, reelKey{}, func() reel { return reel{} })
-	spin := func(d int) {
-		*value = ((*value+d)%n + n) % n
-		s.changed = true
-	}
-	row := k.D(pixel.LineHeight)
-	// The handler runs before this frame knows it is off.
-	base.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind != ui.InputScroll {
-			return false
+func SlotPicker[V ui.ListValue[Option]](text string, value *ui.Signal[string], options V) ui.Element {
+	needs("SlotPicker", text, "value signal", value)
+	k, all := pixel.K(), listed("SlotPicker", text, options)
+	at := ui.NewMemo(func() int {
+		i := place(all.Get(), value.Get())
+		if i < 0 {
+			panic(fmt.Sprintf("input: SlotPicker value %q outside %d options", value.Get(), len(all.Get())))
 		}
-		s.wheel += ev.DY
+		return i
+	})
+	el := pixel.Shell(ui.Box().Focusable().Role(ui.RoleSlider).Label(text))
+	el.Description(func() string { return all.Get()[at.Get()].Label })
+	el.Style(style.Width(func() float32 { return k.D(widest(all.Get()) + 28) }), style.Height(k.D(3*pixel.LineHeight+4)))
+	spin := func(d int) {
+		list := all.Peek()
+		n := len(list)
+		to := list[((at.Peek()+d)%n+n)%n]
+		if to.ID == value.Peek() {
+			return
+		}
+		value.Set(to.ID)
+		slog.Debug("8bit: slot picker", "label", text, "value", to.Label)
+		el.SetChanged()
+	}
+	// A drag's and the wheel's leftover DIPs.
+	var drag, wheel, last float32
+	held, high := false, k.D(pixel.LineHeight)
+	el.OnScroll(func(ev ui.ScrollEvent) bool {
+		wheel += ev.DY
+		spin(turn(&wheel, high))
 		return true
 	})
-	if base.IsDisabled() {
-		s.wheel = 0
-	}
-	turn(&s.wheel, row, spin)
-	on := !base.IsDisabled()
-	if pixel.Shortcut(base, 0, ui.KeyDown) {
-		spin(1)
-	}
-	if pixel.Shortcut(base, 0, ui.KeyUp) {
-		spin(-1)
-	}
-	if _, dy, held := base.Dragged(); held && on {
-		s.drag += dy
-		turn(&s.drag, row, func(d int) { spin(-d) })
-	} else {
-		s.drag = 0
-	}
-	res := SlotPickerResult{Element: shell, Changed: s.changed}
-	s.changed = false
-	if res.Changed {
-		slog.Debug("8bit: slot picker", "label", text, "value", options[*value])
-	}
-	off := int(s.drag / k.Dot())
-	shell.Size(k.D(widest(options)+28), k.D(3*pixel.LineHeight+4)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el.OnKey(func(ev ui.KeyEvent) bool {
+		switch {
+		case ev.Mods != 0:
+			return false
+		case ev.Key == ui.KeyDown:
+			spin(1)
+		case ev.Key == ui.KeyUp:
+			spin(-1)
+		default:
+			return false
+		}
+		return true
+	})
+	el.OnPointer(func(ev ui.PointerEvent) {
+		switch {
+		case ev.Kind == ui.PointerPress && ev.Button == 0:
+			held, last = true, ev.Y
+		case ev.Kind == ui.PointerMove && held:
+			drag, last = drag+ev.Y-last, ev.Y
+			spin(-turn(&drag, high))
+		case ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel:
+			held, drag = false, 0
+		}
+		el.Repaint()
+	})
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		st, list := g.State(el), all.Peek()
+		if st.Disabled || k.Inert().Peek() {
+			wheel = 0
+		}
+		n, off := len(list), int(drag/k.Dot())
 		g.Frame(0, 0, g.W, g.H, pixel.Sunken, pixel.Well)
 		g.Clip(2, 2, g.W-4, g.H-4, func() {
 			for i := -2; i <= 2; i++ {
@@ -82,7 +81,7 @@ func SlotPicker(c *ui.Context, text string, value *int, options []string, o Slot
 				if i == 0 {
 					ink = pixel.Ink
 				}
-				opt := options[((*value+i)%n+n)%n]
+				opt := list[((at.Peek()+i)%n+n)%n].Label
 				g.Text((g.W-pixel.Measure(opt))/2, 2+pixel.LineHeight*(1+i)+off, opt, ink, 1)
 			}
 		})
@@ -92,16 +91,16 @@ func SlotPicker(c *ui.Context, text string, value *int, options []string, o Slot
 		g.Sprite(3, mid, tinyRight, 0, pixel.Accent, 1)
 		g.Sprite(g.W-6, mid, tinyLeft, 0, pixel.Accent, 1)
 		g.Finish(st)
+	}, func() {
+		all.Get()
+		at.Get()
 	})
-	return res
+	return el
 }
 
-// turn spends whole rows of *left on step.
-func turn(left *float32, row float32, step func(int)) {
-	for ; *left >= row; *left -= row {
-		step(1)
-	}
-	for ; *left <= -row; *left += row {
-		step(-1)
-	}
+// turn takes the whole rows out of left.
+func turn(left *float32, row float32) int {
+	n := int(*left / row)
+	*left -= float32(n) * row
+	return n
 }

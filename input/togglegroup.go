@@ -1,9 +1,9 @@
 package input
 
 import (
-	"fmt"
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -11,51 +11,45 @@ import (
 
 type ToggleGroupOptions struct {
 	// Single keeps at most one toggle on.
-	Single   bool
-	Size     Size
-	Disabled bool
-	Label    string
+	Single bool
+	Size   Size
+	Label  string
 }
 
-type ToggleGroupResult struct {
-	Element ui.Element
-	Changed bool
-}
-
-// ToggleGroup joins toggles; on[i] holds each one's state.
-func ToggleGroup(c *ui.Context, labels []string, on []bool, o ToggleGroupOptions) ToggleGroupResult {
-	if len(on) != len(labels) {
-		panic(fmt.Sprintf("input: ToggleGroup has %d labels and %d states", len(labels), len(on)))
-	}
-	k := pixel.K(c)
+// ToggleGroup joins toggles; on holds the IDs turned on.
+func ToggleGroup[V ui.ListValue[Option]](options V, on *ui.Signal[[]string], o ToggleGroupOptions) ui.Element {
+	needs("ToggleGroup", o.Label, "on signal", on)
+	k, all := pixel.K(), listed("ToggleGroup", o.Label, options)
 	h, pad, top, sc := o.Size.metrics()
-	res := ToggleGroupResult{}
-	res.Element = ui.Row(c).Role(ui.RoleToolbar).Label(o.Label).FocusGroup(ui.Horizontal).Children(func() {
-		for i, l := range labels {
-			// The base turns before it learns it is off.
-			v := on[i]
-			shell, base, st := pixel.Shell(c, func() ui.Element { return ui.ToggleBase(c, &v).Label(l).Disabled(o.Disabled) })
-			if i > 0 {
-				shell.Margin(0, 0, 0, k.D(-1))
-			}
-			shell.Size(k.D(pixel.Measure(l)*sc+2*pad), k.D(h)).Draw(func(p *ui.Painter, r ui.Rect) {
-				g := k.Canvas(p, r)
-				ink, dy := face(g, Normal, st, on[i])
-				g.Text(pad, top+dy, l, ink, sc)
-				g.Finish(st)
-			})
-			if v != on[i] && !base.IsDisabled() {
-				on[i], res.Changed = v, true
-				if o.Single && on[i] {
-					for j := range on {
-						on[j] = j == i
-					}
+	root := ui.Row().Role(ui.RoleToolbar).Label(o.Label).FocusGroup(ui.Horizontal)
+	return root.Children(func() {
+		each(all, func(id string, label *ui.Memo[string]) {
+			lit, first := holds(on, id), firstOf(all, id)
+			el := turner(ui.RoleToggleButton, label, lit, func() {
+				to := flip(on.Peek(), id)
+				if o.Single && !lit.Peek() {
+					to = []string{id}
 				}
-			}
-		}
+				on.Set(to)
+				slog.Debug("8bit: toggle group", "on", to)
+				root.SetChanged()
+			})
+			el.Style(style.Width(func() float32 { return k.D(pixel.Measure(label.Get())*sc + 2*pad) }), style.Height(k.D(h)),
+				style.MarginLeft(func() float32 {
+					if first.Get() {
+						return 0
+					}
+					return k.D(-1)
+				}))
+			pixel.Paint(k, el, func(g pixel.Canvas) {
+				st := g.State(el)
+				ink, dy := face(g, Normal, st, lit.Peek())
+				g.Text(pad, top+dy, label.Peek(), ink, sc)
+				g.Finish(st)
+			}, func() {
+				lit.Get()
+				label.Get()
+			})
+		})
 	})
-	if res.Changed {
-		slog.Debug("8bit: toggle group", "on", on)
-	}
-	return res
 }

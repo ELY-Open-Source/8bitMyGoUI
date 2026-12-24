@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -14,91 +15,104 @@ import (
 type StepperOptions struct {
 	Min, Max int
 	// Step is zero for 1.
-	Step     int
-	Disabled bool
-}
-
-type StepperResult struct {
-	Element ui.Element
-	Changed bool
+	Step int
 }
 
 // Stepper is ◀ value ▶; held arrows repeat, keys step.
-func Stepper(c *ui.Context, text string, value *int, o StepperOptions) StepperResult {
+func Stepper(text string, value *ui.Signal[int], o StepperOptions) ui.Element {
+	needs("Stepper", text, "value signal", value)
 	if o.Max < o.Min {
 		panic(fmt.Sprintf("input: Stepper range %d to %d is empty", o.Min, o.Max))
 	}
-	k := pixel.K(c)
 	step := pixel.Or("Stepper Step", o.Step, 1)
-	old := *value
-	set := func(v int) { *value = max(o.Min, min(o.Max, v)) }
 	w := max(pixel.Measure(strconv.Itoa(o.Min)), pixel.Measure(strconv.Itoa(o.Max))) + 8
-	e := ui.Row(c).Gap(k.D(2)).AlignItems(ui.Center).Children(func() {
-		set(*value - step*held(c, k, tinyLeft, o.Disabled))
-		shell, base, st := pixel.Shell(c, func() ui.Element {
-			return ui.Box(c).Focusable().Role(ui.RoleStepper).Label(text).Description(strconv.Itoa(*value)).Disabled(o.Disabled)
-		})
-		if !o.Disabled {
-			if pixel.Shortcut(base, 0, ui.KeyLeft) || pixel.Shortcut(base, 0, ui.KeyDown) {
-				set(*value - step)
-			}
-			if pixel.Shortcut(base, 0, ui.KeyRight) || pixel.Shortcut(base, 0, ui.KeyUp) {
-				set(*value + step)
-			}
+	k, row := pixel.K(), ui.Row()
+	clamp := func(v int) int { return max(o.Min, min(o.Max, v)) }
+	// The app's own value is held in range too.
+	ui.Watch(value.Get, func(v, _ int) {
+		if in := clamp(v); in != v {
+			value.Set(in)
 		}
-		shell.Size(k.D(w), k.D(pixel.LineHeight+4)).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
-			shown := strconv.Itoa(*value)
-			g.Frame(0, 0, g.W, g.H, pixel.Sunken, pixel.Well)
-			g.Text((g.W-pixel.Measure(shown))/2, 2, shown, pixel.Ink, 1)
-			g.Finish(st)
-		})
-		set(*value + step*held(c, k, tinyRight, o.Disabled))
-		base.Description(strconv.Itoa(*value))
 	})
-	res := StepperResult{Element: e, Changed: *value != old}
-	if res.Changed {
-		slog.Debug("8bit: stepper", "label", text, "value", *value)
-	}
-	return res
-}
-
-type holdKey struct{}
-
-type hold struct {
-	since time.Time
-	n     int
-}
-
-// held counts an arrow's steps: one, then ten a second.
-func held(c *ui.Context, k pixel.Kit, sp *pixel.Sprite, disabled bool) int {
-	b := ui.Box(c).Size(k.D(12), k.D(pixel.LineHeight+4)).Role(ui.RoleNone)
-	down := b.Pressed() && !disabled && !pixel.Current(c).Inert
-	h := ui.Local(b, holdKey{}, func() hold { return hold{} })
-	b.Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		style, dy := pixel.Raised, 0
-		if down {
-			style, dy = pixel.Sunken, 1
+	move := func(n int) {
+		v := clamp(value.Peek() + n*step)
+		if v == value.Peek() {
+			return
 		}
-		g.Frame(0, 0, g.W, g.H, style, pixel.Face)
+		value.Set(v)
+		slog.Debug("8bit: stepper", "label", text, "value", v)
+		row.SetChanged()
+	}
+	return row.Style(style.Gap(k.D(2)), style.Align(style.Center)).Children(func() {
+		held(k, tinyLeft, func(n int) { move(-n) })
+		shown := ui.NewMemo(func() string { return strconv.Itoa(value.Get()) })
+		now := func() float64 { return float64(value.Get()) }
+		el := pixel.Shell(ui.Box().Focusable().Role(ui.RoleStepper).Label(text).Value(shown).
+			Range(float64(o.Min), float64(o.Max), now))
+		el.Style(style.Size(k.D(w), style.Length(k.D(pixel.LineHeight+4))))
+		el.OnKey(func(ev ui.KeyEvent) bool {
+			switch {
+			case ev.Mods != 0:
+				return false
+			case ev.Key == ui.KeyLeft || ev.Key == ui.KeyDown:
+				move(-1)
+			case ev.Key == ui.KeyRight || ev.Key == ui.KeyUp:
+				move(1)
+			default:
+				return false
+			}
+			return true
+		})
+		pixel.Paint(k, el, func(g pixel.Canvas) {
+			g.Frame(0, 0, g.W, g.H, pixel.Sunken, pixel.Well)
+			g.Text((g.W-pixel.Measure(shown.Peek()))/2, 2, shown.Peek(), pixel.Ink, 1)
+			g.Finish(g.State(el))
+		}, func() { shown.Get() })
+		held(k, tinyRight, move)
+	})
+}
+
+// held is an arrow: one step, then ten a second.
+func held(k pixel.Kit, sp *pixel.Sprite, step func(n int)) {
+	c, since, n := ui.Current(), ui.NewSignal(time.Time{}), 0
+	const wait, every = 400 * time.Millisecond, 100 * time.Millisecond
+	el := ui.Box().Role(ui.RoleNone).Style(style.Size(k.D(12), style.Length(k.D(pixel.LineHeight+4))))
+	el.OnPress(func(down bool) {
+		if !down {
+			since.Set(time.Time{})
+			return
+		}
+		since.Set(c.Now())
+		n = 1
+		step(1)
+	})
+	due := pixel.At(func(now time.Time) time.Time {
+		from := since.Get()
+		if from.IsZero() {
+			return now
+		}
+		return from.Add(wait + every*(1+max(0, (now.Sub(from)-wait)/every)))
+	})
+	ui.Watch(due.Get, func(now, _ time.Time) {
+		if since.Peek().IsZero() {
+			return
+		}
+		// A clock stepping back adds none and takes none.
+		if want := 1 + int(max(0, (now.Sub(since.Peek())-wait)/every)); want > n {
+			more := want - n
+			n = want
+			step(more)
+		}
+	})
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		look, dy := pixel.Raised, 0
+		if !since.Peek().IsZero() {
+			look, dy = pixel.Sunken, 1
+		}
+		g.Frame(0, 0, g.W, g.H, look, pixel.Face)
 		g.Sprite((g.W-sp.W)/2, (g.H-sp.H)/2+dy, sp, 0, pixel.Ink, 1)
-		if disabled {
+		if g.State(el).Disabled {
 			g.Checker(0, 0, g.W, g.H, pixel.Face)
 		}
-	})
-	if !down {
-		*h = hold{}
-		return 0
-	}
-	k.Tick(c, 10)
-	if h.since.IsZero() {
-		*h = hold{since: k.Now(), n: 1}
-		return 1
-	}
-	want := 1 + max(0, int((k.Elapsed(&h.since)-400*time.Millisecond)/(100*time.Millisecond)))
-	// A clock stepping back restarts the count, never reverses it.
-	n := max(0, want-h.n)
-	h.n = max(h.n, want)
-	return n
+	}, func() { since.Get() })
 }

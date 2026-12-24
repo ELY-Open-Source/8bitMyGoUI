@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"slices"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -13,82 +14,74 @@ import (
 type CheatCodeOptions struct {
 	// Sequence is the code; nil means ↑↑↓↓←→←→BA.
 	Sequence []ui.Key
-	Disabled bool
-}
-
-type CheatCodeResult struct {
-	Element  ui.Element
-	Unlocked bool
 }
 
 var konami = []ui.Key{ui.KeyUp, ui.KeyUp, ui.KeyDown, ui.KeyDown, ui.KeyLeft, ui.KeyRight, ui.KeyLeft, ui.KeyRight, ui.KeyB, ui.KeyA}
 
-type cheatKey struct{}
-
-// cheat is the key trail and an unreported win.
+// cheat is the key trail and whether it won.
 type cheat struct {
-	trail      []ui.Key
-	won, fresh bool
+	trail []ui.Key
+	won   bool
 }
 
 // CheatCode watches keys for a sequence and shows the trail.
-func CheatCode(c *ui.Context, text string, o CheatCodeOptions) CheatCodeResult {
-	k := pixel.K(c)
-	seq := o.Sequence
+func CheatCode(text string, onUnlock func(), o CheatCodeOptions) ui.Element {
+	needs("CheatCode", text, "onUnlock", onUnlock)
+	k, c, seq := pixel.K(), ui.Current(), o.Sequence
 	if seq == nil {
 		seq = konami
 	}
-	shell, base, st := pixel.Shell(c, func() ui.Element {
-		return ui.Box(c).Focusable().Role(ui.RoleGroup).Label(text).Disabled(o.Disabled)
-	})
-	s := ui.Local(base, cheatKey{}, func() cheat { return cheat{} })
-	// The handler runs before this frame knows it is off.
-	if base.IsDisabled() {
-		*s = cheat{}
-	}
-	// Keys come in order here, however fast they are typed.
-	base.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind != ui.InputKeyDown || ev.Mods != 0 || ev.Key == ui.KeyUnknown {
+	at := ui.NewSignalFunc(cheat{}, func(a, b cheat) bool { return a.won == b.won && slices.Equal(a.trail, b.trail) })
+	el := pixel.Shell(ui.Box().Focusable()).Role(ui.RoleGroup).Label(text)
+	el.Description(func() string { return fmt.Sprintf("%d/%d", matched(at.Get().trail, seq), len(seq)) })
+	el.Style(style.Size(k.D(len(seq)*10+4), style.Length(k.D(14+pixel.LineHeight))))
+	el.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 || ev.Key == ui.KeyUnknown {
 			return false
 		}
-		s.won, s.trail = false, append(s.trail, ev.Key)
-		s.trail = s.trail[max(0, len(s.trail)-len(seq)):]
-		if slices.Equal(s.trail, seq) {
-			s.won, s.fresh, s.trail = true, true, nil
+		trail := append(slices.Clone(at.Peek().trail), ev.Key)
+		trail = trail[max(0, len(trail)-len(seq)):]
+		if slices.Equal(trail, seq) {
+			at.Set(cheat{won: true})
+			slog.Debug("8bit: cheat unlocked", "label", text)
+			onUnlock()
+		} else {
+			at.Set(cheat{trail: trail})
 		}
 		// Other keys break the code yet pass on, like Tab.
 		return slices.Contains(seq, ev.Key)
 	})
-	res := CheatCodeResult{Element: shell, Unlocked: s.fresh}
-	s.fresh = false
-	if res.Unlocked {
-		slog.Debug("8bit: cheat unlocked", "label", text)
-	}
-	got := matched(s.trail, seq)
-	base.Description(fmt.Sprintf("%d/%d", got, len(seq)))
-	trail, won := s.trail, s.won
-	shell.Size(k.D(len(seq)*10+4), k.D(14+pixel.LineHeight)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	// A veil or turning off forgets the trail.
+	ui.Watch(k.Inert().Get, func(off, _ bool) {
+		if off {
+			at.Set(cheat{})
+		}
+	})
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		s, st := at.Peek(), g.State(el)
+		if st.Disabled && (s.won || len(s.trail) > 0) {
+			c.Post(func() { at.Set(cheat{}) })
+		}
 		g.Frame(0, 0, g.W, 14, pixel.Sunken, pixel.Well)
 		// With no trail yet, the code itself waits in Shade.
-		keys, ink := trail, pixel.Faint
+		keys, ink, got := s.trail, pixel.Faint, matched(s.trail, seq)
 		switch {
-		case won:
+		case s.won:
 			keys, ink = seq, pixel.Good
 			g.Text(2, 14, k.Msg("lives"), pixel.Good, 1)
-		case len(trail) == 0:
+		case len(s.trail) == 0:
 			keys, ink = seq, pixel.Shade
 		}
 		for i, key := range keys {
 			kink := ink
-			if len(trail) > 0 && i >= len(trail)-got {
+			if len(s.trail) > 0 && i >= len(s.trail)-got {
 				kink = pixel.Accent
 			}
 			glyph(g, 2+i*10, 4, key, kink)
 		}
 		g.Finish(st)
-	})
-	return res
+	}, func() { at.Get() })
+	return el
 }
 
 // matched is the longest end of trail that starts seq.

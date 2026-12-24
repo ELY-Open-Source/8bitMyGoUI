@@ -10,17 +10,15 @@ import (
 
 func TestDPadKeysDoNotClickWhereThePointerRests(t *testing.T) {
 	var pressed []input.Direction
-	tt := view(300, 200, nil, func(c *ui.Context) {
-		if r := input.DPad(c, "Pad", input.DPadOptions{}); r.Pressed != input.None {
-			pressed = append(pressed, r.Pressed)
-		}
+	w := view(t, 300, 200, func() {
+		input.DPad("Pad", func(arm input.Direction) { pressed = append(pressed, arm) })
 	})
-	r := find(t, tt, "Pad")
+	r := w.Find("Pad")
 	// The pointer rests on the up arm.
-	tt.Move(r.X+r.W/2, r.Y+r.H/6)
-	tt.Key(0, ui.KeyTab)
-	tt.Key(0, ui.KeySpace)
-	tt.Key(0, ui.KeyEnter)
+	w.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/6})
+	w.Key(0, ui.KeyTab)
+	w.Key(0, ui.KeySpace)
+	w.Key(0, ui.KeyEnter)
 	if len(pressed) != 0 {
 		t.Fatalf("Space and Enter pressed %v", pressed)
 	}

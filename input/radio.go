@@ -8,33 +8,23 @@ import (
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type RadioOptions struct {
-	Disabled bool
+// Radio sets selected to value when chosen.
+func Radio[T comparable, L ui.StringValue](text L, value T, selected *ui.Signal[T]) ui.Element {
+	read := words("Radio", text)
+	needs("Radio", read.Peek(), "selected signal", selected)
+	return radio(read, value, selected).OnChange(func() { slog.Debug("8bit: radio", "label", read.Peek()) })
 }
 
-type RadioResult struct {
-	Element ui.Element
-	Changed bool
-}
-
-// Radio sets *selected to value when chosen.
-func Radio[T comparable](c *ui.Context, text string, value T, selected *T, o RadioOptions) RadioResult {
-	k := pixel.K(c)
-	was := *selected == value
-	on := was
-	shell, base, st := pixel.Shell(c, func() ui.Element {
-		return ui.CheckboxBase(c, &on).Role(ui.RoleRadio).Label(text).Disabled(o.Disabled)
+// radio is a drawn radio button reporting its own edits.
+func radio[T comparable](text *ui.Memo[string], value T, selected *ui.Signal[T]) ui.Element {
+	k := pixel.K()
+	on := ui.NewMemo(func() bool { return selected.Get() == value })
+	el := pixel.Shell(ui.RadioBase(selected, value).Label(text)).Style(line(k, 12, text))
+	pixel.Paint(k, el, func(g pixel.Canvas) { dot(g, text.Peek(), on.Peek(), g.State(el)) }, func() {
+		text.Get()
+		on.Get()
 	})
-	res := RadioResult{Element: shell}
-	if base.Changed() && !was && !base.IsDisabled() {
-		*selected, res.Changed = value, true
-		slog.Debug("8bit: radio", "label", text)
-	}
-	chosen := *selected == value
-	shell.Size(k.D(12+pixel.Measure(text)), k.D(pixel.LineHeight)).Draw(func(p *ui.Painter, r ui.Rect) {
-		dot(k.Canvas(p, r), text, chosen, st)
-	})
-	return res
+	return el
 }
 
 // dot draws the radio, filled when on, and the label.

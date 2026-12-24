@@ -11,36 +11,32 @@ type PasswordInputOptions struct {
 	Placeholder string
 	MaxLength   int
 	Width       int
-	Disabled    bool
 	// RevealLabel names the eye button; zero means "Show".
 	RevealLabel string
+	// OnSubmit hears Enter.
+	OnSubmit func(text string)
 }
 
-type revealKey struct{}
-
-type PasswordInputResult = TextInputResult
-
 // PasswordInput masks with ★; the eye button shows the text.
-func PasswordInput(c *ui.Context, text string, value *string, o PasswordInputOptions) PasswordInputResult {
-	wrap := ui.Box(c)
-	shown := ui.Local(wrap, revealKey{}, func() bool { return false })
-	var res TextInputResult
-	wrap.Children(func() {
-		mask := '★'
-		if *shown {
-			mask = 0
+func PasswordInput(text string, value *ui.Signal[string], o PasswordInputOptions) (root, editor ui.Element) {
+	needs("PasswordInput", text, "value signal", value)
+	shown := ui.NewSignal(false)
+	mask := func() rune {
+		if shown.Get() {
+			return 0
 		}
-		ed, e := field(c, value, pixel.EditorOptions{Label: text, Placeholder: o.Placeholder, MaxLength: o.MaxLength, Mask: mask, Disabled: o.Disabled}, o.Width, nil, nil, func() {
-			eye := icon.Eye
-			if *shown {
-				eye = icon.EyeOff
-			}
-			if IconButton(c, eye, label(o.RevealLabel, "Show"), IconButtonOptions{Variant: Ghost, Size: Small, Disabled: o.Disabled}).Clicked {
-				*shown = !*shown
-			}
-		})
-		res = result(e, ed, text)
+		return '★'
+	}
+	eye := func() *pixel.Sprite {
+		if shown.Get() {
+			return icon.EyeOff
+		}
+		return icon.Eye
+	}
+	eo := pixel.EditorOptions{Label: text, Placeholder: o.Placeholder, MaxLength: o.MaxLength, Mask: mask, OnSubmit: submitted(text, o.OnSubmit)}
+	root, editor = field(value, eo, o.Width, nil, nil, func() {
+		IconButton(eye, label(o.RevealLabel, "Show"), func() { shown.Set(!shown.Peek()) }, IconButtonOptions{Variant: pixel.Fixed(Ghost), Size: Small})
 	})
-	res.Element = wrap
-	return res
+	forward(editor, root)
+	return root, editor
 }

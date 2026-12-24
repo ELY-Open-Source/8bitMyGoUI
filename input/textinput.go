@@ -3,6 +3,7 @@ package input
 import (
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -12,48 +13,45 @@ type TextInputOptions struct {
 	Placeholder string
 	MaxLength   int
 	// Width is in dots; zero means 120.
-	Width    int
-	Disabled bool
+	Width int
+	// OnSubmit hears Enter.
+	OnSubmit func(text string)
 }
 
-type TextInputResult struct {
-	// Element is laid out; Input takes the focus.
-	Element, Input              ui.Element
-	Changed, Submitted, Focused bool
-}
-
-// TextInput is a one-line pixel field; Enter reports Submitted.
-func TextInput(c *ui.Context, label string, value *string, o TextInputOptions) TextInputResult {
-	ed, e := field(c, value, pixel.EditorOptions{Label: label, Placeholder: o.Placeholder, MaxLength: o.MaxLength, Disabled: o.Disabled}, o.Width, nil, nil, nil)
-	return result(e, ed, label)
+// TextInput is a one-line pixel field; editor takes the focus.
+func TextInput(label string, value *ui.Signal[string], o TextInputOptions) (root, editor ui.Element) {
+	needs("TextInput", label, "value signal", value)
+	root, editor = field(value, pixel.EditorOptions{Label: label, Placeholder: o.Placeholder, MaxLength: o.MaxLength, OnSubmit: submitted(label, o.OnSubmit)}, o.Width, nil, nil, nil)
+	forward(editor, root)
+	return root, editor
 }
 
 // field frames an editor in a well with extras.
-func field(c *ui.Context, value *string, eo pixel.EditorOptions, width int, bad func() bool, icon *pixel.Sprite, after func()) (pixel.Edit, ui.Element) {
-	k := pixel.K(c)
-	var ed pixel.Edit
-	e := ui.Row(c).Width(k.D(pixel.Or("Width", width, 120))).Height(k.D(pixel.LineHeight+6)).Padding(0, k.D(4)).Gap(k.D(3)).AlignItems(ui.Center)
-	e.Children(func() {
+func field(value *ui.Signal[string], eo pixel.EditorOptions, width int, bad func() bool, icon *pixel.Sprite, after func()) (root, editor ui.Element) {
+	k, wrong := pixel.K(), pixel.Flag(bad)
+	root = ui.Row().Style(style.Width(k.D(pixel.Or("Width", width, 120))), style.Height(k.D(pixel.LineHeight+6)),
+		style.Padding(0, k.D(4)), style.Gap(k.D(3)), style.Align(style.Center))
+	root.Children(func() {
 		if icon != nil {
-			ui.Box(c).Size(k.D(icon.W), k.D(icon.H)).Draw(func(p *ui.Painter, r ui.Rect) {
-				k.Canvas(p, r).Sprite(0, 0, icon, 0, pixel.Faint, 1)
-			})
+			sign := ui.Box().Style(style.Size(k.D(icon.W), style.Length(k.D(icon.H))))
+			pixel.Paint(k, sign, func(g pixel.Canvas) { g.Sprite(0, 0, icon, 0, pixel.Faint, 1) }, nil)
 		}
-		ed = pixel.Editor(c, value, eo)
-		ed.Element.Grow(1)
+		editor = pixel.Editor(value, eo).Style(style.Grow(1))
 		if after != nil {
 			after()
 		}
 	})
-	focus := ed.Focused
-	e.Draw(func(p *ui.Painter, r ui.Rect) {
+	pixel.Paint(k, root, func(g pixel.Canvas) {
 		edge := pixel.Edge
-		if bad != nil && bad() {
+		if wrong.Peek() {
 			edge = pixel.Bad
 		}
-		well(k.Canvas(p, r), edge, focus)
+		well(g, edge, editor.Focused())
+	}, func() {
+		wrong.Get()
+		editor.Focused()
 	})
-	return ed, e
+	return root, editor
 }
 
 // well is a field's sunken box; focus dots its foot.
@@ -68,10 +66,17 @@ func well(g pixel.Canvas, edge pixel.Slot, focus bool) {
 	}
 }
 
-// result wraps an editor's events and logs submits.
-func result(e ui.Element, ed pixel.Edit, label string) TextInputResult {
-	if ed.Submitted {
+// forward reports an editor's edits as the root's.
+func forward(editor, root ui.Element) {
+	editor.OnChange(func() { root.SetChanged() })
+}
+
+// submitted logs a submit and hands it on.
+func submitted(label string, fn func(text string)) func(text string) {
+	return func(text string) {
 		slog.Debug("8bit: field submitted", "label", label)
+		if fn != nil {
+			fn(text)
+		}
 	}
-	return TextInputResult{Element: e, Input: ed.Input, Changed: ed.Changed, Submitted: ed.Submitted, Focused: ed.Focused}
 }

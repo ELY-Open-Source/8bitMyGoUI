@@ -10,16 +10,22 @@ import (
 type SearchFieldOptions struct {
 	Placeholder string
 	Width       int
-	Disabled    bool
+	// OnSubmit hears Enter.
+	OnSubmit func(text string)
 }
 
-type SearchFieldResult = TextInputResult
-
 // SearchField has a magnifier; Escape clears, Enter submits.
-func SearchField(c *ui.Context, label string, value *string, o SearchFieldOptions) SearchFieldResult {
-	ed, e := field(c, value, pixel.EditorOptions{Label: label, Placeholder: o.Placeholder, Disabled: o.Disabled}, o.Width, nil, icon.Search, nil)
-	if pixel.Shortcut(ed.Input, 0, ui.KeyEscape) && *value != "" {
-		*value, ed.Changed = "", true
-	}
-	return result(e, ed, label)
+func SearchField(label string, value *ui.Signal[string], o SearchFieldOptions) (root, editor ui.Element) {
+	needs("SearchField", label, "value signal", value)
+	root, editor = field(value, pixel.EditorOptions{Label: label, Placeholder: o.Placeholder, OnSubmit: submitted(label, o.OnSubmit)}, o.Width, nil, icon.Search, nil)
+	forward(editor, root)
+	editor.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 || ev.Key != ui.KeyEscape || value.Peek() == "" {
+			return false
+		}
+		value.Set("")
+		root.SetChanged()
+		return true
+	})
+	return root, editor
 }

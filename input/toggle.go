@@ -3,56 +3,54 @@ package input
 import (
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 type ToggleOptions struct {
-	Size     Size
-	Icon     *pixel.Sprite
-	Disabled bool
+	// Size is read once.
+	Size Size
+	// Icon follows; nil shows none.
+	Icon func() *pixel.Sprite
 	// Label names it for assistive technology; zero uses text.
 	Label string
 }
 
-type ToggleResult struct {
-	Element ui.Element
-	Changed bool
-}
-
-// Toggle is a button that stays sunken while *on.
-func Toggle(c *ui.Context, text string, on *bool, o ToggleOptions) ToggleResult {
-	k := pixel.K(c)
+// Toggle is a button that stays sunken while on.
+func Toggle[L ui.StringValue](text L, on *ui.Signal[bool], o ToggleOptions) ui.Element {
+	read := words("Toggle", text)
+	name := ui.NewMemo(func() string { return label(o.Label, read.Get()) })
+	needs("Toggle", name.Peek(), "on signal", on)
+	k, icon := pixel.K(), pixel.Flag(o.Icon)
 	h, pad, top, sc := o.Size.metrics()
-	// The base turns before it learns it is off.
-	v := *on
-	shell, base, st := pixel.Shell(c, func() ui.Element {
-		return ui.ToggleBase(c, &v).Label(label(o.Label, text)).Disabled(o.Disabled)
+	lead := ui.NewMemo(func() int {
+		art := icon.Get()
+		switch {
+		case art == nil:
+			return 0
+		case read.Get() != "":
+			return art.W + 3
+		}
+		return art.W
 	})
-	changed := v != *on && !base.IsDisabled()
-	if changed {
-		*on = v
-	}
-	lead := 0
-	if o.Icon != nil {
-		lead = o.Icon.W
-		if text != "" {
-			lead += 3
+	el := pixel.Shell(ui.ToggleBase(on).Label(name))
+	el.Style(style.Width(func() float32 { return k.D(pixel.Measure(read.Get())*sc + lead.Get() + 2*pad) }), style.Height(k.D(h)))
+	el.OnChange(func() { slog.Debug("8bit: toggle", "label", name.Peek(), "on", on.Peek()) })
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		st := g.State(el)
+		ink, dy := face(g, Normal, st, on.Peek())
+		if art := icon.Peek(); art != nil {
+			g.Sprite(pad, (h-art.H)/2+dy, art, 0, ink, 1)
 		}
-	}
-	shell.Size(k.D(pixel.Measure(text)*sc+lead+2*pad), k.D(h)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		ink, dy := face(g, Normal, st, *on)
-		if o.Icon != nil {
-			g.Sprite(pad, (h-o.Icon.H)/2+dy, o.Icon, 0, ink, 1)
-		}
-		g.Text(pad+lead, top+dy, text, ink, sc)
+		g.Text(pad+lead.Peek(), top+dy, read.Peek(), ink, sc)
 		g.Finish(st)
+	}, func() {
+		on.Get()
+		icon.Get()
+		lead.Get()
+		read.Get()
 	})
-	res := ToggleResult{Element: shell, Changed: changed}
-	if res.Changed {
-		slog.Debug("8bit: toggle", "label", label(o.Label, text), "on", *on)
-	}
-	return res
+	return el
 }
