@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -17,76 +18,95 @@ type CPU struct {
 
 type RegisterViewOptions struct{}
 
-type regKey struct{}
-
-// seen is the CPU last shown and bits it flipped.
-type seen struct {
-	cpu, flipped CPU
-}
-
 const flags = "NV-BDIZC"
 
+// register is one named row's value.
+type register struct {
+	name string
+	wide bool
+	of   func(CPU) uint16
+}
+
+var registers = []register{
+	{"A", false, func(c CPU) uint16 { return uint16(c.A) }},
+	{"X", false, func(c CPU) uint16 { return uint16(c.X) }},
+	{"Y", false, func(c CPU) uint16 { return uint16(c.Y) }},
+	{"SP", false, func(c CPU) uint16 { return uint16(c.SP) }},
+	{"PC", true, func(c CPU) uint16 { return c.PC }},
+}
+
 // RegisterView shows registers and flags; the last change lights.
-func RegisterView(c *ui.Context, text string, cpu CPU, o RegisterViewOptions) ui.Element {
-	k := pixel.K(c)
-	col := ui.Column(c).Gap(k.D(1)).Role(ui.RoleGroup).Label(text)
-	sn := ui.Local(col, regKey{}, func() seen { return seen{cpu: cpu} })
-	if cpu != sn.cpu {
-		was := sn.cpu
-		sn.cpu, sn.flipped = cpu, CPU{A: was.A ^ cpu.A, X: was.X ^ cpu.X, Y: was.Y ^ cpu.Y, SP: was.SP ^ cpu.SP, P: was.P ^ cpu.P, PC: was.PC ^ cpu.PC}
+func RegisterView(text string, cpu func() CPU, o RegisterViewOptions) ui.Element {
+	need("RegisterView", text, "cpu", cpu)
+	k, now := pixel.K(), ui.NewMemo(cpu)
+	last, flipped := now.Peek(), ui.NewSignal(CPU{})
+	ui.Watch(now.Get, func(c, _ CPU) {
+		if c != last {
+			flipped.Set(CPU{A: last.A ^ c.A, X: last.X ^ c.X, Y: last.Y ^ c.Y, SP: last.SP ^ c.SP, P: last.P ^ c.P, PC: last.PC ^ c.PC})
+			last = c
+		}
+	})
+	reads := func() {
+		now.Get()
+		flipped.Get()
 	}
-	fl := sn.flipped
+	col := ui.Column().Style(style.Gap(k.D(1))).Role(ui.RoleGroup).Label(text)
 	return col.Children(func() {
-		for _, r := range []struct {
-			name      string
-			v, change uint16
-			wide      bool
-		}{
-			{"A", uint16(cpu.A), uint16(fl.A), false}, {"X", uint16(cpu.X), uint16(fl.X), false}, {"Y", uint16(cpu.Y), uint16(fl.Y), false},
-			{"SP", uint16(cpu.SP), uint16(fl.SP), false}, {"PC", cpu.PC, fl.PC, true},
-		} {
+		for _, r := range registers {
 			digits := 2
 			if r.wide {
 				digits = 4
 			}
-			hexed := fmt.Sprintf("$%0*X", digits, r.v)
-			ui.Box(c).Size(k.D(120), k.D(pixel.LineHeight)).Role(ui.RoleText).Label(r.name + " " + hexed).Draw(func(p *ui.Painter, rc ui.Rect) {
-				g := k.Canvas(p, rc)
+			hexed := func(c CPU) string { return fmt.Sprintf("$%0*X", digits, r.of(c)) }
+			el := ui.Box().Style(style.Size(k.D(120), style.Length(k.D(pixel.LineHeight)))).Role(ui.RoleText).
+				Label(func() string { return r.name + " " + hexed(now.Get()) })
+			pixel.Paint(k, el, func(g pixel.Canvas) {
+				c, fl := now.Peek(), flipped.Peek()
 				g.Micro(0, 4, r.name, pixel.Faint, 1)
 				ink := pixel.Ink
-				if r.change != 0 {
+				if r.of(fl) != 0 {
 					ink = pixel.Accent
 				}
-				g.Text(12, 0, hexed, ink, 1)
+				g.Text(12, 0, hexed(c), ink, 1)
 				if !r.wide {
-					bits(g, 52, uint8(r.v), uint8(r.change))
+					bits(g, 52, uint8(r.of(c)), uint8(r.of(fl)))
 				}
-			})
+			}, reads)
 		}
-		set := []string{}
-		for i := range 8 {
-			if cpu.P&(0x80>>i) != 0 && flags[i] != '-' {
-				set = append(set, string(flags[i]))
-			}
-		}
-		ui.Box(c).Size(k.D(8*9), k.D(14)).Role(ui.RoleText).Label(fmt.Sprintf("P $%02X", cpu.P)).Description(strings.Join(set, " ")).Draw(func(p *ui.Painter, rc ui.Rect) {
-			g := k.Canvas(p, rc)
-			for i := range 8 {
-				x, on, flip := i*9, cpu.P&(0x80>>i) != 0, fl.P&(0x80>>i) != 0
-				fill, ink := pixel.Well, pixel.Faint
-				if on {
-					fill, ink = pixel.Good, pixel.AccentInk
-				}
-				edge := pixel.Shade
-				if flip {
-					edge = pixel.Accent
-				}
-				g.Rect(x, 0, 8, 14, edge)
-				g.Rect(x+1, 1, 6, 12, fill)
-				g.Micro(x+3-1, 5, string(flags[i]), ink, 1)
-			}
-		})
+		flagRow(k, now, flipped, reads)
 	})
+}
+
+// flagRow boxes the P bits; set ones fill, flipped ring.
+func flagRow(k pixel.Kit, now *ui.Memo[CPU], flipped *ui.Signal[CPU], reads func()) {
+	el := ui.Box().Style(style.Size(k.D(8*9), style.Length(k.D(14)))).Role(ui.RoleText).
+		Label(func() string { return fmt.Sprintf("P $%02X", now.Get().P) }).
+		Description(func() string {
+			set := []string{}
+			for i := range 8 {
+				if now.Get().P&(0x80>>i) != 0 && flags[i] != '-' {
+					set = append(set, string(flags[i]))
+				}
+			}
+			return strings.Join(set, " ")
+		})
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		p, fl := now.Peek().P, flipped.Peek().P
+		for i := range 8 {
+			x, on, flip := i*9, p&(0x80>>i) != 0, fl&(0x80>>i) != 0
+			fill, ink := pixel.Well, pixel.Faint
+			if on {
+				fill, ink = pixel.Good, pixel.AccentInk
+			}
+			edge := pixel.Shade
+			if flip {
+				edge = pixel.Accent
+			}
+			g.Rect(x, 0, 8, 14, edge)
+			g.Rect(x+1, 1, 6, 12, fill)
+			g.Micro(x+3-1, 5, string(flags[i]), ink, 1)
+		}
+	}, reads)
 }
 
 // bits draws v's eight bits; flipped ones light.

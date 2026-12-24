@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -37,8 +38,8 @@ var pad = []struct {
 type ControllerMapOptions struct{}
 
 // ControllerMap draws a pad; labels say what each button does.
-func ControllerMap(c *ui.Context, text string, labels map[PadButton]string, o ControllerMapOptions) ui.Element {
-	k := pixel.K(c)
+func ControllerMap(text string, labels map[PadButton]string, o ControllerMapOptions) ui.Element {
+	k := pixel.K()
 	var said []string
 	for b := DPad; b <= Select; b++ {
 		if l, ok := labels[b]; ok {
@@ -52,8 +53,8 @@ func ControllerMap(c *ui.Context, text string, labels map[PadButton]string, o Co
 	}
 	// The pad sits mid-picture; labels stand out at the sides.
 	const ox, w, h = 70, 310, 96
-	return ui.Box(c).Size(k.D(w), k.D(h)).Role(ui.RoleImage).Label(text).Description(strings.Join(said, ", ")).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := ui.Box().Style(style.Width(k.D(w)), style.Height(k.D(h))).Role(ui.RoleImage).Label(text).Description(strings.Join(said, ", "))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
 		for _, x := range []int{40, 120} {
 			g.Rect(ox+x-15, 13, 30, 6, pixel.Shade)
 			g.Disc(ox+x, 45, 27, pixel.Edge)
@@ -86,5 +87,6 @@ func ControllerMap(c *ui.Context, text string, labels map[PadButton]string, o Co
 		for _, b := range []PadButton{Start, Select} {
 			g.Rect(ox+pad[b].x-4, pad[b].y-1, 8, 3, pixel.Shade)
 		}
-	})
+	}, nil)
+	return el
 }

@@ -6,46 +6,53 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type GlyphMapOptions struct {
-	Disabled bool
-}
-
-type GlyphMapResult struct {
-	Element ui.Element
-	Changed bool
-}
-
 // GlyphMap pages code points by 128; the chosen shows large.
-func GlyphMap(c *ui.Context, text string, at *rune, o GlyphMapOptions) GlyphMapResult {
-	k := pixel.K(c)
-	if *at < 0 || *at > unicode.MaxRune {
-		panic(fmt.Sprintf("code: GlyphMap at %U", *at))
-	}
-	old := *at
-	var res GlyphMapResult
-	res.Element = ui.Row(c).Gap(k.D(8)).AlignItems(ui.Start).Children(func() {
-		page := *at &^ 127
-		cur := int(*at - page)
-		shell, base, st, _ := pixel.Pad(c, text, 16, 128, 14, 14, &cur, o.Disabled)
-		*at = page + rune(cur)
-		// PageUp and PageDown turn a page, keeping the column.
-		if !base.IsDisabled() {
-			if pixel.Shortcut(base, 0, ui.KeyPageUp) && *at >= 128 {
-				*at -= 128
-			}
-			if pixel.Shortcut(base, 0, ui.KeyPageDown) && *at+128 <= unicode.MaxRune {
-				*at += 128
-			}
+func GlyphMap(text string, at *ui.Signal[rune]) ui.Element {
+	need("GlyphMap", text, "at signal", at)
+	k := pixel.K()
+	chosen := ui.NewMemo(func() rune {
+		r := at.Get()
+		if r < 0 || r > unicode.MaxRune {
+			panic(fmt.Sprintf("code: GlyphMap at %U", r))
 		}
-		base.Description(name(*at))
-		shown := *at
-		shell.Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+		return r
+	})
+	cur := ui.NewSignal(int(chosen.Peek() &^ -128))
+	ui.Watch(chosen.Get, func(r, _ rune) { cur.Set(int(r & 127)) })
+	root := ui.Row().Style(style.Gap(k.D(8)), style.Align(style.Start))
+	edit := func(r rune) {
+		if r == at.Peek() {
+			return
+		}
+		at.Set(r)
+		slog.Debug("8bit: glyph map", "label", text, "at", fmt.Sprintf("%U", r))
+		root.SetChanged()
+	}
+	return root.Children(func() {
+		el := pixel.Pad(text, pixel.Fixed(pixel.Cells{Cols: 16, N: 128, W: 14, H: 14}), cur, nil)
+		el.OnChange(func() { edit(at.Peek()&^127 + rune(cur.Peek())) })
+		// PageUp and PageDown turn a page, keeping the column.
+		el.OnKey(func(ev ui.KeyEvent) bool {
+			if ev.Mods != 0 || ev.Key != ui.KeyPageUp && ev.Key != ui.KeyPageDown {
+				return false
+			}
+			switch r := at.Peek(); {
+			case ev.Key == ui.KeyPageUp && r >= 128:
+				edit(r - 128)
+			case ev.Key == ui.KeyPageDown && r+128 <= unicode.MaxRune:
+				edit(r + 128)
+			}
+			return true
+		})
+		el.Description(func() string { return name(chosen.Get()) })
+		pixel.Paint(k, el, func(g pixel.Canvas) {
+			shown := chosen.Peek()
 			first := shown &^ 127
 			for i := range 128 {
 				x, y, r := i%16*14, i/16*14, first+rune(i)
@@ -61,31 +68,34 @@ func GlyphMap(c *ui.Context, text string, at *rune, o GlyphMapOptions) GlyphMapR
 					g.Dot(x+7, y+7, pixel.Faint)
 				}
 			}
-			g.Finish(st)
-		})
-		ui.Column(c).Gap(k.D(3)).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(k.D(48), k.D(48)).Role(ui.RoleImage).Label(name(shown)).Draw(func(p *ui.Painter, r ui.Rect) {
-				g := k.Canvas(p, r)
-				g.Frame(0, 0, 48, 48, pixel.Sunken, pixel.Well)
-				if drawn(shown) {
-					s := string(shown)
-					g.Text(24-pixel.Measure(s)*3/2, 6, s, pixel.Ink, 3)
-				}
-			})
-			code := fmt.Sprintf("U+%04X", shown)
+			g.Finish(g.State(el))
+		}, func() { chosen.Get() })
+		large(k, chosen)
+	})
+}
+
+// large is the chosen glyph, tripled, over its number.
+func large(k pixel.Kit, chosen *ui.Memo[rune]) {
+	ui.Column().Style(style.Gap(k.D(3)), style.Align(style.Center)).Children(func() {
+		big := ui.Box().Style(style.Size(k.D(48), style.Length(k.D(48)))).Role(ui.RoleImage).Label(func() string { return name(chosen.Get()) })
+		pixel.Paint(k, big, func(g pixel.Canvas) {
+			g.Frame(0, 0, 48, 48, pixel.Sunken, pixel.Well)
+			if r := chosen.Peek(); drawn(r) {
+				s := string(r)
+				g.Text(24-pixel.Measure(s)*3/2, 6, s, pixel.Ink, 3)
+			}
+		}, func() { chosen.Get() })
+		number := func() string { return fmt.Sprintf("U+%04X", chosen.Get()) }
+		el := ui.Box().Style(style.Width(func() float32 { return k.D(pixel.MicroWidth(number())) }), style.Height(k.D(5)))
+		pixel.Paint(k, el, func(g pixel.Canvas) {
+			r := chosen.Peek()
 			slot := pixel.Ink
-			if !pixel.Has(shown) {
+			if !pixel.Has(r) {
 				slot = pixel.Bad
 			}
-			ui.Box(c).Size(k.D(pixel.MicroWidth(code)), k.D(5)).Draw(func(p *ui.Painter, r ui.Rect) {
-				k.Canvas(p, r).Micro(0, 0, code, slot, 1)
-			})
-		})
+			g.Micro(0, 0, fmt.Sprintf("U+%04X", r), slot, 1)
+		}, func() { chosen.Get() })
 	})
-	if res.Changed = *at != old; res.Changed {
-		slog.Debug("8bit: glyph map", "label", text, "at", fmt.Sprintf("%U", *at))
-	}
-	return res
 }
 
 // drawn is a graphic rune the font holds.

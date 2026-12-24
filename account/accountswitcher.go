@@ -4,49 +4,46 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/display"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type AccountSwitcherOptions struct {
-	Disabled bool
-}
-
-type AccountSwitcherResult struct {
-	Element ui.Element
-	Changed bool
-}
-
 // AccountSwitcher shows slots P1 to P4; empty names are free.
-func AccountSwitcher(c *ui.Context, text string, names [4]string, current *int, o AccountSwitcherOptions) AccountSwitcherResult {
-	k := pixel.K(c)
-	choice("AccountSwitcher", current, len(names))
-	var res AccountSwitcherResult
-	res.Element = ui.Row(c).Gap(k.D(4)).FocusGroup(ui.Horizontal).Role(ui.RoleRadioGroup).Label(text).Children(func() {
+func AccountSwitcher(text string, names [4]string, current *ui.Signal[int]) ui.Element {
+	need("AccountSwitcher", text, "current signal", current)
+	k := pixel.K()
+	watchChoice("AccountSwitcher", func() (int, int) { return current.Get(), len(names) })
+	root := ui.Row().Style(style.Gap(k.D(4))).FocusGroup(ui.Horizontal).Role(ui.RoleRadioGroup).Label(text)
+	root.Children(func() {
 		for i, n := range names {
 			say := n
 			if n == "" {
 				say = k.Msg("free_slot")
 			}
 			tag := fmt.Sprintf("P%d", i+1)
-			label := tag + ", " + say
-			if i == *current {
-				label += ", " + k.Msg("in_use")
+			label := func() string {
+				if i == current.Get() {
+					return tag + ", " + say + ", " + k.Msg("in_use")
+				}
+				return tag + ", " + say
 			}
-			// The shell draws the card; the base stays bare.
-			shell, base, st := pixel.Shell(c, func() ui.Element {
-				return ui.ButtonBase(c).Role(ui.RoleRadio).Label(label).Disabled(o.Disabled)
+			card := pixel.Shell(ui.ButtonBase().Role(ui.RoleRadio).Label(label))
+			card.Style(style.Width(k.D(64)), style.Height(k.D(62)))
+			card.OnClick(func() {
+				if current.Peek() == i {
+					return
+				}
+				current.Set(i)
+				slog.Debug("8bit: account switcher", "label", text, "slot", i+1)
+				root.SetChanged()
 			})
-			if base.Clicked() && *current != i {
-				*current, res.Changed = i, true
-			}
-			on, color := i == *current, players[i]
-			shell.Size(k.D(64), k.D(62)).Draw(func(p *ui.Painter, r ui.Rect) {
-				g := k.Canvas(p, r)
+			color := players[i]
+			pixel.Paint(k, card, func(g pixel.Canvas) {
 				edge := pixel.Shade
-				if on {
+				if current.Peek() == i {
 					edge = color
 				}
 				g.Frame(0, 0, 64, 62, pixel.Raised, pixel.Face)
@@ -61,12 +58,9 @@ func AccountSwitcher(c *ui.Context, text string, names [4]string, current *int, 
 				}
 				name := pixel.Wrap(say, 60, 1)[0]
 				g.Text(32-pixel.Measure(name)/2, 47, name, pixel.Ink, 1)
-				g.Finish(st)
-			})
+				g.Finish(g.State(card))
+			}, func() { current.Get() })
 		}
 	})
-	if res.Changed {
-		slog.Debug("8bit: account switcher", "label", text, "slot", *current+1)
-	}
-	return res
+	return root
 }

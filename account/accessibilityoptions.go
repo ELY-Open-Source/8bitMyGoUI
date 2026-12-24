@@ -3,7 +3,9 @@ package account
 import (
 	"fmt"
 	"log/slog"
+	"strconv"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
@@ -17,35 +19,41 @@ type Access struct {
 	Dot    int
 }
 
-type AccessibilityOptionsOptions struct {
-	Disabled bool
-}
-
-type AccessibilityOptionsResult struct {
-	Element ui.Element
-	Changed bool
-}
-
 // AccessibilityOptions sets Reduce Motion and the dot size, 1–4.
-func AccessibilityOptions(c *ui.Context, text string, a *Access, o AccessibilityOptionsOptions) AccessibilityOptionsResult {
-	k := pixel.K(c)
-	if a.Dot < 1 || a.Dot > 4 {
-		panic(fmt.Sprintf("account: AccessibilityOptions dot %d outside 1–4", a.Dot))
-	}
-	var res AccessibilityOptionsResult
-	res.Element = ui.Column(c).Gap(k.D(6)).Role(ui.RoleGroup).Label(text).Children(func() {
-		reduce := input.Switch(c, k.Msg("reduce_motion"), &a.Reduce, input.SwitchOptions{Disabled: o.Disabled}).Changed
-		dot, sized := a.Dot-1, false
-		ui.Row(c).Gap(k.D(6)).AlignItems(ui.Center).Children(func() {
-			mark(c, k, k.Msg("dot_size"), pixel.Ink, 0)
-			if input.Segmented(c, k.Msg("dot_size"), []string{"1", "2", "3", "4"}, &dot, input.SegmentedOptions{Disabled: o.Disabled}).Changed {
-				a.Dot, sized = dot+1, true
-			}
-		})
-		res.Changed = reduce || sized
+func AccessibilityOptions(text string, a *ui.Signal[Access]) ui.Element {
+	need("AccessibilityOptions", text, "access signal", a)
+	k := pixel.K()
+	reduce, dot := ui.NewSignal(false), ui.NewSignal("")
+	ui.Watch(a.Get, func(v, _ Access) {
+		if v.Dot < 1 || v.Dot > 4 {
+			panic(fmt.Sprintf("account: AccessibilityOptions dot %d outside 1–4", v.Dot))
+		}
+		reduce.Set(v.Reduce)
+		dot.Set(strconv.Itoa(v.Dot))
 	})
-	if res.Changed {
-		slog.Debug("8bit: accessibility options", "label", text, "reduce", a.Reduce, "dot", a.Dot)
+	root := ui.Column().Style(style.Gap(k.D(6))).Role(ui.RoleGroup).Label(text)
+	edit := func(set func(v *Access)) {
+		v := a.Peek()
+		set(&v)
+		if v == a.Peek() {
+			return
+		}
+		a.Set(v)
+		slog.Debug("8bit: accessibility options", "label", text, "reduce", v.Reduce, "dot", v.Dot)
+		root.SetChanged()
 	}
-	return res
+	root.Children(func() {
+		sw := input.Switch(k.Msg("reduce_motion"), reduce, input.SwitchOptions{})
+		sw.OnChange(func() { edit(func(v *Access) { v.Reduce = reduce.Peek() }) })
+		ui.Row().Style(style.Gap(k.D(6)), style.Align(style.Center)).Children(func() {
+			mark(k, k.Msg("dot_size"), pixel.Ink, 0)
+			sizes := []input.Option{{ID: "1", Label: "1"}, {ID: "2", Label: "2"}, {ID: "3", Label: "3"}, {ID: "4", Label: "4"}}
+			input.Segmented(k.Msg("dot_size"), sizes, dot).OnChange(func() {
+				// The IDs are the digits above.
+				n := int(dot.Peek()[0] - '0')
+				edit(func(v *Access) { v.Dot = n })
+			})
+		})
+	})
+	return root
 }

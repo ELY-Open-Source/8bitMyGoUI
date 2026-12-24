@@ -3,6 +3,7 @@ package code
 import (
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
@@ -11,26 +12,30 @@ import (
 
 type CrashScreenOptions struct {
 	// Width is in dots; zero means 260.
-	Width    int
-	Disabled bool
-}
-
-type CrashScreenResult struct {
-	Element  ui.Element
-	Continue bool
+	Width int
+	// OnContinue hears CONTINUE.
+	OnContinue func()
 }
 
 // CrashScreen frames an error and its stack; CONTINUE goes on.
-func CrashScreen(c *ui.Context, err string, stack []string, o CrashScreenOptions) CrashScreenResult {
-	k := pixel.K(c)
-	if err == "" {
-		panic("code: CrashScreen needs an error")
-	}
-	body, ink, dim := dark(k)
-	var res CrashScreenResult
-	res.Element = ui.Column(c).Width(k.D(pixel.Or("CrashScreen Width", o.Width, 260))).Padding(k.D(8)).Gap(k.D(4)).
-		Role(ui.RoleGroup).Label(k.Msg("game_over")).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+func CrashScreen[E ui.StringValue, S ui.ListValue[string]](err E, stack S, o CrashScreenOptions) ui.Element {
+	need("CrashScreen", "", "error", err)
+	need("CrashScreen", "", "stack", stack)
+	k, read, frames := pixel.K(), pixel.Str(err), list[string](stack)
+	said := ui.NewMemo(func() string {
+		s := read.Get()
+		if s == "" {
+			panic("code: CrashScreen needs an error")
+		}
+		return s
+	})
+	said.Peek()
+	ink := func(p *pixel.Palette) pixel.Slot { _, ink, _ := dark(p); return ink }
+	dim := func(p *pixel.Palette) pixel.Slot { _, _, dim := dark(p); return dim }
+	root := ui.Column().Style(style.Width(k.D(pixel.Or("CrashScreen Width", o.Width, 260))), style.Padding(k.D(8)), style.Gap(k.D(4))).
+		Role(ui.RoleGroup).Label(k.Msg("game_over"))
+	pixel.Paint(k, root, func(g pixel.Canvas) {
+		body, _, _ := dark(k.Palette().Peek())
 		g.Rect(0, 0, g.W, g.H, body)
 		// The red frame blinks each second, as the guru's did.
 		if g.Step(4)%4 < 2 {
@@ -39,18 +44,22 @@ func CrashScreen(c *ui.Context, err string, stack []string, o CrashScreenOptions
 			g.Rect(0, 0, 3, g.H, pixel.Bad)
 			g.Rect(g.W-3, 0, 3, g.H, pixel.Bad)
 		}
-	}).Children(func() {
-		pixel.Text(c, k.Msg("game_over"), pixel.TextOptions{Slot: pixel.Bad})
-		pixel.Text(c, err, pixel.TextOptions{Slot: ink, Wrap: true})
-		for _, f := range stack {
-			pixel.Text(c, "  "+f, pixel.TextOptions{Slot: dim, MaxLines: 1})
-		}
-		ui.Row(c).Padding(k.D(4), 0, 0, 0).Children(func() {
-			res.Continue = input.Button(c, k.Msg("continue"), input.ButtonOptions{Variant: input.Primary, Disabled: o.Disabled}).Clicked
+	}, func() { said.Get() })
+	return root.Children(func() {
+		pixel.Text(k.Msg("game_over"), pixel.TextOptions{Slot: pixel.Bad})
+		pixel.Text(said, pixel.TextOptions{Pick: ink, Wrap: true})
+		pixel.Dynamic(func() {
+			for _, f := range frames() {
+				pixel.Text("  "+f, pixel.TextOptions{Pick: dim, MaxLines: 1})
+			}
+		})
+		ui.Row().Style(style.Padding(k.D(4), 0, 0, 0)).Children(func() {
+			input.Button(k.Msg("continue"), func() {
+				slog.Debug("8bit: crash screen continue", "error", said.Peek())
+				if o.OnContinue != nil {
+					o.OnContinue()
+				}
+			}, input.ButtonOptions{Variant: pixel.Fixed(input.Primary)})
 		})
 	})
-	if res.Continue {
-		slog.Debug("8bit: crash screen continue", "error", err)
-	}
-	return res
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
@@ -15,37 +16,46 @@ type Mix struct {
 	BGM, SE, Voice float64
 }
 
-type VolumeMixerOptions struct {
-	Disabled bool
-}
-
-type VolumeMixerResult struct {
-	Element ui.Element
-	Changed bool
-}
-
 // VolumeMixer sets BGM, SE and VOICE on faders.
-func VolumeMixer(c *ui.Context, text string, mix *Mix, o VolumeMixerOptions) VolumeMixerResult {
-	k := pixel.K(c)
-	var res VolumeMixerResult
-	res.Element = ui.Row(c).Gap(k.D(10)).Role(ui.RoleGroup).Label(text).Children(func() {
+func VolumeMixer(text string, mix *ui.Signal[Mix]) ui.Element {
+	need("VolumeMixer", text, "mix signal", mix)
+	k := pixel.K()
+	root := ui.Row().Style(style.Gap(k.D(10))).Role(ui.RoleGroup).Label(text)
+	root.Children(func() {
 		for _, ch := range []struct {
 			key string
-			v   *float64
-		}{{"bgm", &mix.BGM}, {"se", &mix.SE}, {"voice", &mix.Voice}} {
-			if !(*ch.v >= 0 && *ch.v <= 1) {
-				panic(fmt.Sprintf("account: VolumeMixer %s at %v", ch.key, *ch.v))
-			}
-			ui.Column(c).Gap(k.D(2)).AlignItems(ui.Center).Children(func() {
-				name := k.Msg(ch.key)
-				if input.Fader(c, name, ch.v, input.FaderOptions{Height: 56, Disabled: o.Disabled}).Changed {
-					res.Changed = true
-					slog.Debug("8bit: volume mixer", "label", text, "channel", ch.key, "level", *ch.v)
+			at  func(m *Mix) *float64
+		}{
+			{"bgm", func(m *Mix) *float64 { return &m.BGM }},
+			{"se", func(m *Mix) *float64 { return &m.SE }},
+			{"voice", func(m *Mix) *float64 { return &m.Voice }},
+		} {
+			v := ui.NewSignal(0.0)
+			ui.Watch(func() float64 {
+				m := mix.Get()
+				return *ch.at(&m)
+			}, func(x, _ float64) {
+				if !(x >= 0 && x <= 1) {
+					panic(fmt.Sprintf("account: VolumeMixer %s at %v", ch.key, x))
 				}
-				mark(c, k, name, pixel.Faint, 0)
-				caption(c, k, fmt.Sprintf("%d%%", int(*ch.v*100+0.5)), pixel.Ink)
+				v.Set(x)
+			})
+			ui.Column().Style(style.Gap(k.D(2)), style.Align(style.Center)).Children(func() {
+				name := k.Msg(ch.key)
+				input.Fader(name, v, input.FaderOptions{Height: 56}).OnChange(func() {
+					m := mix.Peek()
+					*ch.at(&m) = v.Peek()
+					if m == mix.Peek() {
+						return
+					}
+					mix.Set(m)
+					slog.Debug("8bit: volume mixer", "label", text, "channel", ch.key, "level", v.Peek())
+					root.SetChanged()
+				})
+				mark(k, name, pixel.Faint, 0)
+				caption(k, ui.NewMemo(func() string { return fmt.Sprintf("%d%%", int(v.Get()*100+0.5)) }), pixel.Ink)
 			})
 		}
 	})
-	return res
+	return root
 }

@@ -7,16 +7,16 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/code"
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 func TestLogViewerFiltersByLevel(t *testing.T) {
-	wd := newWorld()
-	at := wd.clk.t
-	lines := []code.LogLine{{At: at, Level: code.Debug, Text: "d"}, {At: at, Level: code.Info, Text: "i"}, {At: at, Level: code.Error, Text: "e"}}
-	least, changed := code.Info, false
-	tt := view(600, 300, wd, func(c *ui.Context) {
-		changed = code.LogViewer(c, "Log", lines, &least, code.LogViewerOptions{}).Changed || changed
+	at := uitest.Start
+	lines := []code.LogLine{{ID: "d", At: at, Level: code.Debug, Text: "d"}, {ID: "i", At: at, Level: code.Info, Text: "i"}, {ID: "e", At: at, Level: code.Error, Text: "e"}}
+	least, changes := ui.NewSignal(code.Info), 0
+	tt := view(t, 600, 300, func() {
+		code.LogViewer("Log", lines, least, code.LogViewerOptions{}).OnChange(func() { changes++ })
 	})
 	if tt.HasText("10:30:00 DEBUG d") || !tt.HasText("10:30:00 INFO i") {
 		t.Fatalf("INFO and up shows %q", tt.Texts())
@@ -26,23 +26,25 @@ func TestLogViewerFiltersByLevel(t *testing.T) {
 		t.Fatal("an ERROR line is not Bad")
 	}
 	click(t, tt, "ERROR")
-	if least != code.Error || !changed || tt.HasText("10:30:00 INFO i") {
-		t.Fatalf("ERROR filter: least %v, changed %v, %q", least, changed, tt.Texts())
+	if least.Peek() != code.Error || changes != 1 || tt.HasText("10:30:00 INFO i") {
+		t.Fatalf("ERROR filter: least %v, changes %v, %q", least.Peek(), changes, tt.Texts())
+	}
+	uitest.Set(tt, least, code.Debug)
+	if !tt.HasText("10:30:00 DEBUG d") || changes != 1 {
+		t.Fatalf("an outside level shows %q", tt.Texts())
 	}
 	mustPanic(t, "a level past ERROR", func() {
-		view(600, 300, newWorld(), func(c *ui.Context) {
-			l := code.Level(4)
-			code.LogViewer(c, "Log", nil, &l, code.LogViewerOptions{})
+		view(t, 600, 300, func() {
+			code.LogViewer("Log", []code.LogLine(nil), ui.NewSignal(code.Level(4)), code.LogViewerOptions{})
 		})
 	})
 }
 
 func TestHexViewerWalksBytes(t *testing.T) {
-	wd := newWorld()
 	data := []byte("HELLO\x00WORLD\x00\x01\x02\x03\x04\xff\xfe\x00\x10")
-	cur, changed := 0, false
-	tt := view(600, 300, wd, func(c *ui.Context) {
-		changed = code.HexViewer(c, "Bytes", data, &cur, code.HexViewerOptions{}).Changed || changed
+	cur, changes := ui.NewSignal(0), 0
+	tt := view(t, 600, 300, func() {
+		code.HexViewer("Bytes", data, cur, code.HexViewerOptions{}).OnChange(func() { changes++ })
 	})
 	r := find(t, tt, "Bytes")
 	x, y, _, _ := dots(r)
@@ -55,27 +57,30 @@ func TestHexViewerWalksBytes(t *testing.T) {
 	tt.Key(0, ui.KeyHome)
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyDown)
-	if cur != 9 || !changed {
-		t.Fatalf("Right, Down: cursor %d, changed %v", cur, changed)
+	if cur.Peek() != 9 || changes == 0 {
+		t.Fatalf("Right, Down: cursor %d, changes %v", cur.Peek(), changes)
 	}
 	tt.Key(0, ui.KeyEnd)
-	if cur != len(data)-1 {
-		t.Fatalf("End: cursor %d", cur)
+	if cur.Peek() != len(data)-1 {
+		t.Fatalf("End: cursor %d", cur.Peek())
+	}
+	before := changes
+	uitest.Set(tt, cur, 1)
+	if at(tt.Image(), x+12+1, y+2) != pixel.Accent || changes != before {
+		t.Fatal("an outside cursor is not drawn, or counted as an edit")
 	}
 	for name, cols := range map[string]int{"3 a row": 3, "17 a row": 17} {
 		mustPanic(t, name, func() {
-			view(600, 300, newWorld(), func(c *ui.Context) {
-				n := 0
-				code.HexViewer(c, "B", data, &n, code.HexViewerOptions{Columns: cols})
+			view(t, 600, 300, func() {
+				code.HexViewer("B", data, ui.NewSignal(0), code.HexViewerOptions{Columns: cols})
 			})
 		})
 	}
 }
 
 func TestMemoryMapFillsByUse(t *testing.T) {
-	wd := newWorld()
-	tt := view(600, 300, wd, func(c *ui.Context) {
-		code.MemoryMap(c, "Memory", []code.Bank{{Name: "ROM0", Used: 15, Size: 16}, {Name: "ROM1", Used: 8, Size: 16}, {Name: "WRAM", Used: 3, Size: 16}, {Name: "OAM", Size: 16}}, code.MemoryMapOptions{})
+	tt := view(t, 600, 300, func() {
+		code.MemoryMap("Memory", []code.Bank{{ID: "0", Name: "ROM0", Used: 15, Size: 16}, {ID: "1", Name: "ROM1", Used: 8, Size: 16}, {ID: "2", Name: "WRAM", Used: 3, Size: 16}, {ID: "3", Name: "OAM", Size: 16}}, code.MemoryMapOptions{})
 	})
 	for i, tc := range []struct {
 		label string
@@ -88,42 +93,69 @@ func TestMemoryMapFillsByUse(t *testing.T) {
 	}
 	for name, b := range map[string]code.Bank{"overfull": {Name: "A", Used: 2, Size: 1}, "empty": {Name: "A"}, "hanzi": {Name: "内存", Size: 1}} {
 		mustPanic(t, name, func() {
-			view(600, 300, newWorld(), func(c *ui.Context) { code.MemoryMap(c, "M", []code.Bank{b}, code.MemoryMapOptions{}) })
+			view(t, 600, 300, func() { code.MemoryMap("M", []code.Bank{b}, code.MemoryMapOptions{}) })
 		})
 	}
 }
 
 func TestJSONTreeOpensAndRejectsBadJSON(t *testing.T) {
-	wd := newWorld()
-	sel, toggled := "", false
-	tt := view(600, 300, wd, func(c *ui.Context) {
-		toggled = code.JSONTree(c, "Doc", `{"a": {"b": 1}, "c": "x"}`, &sel, code.JSONTreeOptions{}).Toggled || toggled
+	sel, toggled, changes := ui.NewSignal(""), false, 0
+	doc := ui.NewSignal(`{"a": {"b": 1}, "c": "x"}`)
+	tt := view(t, 600, 300, func() {
+		code.JSONTree("Doc", doc, sel, code.JSONTreeOptions{OnToggle: func(string, bool) { toggled = true }}).OnChange(func() { changes++ })
 	})
 	r := find(t, tt, "Doc")
 	if r.H != 2*2*pixel.LineHeight {
 		t.Fatalf("closed, the tree is %v tall", r.H)
 	}
-	click(t, tt, "Doc")
+	tt.ClickAt(pt(r.X+r.W/2, r.Y+r.H/4))
 	tt.Key(0, ui.KeyHome)
 	tt.Key(0, ui.KeyUp)
 	tt.Key(0, ui.KeyRight)
 	if r := find(t, tt, "Doc"); !toggled || r.H != 3*2*pixel.LineHeight {
 		t.Fatalf("Right did not open a: toggled %v, %v tall", toggled, r.H)
 	}
+	if sel.Peek() != "0" || changes == 0 {
+		t.Fatalf("chosen %q after %d changes", sel.Peek(), changes)
+	}
+	before := changes
+	uitest.Set(tt, sel, "1")
+	x, y, _, _ := dots(find(t, tt, "Doc"))
+	if at(tt.Image(), x+1, y+2*pixel.LineHeight+1) != pixel.Accent || changes != before {
+		t.Fatal("an outside choice is not lit, or counted as an edit")
+	}
+	uitest.Set(tt, doc, `{"z": 1}`)
+	if r := find(t, tt, "Doc"); r.H != 2*pixel.LineHeight {
+		t.Fatalf("a new document is %v tall", r.H)
+	}
 	for name, doc := range map[string]string{"broken": `{"a": }`, "two values": `{} {}`, "a stray brace": `{}}`} {
-		mustPanic(t, name, func() {
-			view(600, 300, newWorld(), func(c *ui.Context) {
-				s := ""
-				code.JSONTree(c, "J", doc, &s, code.JSONTreeOptions{})
-			})
-		})
+		panics(t, name, func() { code.JSONTree("J", doc, ui.NewSignal(""), code.JSONTreeOptions{}) })
+	}
+}
+
+func TestVariablesChooseByID(t *testing.T) {
+	sel, changes := ui.NewSignal(""), 0
+	vars := ui.NewSignalFunc([]code.Var{{ID: "hp", Name: "HP", Type: "int", Value: "3"}}, nil)
+	tt := view(t, 600, 300, func() {
+		code.Variables("Locals", vars, sel, code.VariablesOptions{}).OnChange(func() { changes++ })
+	})
+	row := find(t, tt, "Locals")
+	tt.ClickAt(pt(row.X+row.W/2, row.Y+row.H/2))
+	if sel.Peek() != "hp" || changes != 1 {
+		t.Fatalf("chosen %q after %d changes", sel.Peek(), changes)
+	}
+	uitest.Set(tt, vars, []code.Var{{ID: "hp", Name: "HP", Type: "int", Value: "4"}, {ID: "mp", Name: "MP", Type: "int", Value: "1"}})
+	find(t, tt, "HP: int 4")
+	x, y, _, _ := dots(find(t, tt, "Locals"))
+	uitest.Set(tt, sel, "mp")
+	if at(tt.Image(), x+1, y+pixel.LineHeight+1) != pixel.Accent || changes != 1 {
+		t.Fatal("an outside choice is not lit, or counted as an edit")
 	}
 }
 
 func TestDiffViewSignsAndColors(t *testing.T) {
-	wd := newWorld()
-	tt := view(600, 300, wd, func(c *ui.Context) {
-		code.DiffView(c, "Diff", "a = 1\nb = 2", "a = 1\nb = 3\nc = 4", code.DiffViewOptions{})
+	tt := view(t, 600, 300, func() {
+		code.DiffView("Diff", "a = 1\nb = 2", "a = 1\nb = 3\nc = 4", code.DiffViewOptions{})
 	})
 	find(t, tt, "  a = 1")
 	for label, s := range map[string]pixel.Slot{"- b = 2": pixel.Bad, "+ b = 3": pixel.Good, "+ c = 4": pixel.Good} {
@@ -136,11 +168,9 @@ func TestDiffViewSignsAndColors(t *testing.T) {
 
 func TestCrashScreenBlinksAndContinues(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
-		wd := newWorld()
-		wd.reduce = reduce
 		cont := false
-		tt := view(600, 300, wd, func(c *ui.Context) {
-			cont = code.CrashScreen(c, "panic: oops", []string{"main.main()"}, code.CrashScreenOptions{}).Continue || cont
+		tt := uitest.Open(t, 600, 300, uitest.Options{Reduce: reduce}, func() {
+			code.CrashScreen("panic: oops", []string{"main.main()"}, code.CrashScreenOptions{OnContinue: func() { cont = true }})
 		})
 		find(t, tt, "panic: oops")
 		find(t, tt, "  main.main()")
@@ -150,7 +180,7 @@ func TestCrashScreenBlinksAndContinues(t *testing.T) {
 		if corner() != pixel.Bad {
 			t.Fatal("the frame is not lit at first")
 		}
-		later(tt, wd, time.Second/2+time.Millisecond)
+		tt.Advance(time.Second/2 + time.Millisecond)
 		if lit := corner() == pixel.Bad; lit != reduce {
 			t.Fatalf("reduce %v: lit %v half a second on", reduce, lit)
 		}
@@ -160,17 +190,16 @@ func TestCrashScreenBlinksAndContinues(t *testing.T) {
 		}
 	}
 	mustPanic(t, "no error", func() {
-		view(600, 300, newWorld(), func(c *ui.Context) { code.CrashScreen(c, "", nil, code.CrashScreenOptions{}) })
+		view(t, 600, 300, func() { code.CrashScreen("", []string(nil), code.CrashScreenOptions{}) })
 	})
 }
 
 func TestFPSMeterKeepsTheNewestAndColorsByTime(t *testing.T) {
-	wd := newWorld()
 	ms := time.Millisecond
 	// Twenty dots hold eight bars: the first two scroll off.
 	frames := []time.Duration{20 * ms, 20 * ms, 40 * ms, 10 * ms, 10 * ms, 10 * ms, 10 * ms, 10 * ms, 10 * ms, 20 * ms}
-	tt := view(600, 300, wd, func(c *ui.Context) {
-		code.FPSMeter(c, "Frames", frames, code.FPSMeterOptions{Width: 20, Height: 30})
+	tt := view(t, 600, 300, func() {
+		code.FPSMeter("Frames", frames, code.FPSMeterOptions{Width: 20, Height: 30})
 	})
 	x, y, _, _ := dots(find(t, tt, "Frames"))
 	bar := func(i int) pixel.Slot { return at(tt.Image(), x+2+2*i, y+8+30-3) }
@@ -178,18 +207,17 @@ func TestFPSMeterKeepsTheNewestAndColorsByTime(t *testing.T) {
 		t.Fatalf("bars %v %v %v", bar(0), bar(1), bar(7))
 	}
 	mustPanic(t, "a negative frame", func() {
-		view(600, 300, newWorld(), func(c *ui.Context) {
-			code.FPSMeter(c, "F", []time.Duration{-1}, code.FPSMeterOptions{})
+		view(t, 600, 300, func() {
+			code.FPSMeter("F", []time.Duration{-1}, code.FPSMeterOptions{})
 		})
 	})
 }
 
 func TestProfilerBarsPlaceSpansByTime(t *testing.T) {
-	wd := newWorld()
 	ms := time.Millisecond
 	root := code.Span{Name: "frame", Length: 10 * ms, Children: []code.Span{{Name: "a", Length: 5 * ms}, {Name: "b", Start: 5 * ms, Length: 5 * ms, Children: []code.Span{{Name: "c", Start: 5 * ms, Length: ms}}}}}
-	tt := view(600, 300, wd, func(c *ui.Context) {
-		code.ProfilerBars(c, "Frame", root, code.ProfilerBarsOptions{Width: 100})
+	tt := view(t, 600, 300, func() {
+		code.ProfilerBars("Frame", func() code.Span { return root }, code.ProfilerBarsOptions{Width: 100})
 	})
 	x, y, _, h := dots(find(t, tt, "Frame"))
 	img := tt.Image()
@@ -199,8 +227,10 @@ func TestProfilerBarsPlaceSpansByTime(t *testing.T) {
 		t.Fatal("bars are not where their spans are")
 	}
 	mustPanic(t, "a child past its parent", func() {
-		view(600, 300, newWorld(), func(c *ui.Context) {
-			code.ProfilerBars(c, "F", code.Span{Length: ms, Children: []code.Span{{Start: ms / 2, Length: ms}}}, code.ProfilerBarsOptions{})
+		view(t, 600, 300, func() {
+			code.ProfilerBars("F", func() code.Span {
+				return code.Span{Length: ms, Children: []code.Span{{Start: ms / 2, Length: ms}}}
+			}, code.ProfilerBarsOptions{})
 		})
 	})
 }

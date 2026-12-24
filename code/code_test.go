@@ -8,57 +8,26 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/code"
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type clock struct{ t time.Time }
-
-func (c *clock) now() time.Time { return c.t }
-
-// world is the settings a test view runs under.
-type world struct {
-	clk           *clock
-	reduce, inert bool
-}
-
-func newWorld() *world {
-	return &world{clk: &clock{time.Date(2026, 9, 2, 10, 30, 0, 0, time.UTC)}}
-}
-
-// view builds on a fake clock, two pixels a dot.
-func view(w, h int, wd *world, build func(c *ui.Context)) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Now: wd.clk.now, Inert: wd.inert})
-		build(c)
-	}, w, h)
-	if wd.reduce {
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-		tt.Frame()
-	}
-	return tt
-}
-
-// later moves the clock on and builds a frame.
-func later(tt *ui.Tester, wd *world, d time.Duration) {
-	wd.clk.t = wd.clk.t.Add(d)
-	tt.Frame()
-}
-
-func click(t *testing.T, tt *ui.Tester, label string) {
+func view(t *testing.T, w, h float32, build func()) *uitest.Window {
 	t.Helper()
-	if err := tt.Click(label); err != nil {
-		t.Fatalf("%v in %q", err, tt.Texts())
-	}
+	return uitest.Open(t, w, h, uitest.Options{}, build)
 }
 
-func find(t *testing.T, tt *ui.Tester, label string) ui.Rect {
+func click(t *testing.T, tt *uitest.Window, label string) {
 	t.Helper()
-	r, ok := tt.Find(label)
-	if !ok {
-		t.Fatalf("no %q in %q", label, tt.Texts())
-	}
-	return r
+	tt.Click(label)
 }
+
+func find(t *testing.T, tt *uitest.Window, label string) ui.Rect {
+	t.Helper()
+	return tt.Find(label)
+}
+
+func pt(x, y float32) ui.Point { return ui.Point{X: x, Y: y} }
 
 // none is a color outside the palette.
 const none pixel.Slot = 255
@@ -102,11 +71,17 @@ func mustPanic(t *testing.T, name string, fn func()) {
 	fn()
 }
 
+// panics builds a view that must refuse.
+func panics(t *testing.T, name string, build func()) {
+	t.Helper()
+	mustPanic(t, name, func() { view(t, 600, 300, build) })
+}
+
 func TestCodeBlockNumbersColorsAndCopies(t *testing.T) {
-	wd := newWorld()
 	copied := false
-	tt := view(500, 300, wd, func(c *ui.Context) {
-		copied = code.CodeBlock(c, "main.go", "package main\n\nfunc main() {\n\tprintln(1)\n}\n", code.CodeBlockOptions{}).Copied || copied
+	src := ui.NewSignal("package main\n\nfunc main() {\n\tprintln(1)\n}\n")
+	tt := view(t, 500, 300, func() {
+		code.CodeBlock("main.go", src, code.CodeBlockOptions{OnCopy: func() { copied = true }})
 	})
 	// Tabs become four spaces; each line is read alone.
 	for _, l := range []string{"package main", "func main() {", "    println(1)", "}"} {
@@ -122,19 +97,21 @@ func TestCodeBlockNumbersColorsAndCopies(t *testing.T) {
 		t.Fatalf("copied %v: %q", copied, tt.Clipboard())
 	}
 	find(t, tt, "COPIED!")
-	later(tt, wd, 2*time.Second)
+	tt.Advance(2 * time.Second)
 	find(t, tt, "COPY")
+	uitest.Set(tt, src, "var x = 1")
+	find(t, tt, "var x = 1")
 }
 
 func TestTerminalRunsAndRecalls(t *testing.T) {
-	wd := newWorld()
-	lines, input := []string{"READY."}, ""
+	lines, input := ui.NewSignalFunc([]string{"READY."}, nil), ui.NewSignal("")
 	var ran []string
-	tt := view(500, 300, wd, func(c *ui.Context) {
-		if r := code.Terminal(c, "Shell", lines, &input, code.TerminalOptions{}); r.Ran != "" {
-			ran = append(ran, r.Ran)
-			lines = append(lines, "$ "+r.Ran)
-		}
+	changes := 0
+	tt := view(t, 500, 300, func() {
+		code.Terminal("Shell", lines, input, code.TerminalOptions{OnRun: func(cmd string) {
+			ran = append(ran, cmd)
+			lines.Set(append(lines.Peek(), "$ "+cmd))
+		}}).OnChange(func() { changes++ })
 	})
 	find(t, tt, "READY.")
 	click(t, tt, "COMMAND")
@@ -142,8 +119,8 @@ func TestTerminalRunsAndRecalls(t *testing.T) {
 		tt.Type(cmd)
 		tt.Key(0, ui.KeyEnter)
 	}
-	if len(ran) != 3 || ran[0] != "ls" || input != "" {
-		t.Fatalf("ran %q, input %q", ran, input)
+	if len(ran) != 3 || ran[0] != "ls" || input.Peek() != "" || changes == 0 {
+		t.Fatalf("ran %q, input %q, %d changes", ran, input.Peek(), changes)
 	}
 	find(t, tt, "$ pwd")
 	// A draft waits below the history; repeats are kept once.
@@ -153,25 +130,36 @@ func TestTerminalRunsAndRecalls(t *testing.T) {
 		want string
 	}{{ui.KeyUp, "pwd"}, {ui.KeyUp, "ls"}, {ui.KeyUp, "ls"}, {ui.KeyDown, "pwd"}, {ui.KeyDown, "ec"}, {ui.KeyDown, "ec"}}
 	for i, s := range steps {
-		tt.Key(0, s.key)
-		if input != s.want {
-			t.Fatalf("step %d: input %q, want %q", i, input, s.want)
+		before, want := changes, 0
+		if input.Peek() != s.want {
+			want = 1
 		}
+		tt.Key(0, s.key)
+		if input.Peek() != s.want || changes-before != want {
+			t.Fatalf("step %d: input %q, want %q, %d changes", i, input.Peek(), s.want, changes-before)
+		}
+	}
+	// A value set from outside shows, and is no edit.
+	x, y, w, h := dots(find(t, tt, "COMMAND"))
+	uitest.Set(tt, input, "")
+	empty, before := count(tt.Image(), x, y, w, h, pixel.Ink), changes
+	uitest.Set(tt, input, "outside")
+	if count(tt.Image(), x, y, w, h, pixel.Ink) == empty || changes != before {
+		t.Fatal("an outside value is not drawn, or counted as an edit")
 	}
 }
 
 func TestTerminalHoldsUnderInert(t *testing.T) {
-	wd := newWorld()
-	input := ""
-	tt := view(500, 300, wd, func(c *ui.Context) {
-		code.Terminal(c, "Shell", nil, &input, code.TerminalOptions{})
+	input := ui.NewSignal("")
+	tt := view(t, 500, 300, func() {
+		code.Terminal("Shell", []string(nil), input, code.TerminalOptions{})
 	})
 	click(t, tt, "COMMAND")
 	tt.Type("ls")
 	tt.Key(0, ui.KeyEnter)
-	wd.inert = true
+	uitest.Set(tt, tt.Inert, true)
 	tt.Key(0, ui.KeyUp)
-	if input != "" {
-		t.Fatalf("an inert terminal recalled %q", input)
+	if input.Peek() != "" {
+		t.Fatalf("an inert terminal recalled %q", input.Peek())
 	}
 }

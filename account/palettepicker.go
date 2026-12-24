@@ -8,43 +8,36 @@ import (
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type PalettePickerOptions struct {
-	Disabled bool
-}
-
-type PalettePickerResult struct {
-	Element ui.Element
-	Changed bool
-}
-
 const tileW, tileH = 56, 42
 
 // PalettePicker shows each palette as a live scene; choosing applies.
-func PalettePicker(c *ui.Context, text string, chosen *int, o PalettePickerOptions) PalettePickerResult {
-	k := pixel.K(c)
-	choice("PalettePicker", chosen, len(pixel.Palettes))
+func PalettePicker(text string, chosen *ui.Signal[int]) ui.Element {
+	need("PalettePicker", text, "chosen signal", chosen)
+	k := pixel.K()
+	watchChoice("PalettePicker", func() (int, int) { return chosen.Get(), len(pixel.Palettes) })
 	// Each tile draws with a kit in its own palette.
 	kits := make([]pixel.Kit, len(pixel.Palettes))
 	for i, pal := range pixel.Palettes {
-		in := pixel.Current(c)
-		in.Palette = pal
-		pixel.Scope(c, in, func() { kits[i] = pixel.K(c) })
+		pixel.Scope(pixel.Settings{Palette: pixel.Fixed(pal)}, func() { kits[i] = pixel.K() })
 	}
-	old := *chosen
 	// Arrows choose at once; the cursor is the choice.
-	shell, base, st, _ := pixel.Pad(c, text, 4, len(pixel.Palettes), tileW, tileH, chosen, o.Disabled)
-	pal := pixel.Palettes[*chosen]
-	name := pal.Name
-	if k.Locale() == pixel.Zh {
-		name = pal.Zh
-	}
-	base.Description(name + ", " + k.Msg("in_use"))
-	on := *chosen
-	shell.Draw(func(p *ui.Painter, r ui.Rect) {
+	el := pixel.Pad(text, func() pixel.Cells { return pixel.Cells{Cols: 4, N: len(pixel.Palettes), W: tileW, H: tileH} }, chosen, nil)
+	el.Description(func() string {
+		pal := pixel.Palettes[chosen.Get()]
+		name := pal.Name
+		if k.Locale() == pixel.Zh {
+			name = pal.Zh
+		}
+		return name + ", " + k.Msg("in_use")
+	})
+	el.OnChange(func() {
+		slog.Debug("8bit: palette picker", "label", text, "palette", pixel.Palettes[chosen.Peek()].Name)
+	})
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		for i, tk := range kits {
 			tile(tk.Canvas(p, r), i%4*tileW+2, i/4*tileH+2, pixel.Palettes[i].Night)
 		}
-		g := k.Canvas(p, r)
+		g, on := k.Canvas(p, r), chosen.Peek()
 		x, y := on%4*tileW, on/4*tileH
 		for _, d := range []int{0, 1} {
 			g.Rect(x+d, y+d, tileW-2*d, 1, pixel.Accent)
@@ -52,13 +45,10 @@ func PalettePicker(c *ui.Context, text string, chosen *int, o PalettePickerOptio
 			g.Rect(x+d, y+d, 1, tileH-2*d, pixel.Accent)
 			g.Rect(x+tileW-1-d, y+d, 1, tileH-2*d, pixel.Accent)
 		}
-		g.Finish(st)
+		g.Finish(g.State(el))
 	})
-	res := PalettePickerResult{Element: shell, Changed: *chosen != old}
-	if res.Changed {
-		slog.Debug("8bit: palette picker", "label", text, "palette", pixel.Palettes[*chosen].Name)
-	}
-	return res
+	k.Follow(el, func() { chosen.Get() })
+	return el
 }
 
 // tile is a tiny scene in the canvas's palette.

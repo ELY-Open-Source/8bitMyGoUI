@@ -3,7 +3,9 @@ package account
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -11,8 +13,8 @@ import (
 
 // Binding is an action and the key that does it.
 type Binding struct {
-	Action string
-	Key    ui.Key
+	ID, Action string
+	Key        ui.Key
 }
 
 // caps hold every key but Escape, which cancels.
@@ -33,96 +35,143 @@ var caps = map[ui.Key]string{
 
 type KeyBindingsOptions struct {
 	// Width is in dots; zero means 200.
-	Width    int
-	Disabled bool
-}
-
-type KeyBindingsResult struct {
-	Element ui.Element
-	Changed bool
-}
-
-type bindKey struct{}
-
-// capture is the row in hand and whether it waits.
-type capture struct {
-	cur     int
-	waiting bool
+	Width int
 }
 
 // KeyBindings lists actions with keys; Enter, then a key, rebinds.
-func KeyBindings(c *ui.Context, text string, binds []Binding, o KeyBindingsOptions) KeyBindingsResult {
-	k := pixel.K(c)
-	used := map[ui.Key]int{}
-	for _, b := range binds {
-		if _, ok := caps[b.Key]; !ok {
-			panic(fmt.Sprintf("account: KeyBindings %q has a key without a cap", b.Action))
-		}
-		used[b.Key]++
-	}
-	if len(binds) == 0 {
-		panic("account: KeyBindings has no bindings")
-	}
+func KeyBindings(text string, binds *ui.Signal[[]Binding], o KeyBindingsOptions) ui.Element {
+	need("KeyBindings", text, "binds signal", binds)
+	k := pixel.K()
 	w, rh := pixel.Or("KeyBindings Width", o.Width, 200), pixel.LineHeight+4
-	shell, base, st := pixel.Shell(c, func() ui.Element {
-		return ui.Box(c).Focusable().Role(ui.RoleList).Label(text).Disabled(o.Disabled)
+	// cur is the row in hand, held its ID.
+	cur, waiting := ui.NewSignal(0), ui.NewSignal(false)
+	held, first := "", true
+	ui.WatchFunc(binds.Get, func(list, _ []Binding) {
+		seen := map[string]bool{}
+		for _, b := range list {
+			if _, ok := caps[b.Key]; !ok {
+				panic(fmt.Sprintf("account: KeyBindings %q has a key without a cap", b.Action))
+			}
+			if seen[b.ID] {
+				panic(fmt.Sprintf("account: KeyBindings %q duplicate key %v (keys must be unique)", text, b.ID))
+			}
+			seen[b.ID] = true
+		}
+		if first && len(list) == 0 {
+			panic("account: KeyBindings has no bindings")
+		}
+		at := slices.IndexFunc(list, func(b Binding) bool { return b.ID == held })
+		if first || at < 0 {
+			at = max(0, min(cur.Peek(), len(list)-1))
+		}
+		first = false
+		cur.Set(at)
+		if at < len(list) {
+			held = list[at].ID
+		}
+	}, nil)
+	// hand is the row in hand, if any is left.
+	hand := func() (Binding, bool) {
+		list, i := binds.Get(), cur.Get()
+		if i < 0 || i >= len(list) {
+			return Binding{}, false
+		}
+		return list[i], true
+	}
+	used := func(key ui.Key) int {
+		n := 0
+		for _, b := range binds.Get() {
+			if b.Key == key {
+				n++
+			}
+		}
+		return n
+	}
+	el := pixel.Shell(ui.Box().Focusable().Role(ui.RoleList).Label(text))
+	el.Description(func() string {
+		b, ok := hand()
+		switch {
+		case !ok:
+			return ""
+		case waiting.Get():
+			return b.Action + ", " + k.Msg("press_key")
+		case used(b.Key) > 1:
+			return b.Action + ", " + caps[b.Key] + ", " + k.Msg("conflict")
+		}
+		return b.Action + ", " + caps[b.Key]
 	})
-	kb := ui.Local(base, bindKey{}, func() capture { return capture{} })
-	kb.cur = min(kb.cur, len(binds)-1)
-	res := KeyBindingsResult{Element: shell}
-	switch {
-	case base.IsDisabled():
-		kb.waiting = false
-	case kb.waiting:
+	el.Style(style.Width(k.D(w)), style.Height(func() float32 { return k.D(len(binds.Get()) * rh) }))
+	move := func(to int) {
+		if list := binds.Peek(); to >= 0 && to < len(list) {
+			cur.Set(to)
+			held = list[to].ID
+		}
+	}
+	el.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 {
+			return false
+		}
 		// Waiting, every key binds, arrows too; Escape gives up.
-		if pixel.Shortcut(base, 0, ui.KeyEscape) {
-			kb.waiting = false
-		}
-		for key := range caps {
-			if pixel.Shortcut(base, 0, key) && kb.waiting {
-				binds[kb.cur].Key, kb.waiting, res.Changed = key, false, true
-				slog.Debug("8bit: key bindings", "label", text, "action", binds[kb.cur].Action, "key", caps[key])
+		if waiting.Peek() {
+			if ev.Key == ui.KeyEscape {
+				waiting.Set(false)
+				return true
 			}
-		}
-	default:
-		if pixel.Shortcut(base, 0, ui.KeyUp) {
-			kb.cur = max(0, kb.cur-1)
-		}
-		if pixel.Shortcut(base, 0, ui.KeyDown) {
-			kb.cur = min(len(binds)-1, kb.cur+1)
-		}
-		if pixel.Shortcut(base, 0, ui.KeyEnter) || pixel.Shortcut(base, 0, ui.KeySpace) {
-			kb.waiting = true
-		}
-		if base.Clicked() {
-			if _, y, _ := base.PointerPosition(); int(y/k.Dot())/rh < len(binds) {
-				kb.cur, kb.waiting = int(y/k.Dot())/rh, true
+			name, ok := caps[ev.Key]
+			b, any := hand()
+			if !ok || !any {
+				return false
 			}
+			waiting.Set(false)
+			if b.Key != ev.Key {
+				list := slices.Clone(binds.Peek())
+				list[cur.Peek()].Key = ev.Key
+				binds.Set(list)
+				slog.Debug("8bit: key bindings", "label", text, "action", b.Action, "key", name)
+				el.SetChanged()
+			}
+			return true
 		}
-	}
-	b := binds[kb.cur]
-	say := b.Action + ", " + caps[b.Key]
-	switch {
-	case kb.waiting:
-		say = b.Action + ", " + k.Msg("press_key")
-	case used[b.Key] > 1:
-		say += ", " + k.Msg("conflict")
-	}
-	base.Description(say)
-	cur, waiting := kb.cur, kb.waiting
-	shell.Size(k.D(w), k.D(len(binds)*rh)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		for i, b := range binds {
+		switch ev.Key {
+		case ui.KeyUp:
+			move(cur.Peek() - 1)
+		case ui.KeyDown:
+			move(cur.Peek() + 1)
+		case ui.KeyEnter, ui.KeySpace:
+			_, any := hand()
+			waiting.Set(any)
+		default:
+			return false
+		}
+		return true
+	})
+	el.OnPointer(func(ev ui.PointerEvent) {
+		b := el.Bounds()
+		if waiting.Peek() || ev.Kind != ui.PointerRelease || ev.Button != 0 || ev.X < 0 || ev.Y < 0 || ev.X >= b.W {
+			return
+		}
+		if row := int(ev.Y/k.Dot()) / rh; row < len(binds.Peek()) {
+			move(row)
+			waiting.Set(true)
+		}
+	})
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		st := g.State(el)
+		// A list turned off gives up its wait.
+		if st.Disabled && waiting.Peek() {
+			waiting.Set(false)
+		}
+		for i, b := range binds.Peek() {
 			y := i * rh
-			if i == cur && st.Focus {
+			if i == cur.Peek() && st.Focus {
 				g.Cursor(0, y, w, rh)
 			}
 			g.Text(4, y+2, b.Action, pixel.Ink, 1)
 			cap, ink, edge := caps[b.Key], pixel.Ink, pixel.Edge
 			switch {
-			case i == cur && waiting:
+			case i == cur.Peek() && waiting.Peek():
 				cap, ink = k.Msg("press_key"), pixel.Accent
-			case used[b.Key] > 1:
+			case used(b.Key) > 1:
 				ink, edge = pixel.Bad, pixel.Bad
 			}
 			cw := pixel.Measure(cap) + 8
@@ -133,6 +182,10 @@ func KeyBindings(c *ui.Context, text string, binds []Binding, o KeyBindingsOptio
 			g.Text(w-cw+2, y+2, cap, ink, 1)
 		}
 		g.Finish(st)
+	}, func() {
+		binds.Get()
+		cur.Get()
+		waiting.Get()
 	})
-	return res
+	return el
 }

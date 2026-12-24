@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -24,18 +25,33 @@ type ProfilerBarsOptions struct {
 
 var depths = []pixel.Slot{pixel.Accent, pixel.Info, pixel.Good, pixel.Warn, pixel.Magic}
 
+// profile is a checked span tree, its rows and words.
+type profile struct {
+	root Span
+	rows int
+	said string
+}
+
 // ProfilerBars stacks spans under their parents, each bar its time.
-func ProfilerBars(c *ui.Context, text string, root Span, o ProfilerBarsOptions) ui.Element {
-	k := pixel.K(c)
+func ProfilerBars(text string, root func() Span, o ProfilerBarsOptions) ui.Element {
+	need("ProfilerBars", text, "root", root)
+	k := pixel.K()
 	w := pixel.Or("ProfilerBars Width", o.Width, 240)
-	if root.Length <= 0 {
-		panic(fmt.Sprintf("code: ProfilerBars root %q lasts %v", root.Name, root.Length))
-	}
-	var said []string
-	rows := check(root, &said)
-	x := func(d time.Duration) int { return int(int64(w) * int64(d-root.Start) / int64(root.Length)) }
-	return ui.Box(c).Size(k.D(w), k.D(rows*pixel.LineHeight)).Role(ui.RoleImage).Label(text).Description(strings.Join(said, "; ")).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	read := ui.NewMemoFunc(func() profile {
+		s := root()
+		if s.Length <= 0 {
+			panic(fmt.Sprintf("code: ProfilerBars root %q lasts %v", s.Name, s.Length))
+		}
+		var said []string
+		rows := check(s, &said)
+		return profile{s, rows, strings.Join(said, "; ")}
+	}, nil)
+	read.Peek()
+	el := ui.Box().Style(style.Width(k.D(w)), style.Height(func() float32 { return k.D(read.Get().rows * pixel.LineHeight) })).
+		Role(ui.RoleImage).Label(text).Description(func() string { return read.Get().said })
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		root := read.Peek().root
+		x := func(d time.Duration) int { return int(int64(w) * int64(d-root.Start) / int64(root.Length)) }
 		var bar func(s Span, depth int)
 		bar = func(s Span, depth int) {
 			x0, y := x(s.Start), depth*pixel.LineHeight
@@ -53,7 +69,8 @@ func ProfilerBars(c *ui.Context, text string, root Span, o ProfilerBarsOptions) 
 			}
 		}
 		bar(root, 0)
-	})
+	}, func() { read.Get() })
+	return el
 }
 
 // check counts rows; a child outside its parent panics.

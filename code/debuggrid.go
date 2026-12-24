@@ -3,6 +3,7 @@ package code
 import (
 	"fmt"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -14,16 +15,16 @@ type DebugGridOptions struct {
 }
 
 // DebugGrid rules content with the dot grid and rulers.
-func DebugGrid(c *ui.Context, o DebugGridOptions, content func()) ui.Element {
-	k := pixel.K(c)
+func DebugGrid(o DebugGridOptions, content func()) ui.Element {
+	k := pixel.K()
 	step := pixel.Or("DebugGrid Step", o.Step, 8)
 	if step < 2 || step > 32 {
 		panic(fmt.Sprintf("code: DebugGrid Step %d outside 2–32", step))
 	}
+	need("DebugGrid", "", "content", content)
 	// ruler ticks every two dots; steps are long, some numbered.
-	ruler := func(across bool) func(p *ui.Painter, r ui.Rect) {
-		return func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+	ruler := func(el ui.Element, across bool) {
+		pixel.Paint(k, el, func(g pixel.Canvas) {
 			g.Rect(0, 0, g.W, g.H, pixel.Face)
 			n := g.H
 			if across {
@@ -47,19 +48,19 @@ func DebugGrid(c *ui.Context, o DebugGridOptions, content func()) ui.Element {
 					}
 				}
 			}
-		}
+		}, nil)
 	}
 	// The rulers stretch to the content, no further.
-	return ui.Column(c).AlignSelf(ui.Start).AlignItems(ui.Stretch).Children(func() {
-		ui.Row(c).Children(func() {
-			ui.Box(c).Size(k.D(10), k.D(10)).Draw(func(p *ui.Painter, r ui.Rect) {
-				k.Canvas(p, r).Rect(0, 0, 10, 10, pixel.Shade)
-			})
-			ui.Box(c).Height(k.D(10)).Grow(1).Draw(ruler(true))
+	return ui.Column().Style(style.AlignSelf(style.Start), style.Align(style.Stretch)).Children(func() {
+		ui.Row().Children(func() {
+			corner := ui.Box().Style(style.Size(k.D(10), style.Length(k.D(10))))
+			pixel.Paint(k, corner, func(g pixel.Canvas) { g.Rect(0, 0, 10, 10, pixel.Shade) }, nil)
+			ruler(ui.Box().Style(style.Height(k.D(10)), style.Grow(1)), true)
 		})
-		ui.Row(c).AlignItems(ui.Stretch).Children(func() {
-			ui.Box(c).Width(k.D(10)).Draw(ruler(false))
-			ui.Box(c).Children(content).DrawOver(func(p *ui.Painter, r ui.Rect) {
+		ui.Row().Style(style.Align(style.Stretch)).Children(func() {
+			ruler(ui.Box().Style(style.Width(k.D(10))), false)
+			body := ui.Box().Children(content)
+			body.DrawOver(func(p *ui.Painter, r ui.Rect) {
 				g := k.Canvas(p, r)
 				// Dotted lines every step, every other dot lit.
 				for x := 0; x < g.W; x += step {
@@ -73,6 +74,7 @@ func DebugGrid(c *ui.Context, o DebugGridOptions, content func()) ui.Element {
 					}
 				}
 			})
+			k.Follow(body, nil)
 		})
 	})
 }

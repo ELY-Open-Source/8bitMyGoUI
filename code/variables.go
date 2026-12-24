@@ -11,28 +11,32 @@ import (
 
 // Var is a name, type and value; structs have fields.
 type Var struct {
-	Name, Type, Value string
-	Fields            []Var
+	// ID is unique in the tree and lasts.
+	ID, Name, Type, Value string
+	Fields                []Var
 }
 
 type VariablesOptions struct {
 	// Width is in dots; zero means 200.
-	Width    int
-	Disabled bool
+	Width int
+	// OnToggle hears a branch the user opens or closes.
+	OnToggle func(id string, open bool)
 }
 
-type VariablesResult = data.TreeResult
-
 // Variables lists names, types and values; fields open below.
-func Variables(c *ui.Context, text string, vars []Var, selected *string, o VariablesOptions) VariablesResult {
-	return data.Tree(c, text, nodes(vars), selected, data.TreeOptions{Width: pixel.Or("Variables Width", o.Width, 200), Disabled: o.Disabled})
+func Variables[V ui.ListValue[Var]](text string, vars V, selected *ui.Signal[string], o VariablesOptions) ui.Element {
+	need("Variables", text, "vars", vars)
+	need("Variables", text, "selected signal", selected)
+	read := list[Var](vars)
+	roots := ui.NewMemoFunc(func() []data.TreeNode { return nodes(read()) }, nil)
+	return data.Tree(text, roots, selected, data.TreeOptions{Width: pixel.Or("Variables Width", o.Width, 200), OnToggle: o.OnToggle})
 }
 
 // nodes are vars as tree nodes, values colored by kind.
 func nodes(vars []Var) []data.TreeNode {
 	var out []data.TreeNode
 	for _, v := range vars {
-		out = append(out, data.TreeNode{Label: v.Name + ": " + v.Type, Value: v.Value, Slot: kind(v), Children: nodes(v.Fields)})
+		out = append(out, data.TreeNode{ID: v.ID, Label: v.Name + ": " + v.Type, Value: v.Value, Slot: kind(v), Children: nodes(v.Fields)})
 	}
 	return out
 }

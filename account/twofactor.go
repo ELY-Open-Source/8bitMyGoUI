@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
@@ -14,56 +15,63 @@ import (
 
 type TwoFactorOptions struct {
 	// Period is a code's life; zero means 30 s.
-	Period   time.Duration
-	Disabled bool
-}
-
-type TwoFactorResult struct {
-	Element ui.Element
-	// Submitted is the sixth box filled.
-	Changed, Submitted bool
+	Period time.Duration
+	// OnSubmit hears the code as the sixth box fills.
+	OnSubmit func(code string)
 }
 
 // TwoFactor takes a six-digit code; a bar drains its period.
-func TwoFactor(c *ui.Context, text string, code *string, o TwoFactorOptions) TwoFactorResult {
-	k := pixel.K(c)
+func TwoFactor(text string, code *ui.Signal[string], o TwoFactorOptions) ui.Element {
+	need("TwoFactor", text, "code signal", code)
+	k := pixel.K()
 	period := o.Period
 	if period == 0 {
 		period = 30 * time.Second
 	}
-	if period < time.Second || len(*code) > 6 || strings.Trim(*code, "0123456789") != "" {
-		panic(fmt.Sprintf("account: TwoFactor code of %d runes, period %v", len(*code), period))
+	bad := func(s string) {
+		if period < time.Second || len(s) > 6 || strings.Trim(s, "0123456789") != "" {
+			panic(fmt.Sprintf("account: TwoFactor code of %d runes, period %v", len(s), period))
+		}
 	}
-	var res TwoFactorResult
+	bad("")
+	ui.Watch(code.Get, func(s, _ string) { bad(s) })
 	// The bar spans the boxes, not the parent.
-	res.Element = ui.Column(c).AlignSelf(ui.Start).Gap(k.D(4)).Children(func() {
+	root := ui.Column().Style(style.AlignSelf(style.Start), style.Gap(k.D(4)))
+	// The code never reaches the log, only its length.
+	log := func(submitted bool) {
+		slog.Debug("8bit: two factor", "label", text, "length", len(code.Peek()), "submitted", submitted)
+	}
+	root.Children(func() {
 		// PinInput takes typing, paste and Backspace.
-		pin := input.PinInput(c, text, code, input.PinInputOptions{Length: 6, Disabled: o.Disabled})
-		res.Changed, res.Submitted = pin.Changed, pin.Complete
-		now := k.Now()
-		k.At(c, now.Truncate(time.Second).Add(time.Second))
-		secs := secondsLeft(now, period)
-		ui.Box(c).FillWidth().Height(k.D(6)).Role(ui.RoleProgress).Label(k.Msg("time_left")).Description(fmt.Sprintf("%d s", secs)).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+		pin := input.PinInput(text, code, input.PinInputOptions{Length: 6, OnComplete: func(s string) {
+			log(true)
+			if o.OnSubmit != nil {
+				o.OnSubmit(s)
+			}
+		}})
+		pin.OnChange(func() {
+			log(false)
+			root.SetChanged()
+		})
+		now := pixel.At(func(now time.Time) time.Time { return now.Truncate(time.Second).Add(time.Second) })
+		left := func() string { return fmt.Sprintf("%d s", secondsLeft(now.Get(), period)) }
+		bar := ui.Box().Style(style.Width(style.Fill), style.Height(k.D(6))).Role(ui.RoleProgress).Label(k.Msg("time_left")).Description(left)
+		pixel.Paint(k, bar, func(g pixel.Canvas) {
 			// The bar drains on 4 fps steps of the clock.
 			rest := period - time.Duration(g.Busy(4))*(time.Second/4)%period
-			bar := pixel.Good
+			fill := pixel.Good
 			switch {
 			case rest <= 5*time.Second:
-				bar = pixel.Bad
+				fill = pixel.Bad
 			case rest <= 10*time.Second:
-				bar = pixel.Warn
+				fill = pixel.Warn
 			}
 			g.Frame(0, 0, g.W, 6, pixel.Sunken, pixel.Well)
 			// Floats, so long periods cannot overflow.
-			g.Rect(2, 2, int(float64(g.W-4)*float64(rest)/float64(period)), 2, bar)
-		})
+			g.Rect(2, 2, int(float64(g.W-4)*float64(rest)/float64(period)), 2, fill)
+		}, func() { now.Get() })
 	})
-	// The code never reaches the log, only its length.
-	if res.Changed {
-		slog.Debug("8bit: two factor", "label", text, "length", len(*code), "submitted", res.Submitted)
-	}
-	return res
+	return root
 }
 
 // secondsLeft rounds up the time left in now's period, epoch-aligned.

@@ -1,6 +1,7 @@
 package account
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -17,27 +18,27 @@ type AboutOptions struct {
 }
 
 // About shows the title as a logo, version, then credits.
-func About(c *ui.Context, title, version string, o AboutOptions) ui.Element {
-	k := pixel.K(c)
+func About(title, version string, o AboutOptions) ui.Element {
+	k := pixel.K()
 	if version == "" {
 		panic("account: About needs a version")
 	}
-	return ui.Column(c).Gap(k.D(4)).AlignItems(ui.Center).Role(ui.RoleGroup).Label(title).Children(func() {
-		text.OutlineText(c, title, text.OutlineTextOptions{Slot: pixel.Accent, Scale: 3})
-		pixel.Text(c, k.Msg("version")+" "+version, pixel.TextOptions{Slot: pixel.Faint})
+	return ui.Column().Style(s.Gap(k.D(4)), s.Align(s.Center)).Role(ui.RoleGroup).Label(title).Children(func() {
+		text.OutlineText(title, text.OutlineTextOptions{Slot: pixel.Accent, Scale: 3})
+		pixel.Text(k.Msg("version")+" "+version, pixel.TextOptions{Slot: pixel.Faint})
 		if len(o.Credits) == 0 {
 			return
 		}
-		ui.Box(c).Size(k.D(80), k.D(5)).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+		rule := ui.Box().Style(s.Width(k.D(80)), s.Height(k.D(5)))
+		pixel.Paint(k, rule, func(g pixel.Canvas) {
 			for x := 0; x < g.W; x += 4 {
 				g.Rect(x, 2, 2, 1, pixel.Shade)
 			}
-		})
-		pixel.Text(c, k.Msg("credits"), pixel.TextOptions{Slot: pixel.Accent})
+		}, nil)
+		pixel.Text(k.Msg("credits"), pixel.TextOptions{Slot: pixel.Accent})
 		for _, cr := range o.Credits {
-			pixel.Text(c, cr.Role, pixel.TextOptions{Slot: pixel.Faint})
-			pixel.Text(c, cr.Name, pixel.TextOptions{})
+			pixel.Text(cr.Role, pixel.TextOptions{Slot: pixel.Faint})
+			pixel.Text(cr.Name, pixel.TextOptions{})
 		}
 	})
 }

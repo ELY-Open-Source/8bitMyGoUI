@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -11,39 +12,49 @@ import (
 
 type HexViewerOptions struct {
 	// Columns are bytes a row, 4–16; zero means 8.
-	Columns  int
-	Disabled bool
-}
-
-type HexViewerResult struct {
-	Element ui.Element
-	Changed bool
+	Columns int
 }
 
 // HexViewer shows offsets, hex and ASCII; arrows move a cursor.
-func HexViewer(c *ui.Context, text string, data []byte, cursor *int, o HexViewerOptions) HexViewerResult {
-	k := pixel.K(c)
+func HexViewer[V ui.ListValue[byte]](text string, data V, cursor *ui.Signal[int], o HexViewerOptions) ui.Element {
+	need("HexViewer", text, "data", data)
+	need("HexViewer", text, "cursor signal", cursor)
+	k, read := pixel.K(), list[byte](data)
 	cols := pixel.Or("HexViewer Columns", o.Columns, 8)
-	if cols < 4 || cols > 16 || len(data) == 0 || *cursor < 0 || *cursor >= len(data) {
-		panic(fmt.Sprintf("code: HexViewer of %d bytes, %d a row, cursor %d", len(data), cols, *cursor))
+	bytes := ui.NewMemoFunc(func() []byte {
+		b, at := read(), cursor.Get()
+		if cols < 4 || cols > 16 || len(b) == 0 || at < 0 || at >= len(b) {
+			panic(fmt.Sprintf("code: HexViewer of %d bytes, %d a row, cursor %d", len(b), cols, at))
+		}
+		return b
+	}, nil)
+	bytes.Peek()
+	rows := func() int { return (len(bytes.Get()) + cols - 1) / cols }
+	high := style.Height(func() float32 { return k.D(rows() * 12) })
+	reads := func() {
+		bytes.Get()
+		cursor.Get()
 	}
-	rows := (len(data) + cols - 1) / cols
-	var res HexViewerResult
-	res.Element = ui.Row(c).Gap(k.D(6)).Children(func() {
-		ui.Box(c).Size(k.D(15), k.D(rows*12)).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
-			for i := range rows {
+	root := ui.Row().Style(style.Gap(k.D(6)))
+	return root.Children(func() {
+		offsets := ui.Box().Style(style.Width(k.D(15)), high)
+		pixel.Paint(k, offsets, func(g pixel.Canvas) {
+			for i := range (len(bytes.Peek()) + cols - 1) / cols {
 				g.Micro(0, i*12+4, fmt.Sprintf("%04X", i*cols), pixel.Faint, 1)
 			}
+		}, reads)
+		el := pixel.Pad(text, func() pixel.Cells { return pixel.Cells{Cols: cols, N: len(bytes.Get()), W: 12, H: 12} }, cursor, nil)
+		el.OnChange(func() {
+			slog.Debug("8bit: hex viewer", "label", text, "offset", cursor.Peek())
+			root.SetChanged()
 		})
-		old := *cursor
-		shell, base, st, _ := pixel.Pad(c, text, cols, len(data), 12, 12, cursor, o.Disabled)
-		b := data[*cursor]
-		base.Description(fmt.Sprintf("%04X: %02X %q", *cursor, b, glyph(b)))
-		at := *cursor
-		shell.Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
-			for i, v := range data {
+		el.Description(func() string {
+			b, at := bytes.Get(), cursor.Get()
+			return fmt.Sprintf("%04X: %02X %q", at, b[at], glyph(b[at]))
+		})
+		pixel.Paint(k, el, func(g pixel.Canvas) {
+			at := cursor.Peek()
+			for i, v := range bytes.Peek() {
 				x, y, ink := i%cols*12, i/cols*12, pixel.Ink
 				switch {
 				case i == at:
@@ -54,11 +65,12 @@ func HexViewer(c *ui.Context, text string, data []byte, cursor *int, o HexViewer
 				}
 				g.Micro(x+2, y+4, fmt.Sprintf("%02X", v), ink, 1)
 			}
-			g.Finish(st)
-		})
-		ui.Box(c).Size(k.D(cols*7), k.D(rows*12)).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
-			for i, v := range data {
+			g.Finish(g.State(el))
+		}, reads)
+		ascii := ui.Box().Style(style.Width(k.D(cols*7)), high)
+		pixel.Paint(k, ascii, func(g pixel.Canvas) {
+			at := cursor.Peek()
+			for i, v := range bytes.Peek() {
 				x, y, ch := i%cols*7, i/cols*12, string(glyph(v))
 				ink := pixel.Info
 				if i == at {
@@ -67,12 +79,8 @@ func HexViewer(c *ui.Context, text string, data []byte, cursor *int, o HexViewer
 				}
 				g.Text(x+(7-pixel.Measure(ch))/2, y, ch, ink, 1)
 			}
-		})
-		if res.Changed = *cursor != old; res.Changed {
-			slog.Debug("8bit: hex viewer", "label", text, "offset", *cursor)
-		}
+		}, reads)
 	})
-	return res
 }
 
 // glyph is b as a character; unprintable is a dot.

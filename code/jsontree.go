@@ -15,14 +15,23 @@ import (
 
 type JSONTreeOptions struct {
 	// Width is in dots; zero means 200.
-	Width    int
-	Disabled bool
+	Width int
+	// OnToggle hears a branch the user opens or closes.
+	OnToggle func(id string, open bool)
 }
 
-type JSONTreeResult = data.TreeResult
+// JSONTree shows JSON; selected holds a path, "0/2".
+func JSONTree[V ui.StringValue](text string, doc V, selected *ui.Signal[string], o JSONTreeOptions) ui.Element {
+	need("JSONTree", text, "doc", doc)
+	need("JSONTree", text, "selected signal", selected)
+	read := pixel.Str(doc)
+	roots := ui.NewMemoFunc(func() []data.TreeNode { return parse(read.Get()) }, nil)
+	roots.Peek()
+	return data.Tree(text, roots, selected, data.TreeOptions{Width: pixel.Or("JSONTree Width", o.Width, 200), OnToggle: o.OnToggle})
+}
 
-// JSONTree shows JSON as a tree; values colored by type.
-func JSONTree(c *ui.Context, text, doc string, selected *string, o JSONTreeOptions) JSONTreeResult {
+// parse reads one JSON value as numbered tree rows.
+func parse(doc string) []data.TreeNode {
 	dec := json.NewDecoder(strings.NewReader(doc))
 	dec.UseNumber()
 	root := node(dec, "")
@@ -34,7 +43,16 @@ func JSONTree(c *ui.Context, text, doc string, selected *string, o JSONTreeOptio
 	if len(roots) == 0 {
 		roots = []data.TreeNode{root}
 	}
-	return data.Tree(c, text, roots, selected, data.TreeOptions{Width: pixel.Or("JSONTree Width", o.Width, 200), Disabled: o.Disabled})
+	number(roots, "")
+	return roots
+}
+
+// number gives each node its path of places as ID.
+func number(nodes []data.TreeNode, at string) {
+	for i := range nodes {
+		nodes[i].ID = at + strconv.Itoa(i)
+		number(nodes[i].Children, nodes[i].ID+"/")
+	}
 }
 
 // node reads the next value under label; bad JSON panics.

@@ -11,13 +11,13 @@ import (
 )
 
 func TestSpriteSheetHoldsAFrameWhenTheClockStepsBack(t *testing.T) {
-	wd, frame, playing := newWorld(), 0, true
+	frame, playing := ui.NewSignal(0), ui.NewSignal(true)
 	sp := pixel.MustSprite("#\n\na")
-	tt := view(300, 200, wd, func(c *ui.Context) { code.SpriteSheet(c, "Frames", sp, &frame, &playing, code.SpriteSheetOptions{}) })
-	wd.clk.t = wd.clk.t.Add(-200 * time.Millisecond)
+	tt := view(t, 300, 200, func() { code.SpriteSheet("Frames", sp, frame, playing, code.SpriteSheetOptions{}) })
+	tt.Advance(-200 * time.Millisecond)
 	tt.Frame()
 	tt.Frame()
-	if frame < 0 {
-		t.Fatalf("frame %d", frame)
+	if frame.Peek() < 0 {
+		t.Fatalf("frame %d", frame.Peek())
 	}
 }

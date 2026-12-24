@@ -3,75 +3,91 @@ package code
 import (
 	"fmt"
 	"log/slog"
+	"maps"
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type BreakpointsOptions struct {
-	Disabled bool
+// listing is painted source and its widths in dots.
+type listing struct {
+	lines     []string
+	slots     []pixel.Slot
+	gutter, w int
 }
-
-type BreakpointsResult struct {
-	Element ui.Element
-	Changed bool
-}
-
-type lineKey struct{}
 
 // Breakpoints shows code; a click or Enter toggles a dot.
-func Breakpoints(c *ui.Context, text, src string, marks map[int]bool, o BreakpointsOptions) BreakpointsResult {
-	k := pixel.K(c)
-	if marks == nil {
+func Breakpoints[V ui.StringValue](text string, src V, marks *ui.Signal[map[int]bool]) ui.Element {
+	if marks == nil || marks.Peek() == nil {
 		panic("code: Breakpoints needs a map of marks")
 	}
-	src = tidy(src)
-	lines, slots := strings.Split(src, "\n"), paint(src)
-	gutter := 10 + pixel.Measure(strconv.Itoa(len(lines))) + 6
-	w := 0
-	for _, l := range lines {
-		w = max(w, gutter+pixel.Measure(l)+4)
-	}
-	res := BreakpointsResult{Element: ui.Box(c)}
-	cur := ui.Local(res.Element, lineKey{}, func() int { return 0 })
-	*cur = min(*cur, len(lines)-1)
-	res.Element.Children(func() {
-		shell, base, st, picked := pixel.Pad(c, text, 1, len(lines), w, pixel.LineHeight, cur, o.Disabled)
-		if picked >= 0 {
-			n := picked + 1
-			marks[n], res.Changed = !marks[n], true
-			if !marks[n] {
-				delete(marks, n)
+	need("Breakpoints", text, "source", src)
+	k, read := pixel.K(), pixel.Str(src)
+	doc := ui.NewMemoFunc(func() listing {
+		s := tidy(read.Get())
+		l := listing{lines: strings.Split(s, "\n"), slots: paint(s)}
+		l.gutter = 10 + pixel.Measure(strconv.Itoa(len(l.lines))) + 6
+		for _, line := range l.lines {
+			l.w = max(l.w, l.gutter+pixel.Measure(line)+4)
+		}
+		return l
+	}, nil)
+	cur := ui.NewSignal(0)
+	// Fewer lines keep the cursor on the code.
+	ui.Watch(func() int { return len(doc.Get().lines) }, func(n, _ int) { cur.Set(min(cur.Peek(), n-1)) })
+	root := ui.Box()
+	return root.Children(func() {
+		el := pixel.Pad(text, func() pixel.Cells {
+			d := doc.Get()
+			return pixel.Cells{Cols: 1, N: len(d.lines), W: d.w, H: pixel.LineHeight}
+		}, cur, func(i int) {
+			n := i + 1
+			next := maps.Clone(marks.Peek())
+			if next == nil {
+				next = map[int]bool{}
 			}
-			slog.Debug("8bit: breakpoints", "label", text, "line", n, "on", marks[n])
-		}
-		say := strconv.Itoa(*cur + 1)
-		if marks[*cur+1] {
-			say += ", " + k.Msg("breakpoint")
-		}
-		base.Description(fmt.Sprintf("%s: %s", say, lines[*cur]))
-		at := *cur
-		shell.Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+			if next[n] = !next[n]; !next[n] {
+				delete(next, n)
+			}
+			marks.Set(next)
+			slog.Debug("8bit: breakpoints", "label", text, "line", n, "on", next[n])
+			root.SetChanged()
+		})
+		el.Description(func() string {
+			d := doc.Get()
+			at := max(0, min(cur.Get(), len(d.lines)-1))
+			say := strconv.Itoa(at + 1)
+			if marks.Get()[at+1] {
+				say += ", " + k.Msg("breakpoint")
+			}
+			return fmt.Sprintf("%s: %s", say, d.lines[at])
+		})
+		el.Style(style.NoShrink(true))
+		pixel.Paint(k, el, func(g pixel.Canvas) {
+			d, at, set, st := doc.Peek(), cur.Peek(), marks.Peek(), g.State(el)
 			off := 0
-			for i, l := range lines {
+			for i, l := range d.lines {
 				y, from := i*pixel.LineHeight, off
 				off += len(l) + 1
 				if i == at && st.Focus {
-					g.Cursor(0, y, w, pixel.LineHeight)
+					g.Cursor(0, y, d.w, pixel.LineHeight)
 				}
-				if marks[i+1] {
+				if set[i+1] {
 					g.Disc(5, y+6, 3, pixel.Bad)
 				}
 				n := strconv.Itoa(i + 1)
-				g.Text(gutter-6-pixel.Measure(n), y, n, pixel.Faint, 1)
-				colored(g, gutter, y, l, slots[from:from+len(l)])
+				g.Text(d.gutter-6-pixel.Measure(n), y, n, pixel.Faint, 1)
+				colored(g, d.gutter, y, l, d.slots[from:from+len(l)])
 			}
 			g.Finish(st)
+		}, func() {
+			doc.Get()
+			cur.Get()
+			marks.Get()
 		})
 	})
-	return res
 }

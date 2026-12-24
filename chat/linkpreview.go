@@ -3,6 +3,7 @@ package chat
 import (
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -11,18 +12,14 @@ import (
 
 type LinkPreviewOptions struct {
 	// Width is in dots; zero means 200.
-	Width    int
-	Disabled bool
-}
-
-type LinkPreviewResult struct {
-	Element ui.Element
-	Clicked bool
+	Width int
+	// OnClick runs once the url is opened.
+	OnClick func()
 }
 
 // LinkPreview: thumbnail, title and site; a click opens url.
-func LinkPreview(c *ui.Context, url, title, site string, o LinkPreviewOptions) LinkPreviewResult {
-	k := pixel.K(c)
+func LinkPreview(url, title, site string, o LinkPreviewOptions) ui.Element {
+	k, c := pixel.K(), ui.Current()
 	w := pixel.Or("LinkPreview Width", o.Width, 200)
 	if w < 100 {
 		panic("chat: a LinkPreview needs 100 dots")
@@ -31,11 +28,17 @@ func LinkPreview(c *ui.Context, url, title, site string, o LinkPreviewOptions) L
 	// The site sits under the title; the card fits both.
 	sy := 4 + len(lines)*pixel.LineHeight
 	h := max(40, sy+12)
-	shell, base, st := pixel.Shell(c, func() ui.Element {
-		return ui.Box(c).Focusable().Role(ui.RoleLink).Label(title).Description(url).Disabled(o.Disabled).Cursor(ui.CursorPointer).FocusRing(false)
+	el := pixel.Shell(ui.Box().Focusable().Role(ui.RoleLink).Label(title).Description(url))
+	el.Style(style.Width(k.D(w)), style.Height(k.D(h)), style.Cursor(style.CursorPointer))
+	el.OnClick(func() {
+		c.OpenURL(url)
+		slog.Debug("8bit: link opened", "url", url)
+		if o.OnClick != nil {
+			o.OnClick()
+		}
 	})
-	shell.Size(k.D(w), k.D(h)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		st := g.State(el)
 		fill := pixel.Face
 		if st.Hover {
 			fill = pixel.Lit
@@ -50,12 +53,6 @@ func LinkPreview(c *ui.Context, url, title, site string, o LinkPreviewOptions) L
 		}
 		tag(g, 50, sy, line(site, w-56), pixel.Faint)
 		g.Finish(st)
-	})
-	res := LinkPreviewResult{Element: shell}
-	if base.Clicked() {
-		c.OpenURL(url)
-		res.Clicked = true
-		slog.Debug("8bit: link opened", "url", url)
-	}
-	return res
+	}, nil)
+	return el
 }

@@ -2,9 +2,12 @@
 package code
 
 import (
+	"fmt"
 	"go/scanner"
 	"go/token"
 	"strings"
+
+	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
@@ -84,9 +87,31 @@ func colored(g pixel.Canvas, x, y int, s string, slots []pixel.Slot) int {
 }
 
 // dark is a screen's body, light ink and dim ink.
-func dark(k pixel.Kit) (body, ink, dim pixel.Slot) {
-	if k.Palette().Night {
+func dark(p *pixel.Palette) (body, ink, dim pixel.Slot) {
+	if p.Night {
 		return pixel.Well, pixel.Ink, pixel.Faint
 	}
 	return pixel.Ink, pixel.Lit, pixel.Shade
+}
+
+// need panics on a nil signal, func or pointer.
+func need(component, label, what string, v any) {
+	if v == nil || pixel.IsNil(v) {
+		panic(fmt.Sprintf("code: %s %q requires non-nil %s", component, label, what))
+	}
+}
+
+// list reads any list value as a func.
+func list[T any, V ui.ListValue[T]](items V) func() []T {
+	switch x := any(items).(type) {
+	case []T:
+		return func() []T { return x }
+	case func() []T:
+		return x
+	case *ui.Signal[[]T]:
+		return x.Get
+	case *ui.Memo[[]T]:
+		return x.Get
+	}
+	return any(items).(*ui.Async[[]T]).Get
 }

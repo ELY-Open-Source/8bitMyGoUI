@@ -5,58 +5,58 @@ import (
 	"log/slog"
 	"strconv"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type NotificationBellOptions struct {
-	Disabled bool
-}
-
-type NotificationBellResult struct {
-	Element ui.Element
-	Clicked bool
-}
-
-type bellKey struct{}
-
-// bellState is the last count and how often it rose.
-type bellState struct{ last, rises int }
-
 // swings tilt the ringing bell a dot a step.
 var swings = [...]int{-1, 1, -1, 1, 0}
 
 // NotificationBell counts news and rings when the count rises.
-func NotificationBell(c *ui.Context, text string, n int, o NotificationBellOptions) NotificationBellResult {
-	k := pixel.K(c)
-	if n < 0 {
-		panic(fmt.Sprintf("chat: NotificationBell count %d", n))
-	}
-	shell, base, st := pixel.Shell(c, func() ui.Element {
-		return ui.ButtonBase(c).Label(text).Description(fmt.Sprintf(k.Msg("new_count"), n)).Disabled(o.Disabled).FocusRing(false)
-	})
-	s := ui.Local(shell, bellKey{}, func() bellState { return bellState{last: n} })
-	if n > s.last {
-		s.rises++
-		slog.Debug("8bit: bell rings", "label", text, "count", n)
-	}
-	s.last = n
-	dx := swings[k.Shot(c, shell, s.rises, 10, len(swings)-1)]
-	count := strconv.Itoa(n)
-	if n > 99 {
-		count = "99+"
-	}
-	shell.Size(k.D(18+pixel.MicroWidth(count)), k.D(18)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		g.Sprite(2+dx, 5, icon.Bell, 0, pixel.Ink, 1)
-		if n > 0 {
-			bw := pixel.MicroWidth(count) + 5
-			g.Frame(g.W-bw, 0, bw, 9, pixel.Notched, pixel.Bad)
-			g.Micro(g.W-bw+3, 2, count, pixel.AccentInk, 1)
+func NotificationBell(text string, n func() int, onClick func()) ui.Element {
+	need("NotificationBell", text, "n", n)
+	need("NotificationBell", text, "onClick", onClick)
+	k := pixel.K()
+	count := ui.NewMemo(func() int {
+		v := n()
+		if v < 0 {
+			panic(fmt.Sprintf("chat: NotificationBell count %d", v))
 		}
-		g.Finish(st)
+		return v
 	})
-	return NotificationBellResult{Element: shell, Clicked: base.Clicked()}
+	short := func(v int) string {
+		if v > 99 {
+			return "99+"
+		}
+		return strconv.Itoa(v)
+	}
+	el := pixel.Shell(ui.ButtonBase().Label(text).Description(ui.NewMemo(func() string { return fmt.Sprintf(k.Msg("new_count"), count.Get()) })))
+	el.Style(style.Width(func() float32 { return k.D(18 + pixel.MicroWidth(short(count.Get()))) }), style.Height(k.D(18)))
+	el.OnClick(onClick)
+	rises := ui.NewSignal(0)
+	// The count it opens with is no news.
+	first := true
+	ui.Watch(count.Get, func(v, last int) {
+		if !first && v > last {
+			rises.Set(rises.Peek() + 1)
+			slog.Debug("8bit: bell rings", "label", text, "count", v)
+		}
+		first = false
+	})
+	ring := pixel.Cued(el, rises.Get, 10, len(swings)-1)
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		v := count.Peek()
+		g.Sprite(2+swings[g.Shot(ring)], 5, icon.Bell, 0, pixel.Ink, 1)
+		if v > 0 {
+			s := short(v)
+			bw := pixel.MicroWidth(s) + 5
+			g.Frame(g.W-bw, 0, bw, 9, pixel.Notched, pixel.Bad)
+			g.Micro(g.W-bw+3, 2, s, pixel.AccentInk, 1)
+		}
+		g.Finish(g.State(el))
+	}, func() { count.Get() })
+	return el
 }

@@ -8,43 +8,50 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/chat"
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 func TestReactionsToggleYours(t *testing.T) {
-	wd := &world{clk: newClock()}
-	rs := []chat.Reaction{{Emoji: "love", Count: 3}, {Emoji: "fire", Count: 1, Mine: true}}
-	toggled := -1
-	tt := view(300, 100, wd, func(c *ui.Context) {
-		if r := chat.Reactions(c, "Reactions", rs, chat.ReactionsOptions{}); r.Toggled >= 0 {
-			toggled = r.Toggled
-		}
+	rs := ui.NewSignalFunc([]chat.Reaction{{ID: "l", Emoji: "love", Count: 3}, {ID: "f", Emoji: "fire", Count: 1, Mine: true}}, nil)
+	toggled, edits := "", 0
+	tt := view(t, 300, 100, uitest.Options{}, func() {
+		chat.Reactions("Reactions", rs, chat.ReactionsOptions{OnToggle: func(id string) { toggled = id }}).OnChange(func() { edits++ })
 	})
-	click(t, tt, "love 3")
-	if !rs[0].Mine || rs[0].Count != 4 || toggled != 0 {
-		t.Fatalf("after a click: %+v, toggled %d", rs[0], toggled)
+	tt.Click("love 3")
+	if got := rs.Peek()[0]; !got.Mine || got.Count != 4 || toggled != "l" || edits != 1 {
+		t.Fatalf("after a click: %+v, toggled %q, %d edits", got, toggled, edits)
 	}
-	click(t, tt, "fire 1")
-	if rs[1].Mine || rs[1].Count != 0 || toggled != 1 {
-		t.Fatalf("taking yours back: %+v", rs[1])
+	// The chip keeps the focus through its own edit.
+	tt.Key(0, ui.KeySpace)
+	if got := rs.Peek()[0]; got.Mine || got.Count != 3 || edits != 2 {
+		t.Fatalf("Space on the same chip: %+v, %d edits", got, edits)
 	}
-	for name, bad := range map[string]chat.Reaction{"negative": {Emoji: "love", Count: -1}, "mine at zero": {Emoji: "love", Mine: true}, "no such emoji": {Emoji: "nope", Count: 1}} {
+	tt.Click("fire 1")
+	if got := rs.Peek()[1]; got.Mine || got.Count != 0 || toggled != "f" || edits != 3 {
+		t.Fatalf("taking yours back: %+v", got)
+	}
+	uitest.Set(tt, rs, []chat.Reaction{{ID: "f", Emoji: "fire", Count: 7, Mine: true}})
+	r := tt.Find("fire 7")
+	if tt.Shows("love 3") || count(tt.Image(), int(r.X/2), int(r.Y/2), int(r.W/2), int(r.H/2), pixel.Accent) == 0 || edits != 3 {
+		t.Fatalf("the app's reactions: %d edits in %q", edits, tt.Texts())
+	}
+	for name, bad := range map[string]chat.Reaction{"negative": {ID: "a", Emoji: "love", Count: -1}, "mine at zero": {ID: "a", Emoji: "love", Mine: true}, "no such emoji": {ID: "a", Emoji: "nope", Count: 1}} {
 		mustPanic(t, name, func() {
-			view(300, 100, wd, func(c *ui.Context) { chat.Reactions(c, "R", []chat.Reaction{bad}, chat.ReactionsOptions{}) })
+			view(t, 300, 100, uitest.Options{}, func() {
+				chat.Reactions("R", ui.NewSignalFunc([]chat.Reaction{bad}, nil), chat.ReactionsOptions{})
+			})
 		})
 	}
 }
 
 func TestEmojiPickerPicksByKeysAcrossCategories(t *testing.T) {
-	wd := &world{clk: newClock()}
 	picked := ""
-	tt := view(400, 200, wd, func(c *ui.Context) {
-		if r := chat.EmojiPicker(c, "Emoji", chat.EmojiPickerOptions{}); r.Picked != "" {
-			picked = r.Picked
-		}
+	tt := view(t, 400, 200, uitest.Options{}, func() {
+		chat.EmojiPicker("Emoji", func(name string) { picked = name })
 	})
 	// A click picks the face under it: the grid's middle.
-	click(t, tt, "Emoji")
+	tt.Click("Emoji")
 	if picked != "dead" {
 		t.Fatalf("the click picked %q", picked)
 	}
@@ -58,7 +65,7 @@ func TestEmojiPickerPicksByKeysAcrossCategories(t *testing.T) {
 	}
 	// From the last face, a shorter category starts over.
 	tt.Key(0, ui.KeyEnd)
-	click(t, tt, "ITEMS")
+	tt.Click("ITEMS")
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
 	if picked != "coin" {
@@ -67,17 +74,14 @@ func TestEmojiPickerPicksByKeysAcrossCategories(t *testing.T) {
 }
 
 func TestStickerPickerPicksBigFaces(t *testing.T) {
-	wd := &world{clk: newClock()}
 	picked := ""
-	tt := view(400, 400, wd, func(c *ui.Context) {
-		if r := chat.StickerPicker(c, "Stickers", chat.StickerPickerOptions{}); r.Picked != "" {
-			picked = r.Picked
-		}
+	tt := view(t, 400, 400, uitest.Options{}, func() {
+		chat.StickerPicker("Stickers", func(name string) { picked = name })
 	})
-	if r := find(t, tt, "Stickers"); r.W != 2*4*40 {
+	if r := tt.Find("Stickers"); r.W != 2*4*40 {
 		t.Fatalf("four 40-dot stickers a row, got %v wide", r.W)
 	}
-	click(t, tt, "Stickers")
+	tt.Click("Stickers")
 	if picked != "sleep" {
 		t.Fatalf("the click picked %q", picked)
 	}
@@ -90,84 +94,101 @@ func TestStickerPickerPicksBigFaces(t *testing.T) {
 }
 
 func TestMentionInputCompletesMembers(t *testing.T) {
-	wd := &world{clk: newClock()}
-	v, mentioned := "", ""
-	tt := view(400, 200, wd, func(c *ui.Context) {
-		if r := chat.MentionInput(c, "Mention", &v, []string{"Aria", "Arthur", "Brom"}, chat.MentionInputOptions{}); r.Mentioned != "" {
-			mentioned = r.Mentioned
-		}
+	v, mentioned, edits := ui.NewSignal(""), "", 0
+	members := ui.NewSignalFunc([]string{"Aria", "Arthur", "Brom"}, nil)
+	tt := view(t, 400, 200, uitest.Options{}, func() {
+		chat.MentionInput("Mention", v, members, chat.MentionInputOptions{OnMention: func(m string) { mentioned = m }}).OnChange(func() { edits++ })
 	})
-	click(t, tt, "Mention")
+	tt.Click("Mention")
 	tt.Type("hi @ar")
-	find(t, tt, "@Aria  @Arthur")
+	if edits != 1 {
+		t.Fatalf("typing reported %d edits", edits)
+	}
+	tt.Find("@Aria  @Arthur")
+	uitest.Set(tt, members, []string{"Aria", "Brom"})
+	tt.Find("@Aria")
+	uitest.Set(tt, members, []string{"Aria", "Arthur", "Brom"})
 	tt.Key(0, ui.KeyTab)
-	if v != "hi @Aria " || mentioned != "Aria" {
-		t.Fatalf("value %q, mentioned %q", v, mentioned)
+	if v.Peek() != "hi @Aria " || mentioned != "Aria" || edits != 2 {
+		t.Fatalf("value %q, mentioned %q, %d edits", v.Peek(), mentioned, edits)
 	}
 	// Past a space the word is done: nothing is suggested.
 	tt.Type("ok")
-	if _, ok := tt.Find("@Aria  @Arthur"); ok {
+	if tt.Shows("@Aria  @Arthur") {
 		t.Fatal("suggestions outlived the mention")
+	}
+	edits = 0
+	uitest.Set(tt, v, "@br")
+	if !tt.Shows("@Brom") || edits != 0 {
+		t.Fatalf("the app's text: %d edits in %q", edits, tt.Texts())
 	}
 }
 
 func TestNotificationBellRingsOnlyWhenNewsArrives(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
-		wd := &world{clk: newClock(), reduce: reduce}
-		n, clicks := 0, 0
-		tt := view(200, 100, wd, func(c *ui.Context) {
-			if chat.NotificationBell(c, "Bell", n, chat.NotificationBellOptions{}).Clicked {
-				clicks++
-			}
+		n, clicks := ui.NewSignal(0), 0
+		tt := view(t, 200, 100, uitest.Options{Reduce: reduce}, func() {
+			chat.NotificationBell("Bell", n.Get, func() { clicks++ })
 		})
-		bell := find(t, tt, "Bell")
+		bell := tt.Find("Bell")
 		rest := count(tt.Image(), int(bell.X/2), int(bell.Y/2)+5, 3, 12, pixel.Ink)
 		swung := func() bool { return count(tt.Image(), int(bell.X/2), int(bell.Y/2)+5, 3, 12, pixel.Ink) != rest }
-		n = 3
-		tt.Frame()
+		uitest.Set(tt, n, 3)
 		if swung() == reduce {
 			t.Fatalf("reduce %v: the bell swung %v on news", reduce, !reduce)
 		}
-		wd.clk.t = wd.clk.t.Add(time.Second)
-		tt.Frame()
-		n = 1
-		tt.Frame()
+		tt.Advance(time.Second)
+		uitest.Set(tt, n, 1)
 		if swung() {
 			t.Fatalf("reduce %v: fewer notes rang the bell", reduce)
 		}
-		click(t, tt, "Bell")
+		tt.Click("Bell")
 		if clicks != 1 {
 			t.Fatal("the bell did not report its click")
 		}
 	}
+	full := ui.NewSignal(3)
+	tt := view(t, 200, 100, uitest.Options{}, func() { chat.NotificationBell("Bell", full.Get, func() {}) })
+	bell := tt.Find("Bell")
+	mounted := count(tt.Image(), int(bell.X/2), int(bell.Y/2)+5, 3, 12, pixel.Ink)
+	tt.Advance(time.Second)
+	if rest := count(tt.Image(), int(bell.X/2), int(bell.Y/2)+5, 3, 12, pixel.Ink); rest != mounted {
+		t.Fatalf("the bell rang as it mounted: %d dots, %d at rest", mounted, rest)
+	}
 	mustPanic(t, "negative", func() {
-		view(100, 100, &world{clk: newClock()}, func(c *ui.Context) { chat.NotificationBell(c, "Bell", -1, chat.NotificationBellOptions{}) })
+		view(t, 100, 100, uitest.Options{}, func() { chat.NotificationBell("Bell", func() int { return -1 }, func() {}) })
 	})
 }
 
 func TestCallControlsToggleAndHangUp(t *testing.T) {
-	wd := &world{clk: newClock()}
-	muted, camera, hung := false, true, 0
-	tt := view(300, 100, wd, func(c *ui.Context) {
-		if chat.CallControls(c, "Call", &muted, &camera, chat.CallControlsOptions{}).HungUp {
-			hung++
-		}
+	muted, camera, hung, edits := ui.NewSignal(false), ui.NewSignal(true), 0, 0
+	tt := view(t, 300, 100, uitest.Options{}, func() {
+		chat.CallControls("Call", muted, camera, func() { hung++ }).OnChange(func() { edits++ })
 	})
-	click(t, tt, "MUTE")
-	click(t, tt, "CAMERA")
-	click(t, tt, "HANG UP")
-	if !muted || camera || hung != 1 {
-		t.Fatalf("muted %v, camera %v, hung up %d", muted, camera, hung)
+	tt.Click("MUTE")
+	tt.Click("CAMERA")
+	tt.Click("HANG UP")
+	if !muted.Peek() || camera.Peek() || hung != 1 || edits != 2 {
+		t.Fatalf("muted %v, camera %v, hung up %d, %d edits", muted.Peek(), camera.Peek(), hung, edits)
+	}
+	r := tt.Find("MUTE")
+	slash := func() int { return count(tt.Image(), int(r.X/2), int(r.Y/2), 22, 22, pixel.Bad) }
+	uitest.Set(tt, muted, false)
+	off := slash()
+	uitest.Set(tt, muted, true)
+	if slash() <= off || edits != 2 {
+		t.Fatalf("the app's mute: %d then %d slash dots, %d edits", off, slash(), edits)
 	}
 }
 
 func TestVoiceMeterLightsBars(t *testing.T) {
-	wd := &world{clk: newClock()}
+	level := ui.NewSignal(0.0)
+	tt := view(t, 100, 50, uitest.Options{}, func() { chat.VoiceMeter("Voice", level, chat.VoiceMeterOptions{}) })
 	for _, tc := range []struct {
 		level           float64
 		good, warn, hot int
 	}{{0, 0, 0, 0}, {0.5, 4, 0, 0}, {1, 6, 1, 1}} {
-		tt := view(100, 50, wd, func(c *ui.Context) { chat.VoiceMeter(c, "Voice", tc.level, chat.VoiceMeterOptions{}) })
+		uitest.Set(tt, level, tc.level)
 		img := tt.Image()
 		// Each lit bar shows one dot on the bottom row.
 		if g, w, b := count(img, 0, 11, 23, 1, pixel.Good)/2, count(img, 0, 11, 23, 1, pixel.Warn)/2, count(img, 0, 11, 23, 1, pixel.Bad)/2; g != tc.good || w != tc.warn || b != tc.hot {
@@ -176,74 +197,91 @@ func TestVoiceMeterLightsBars(t *testing.T) {
 	}
 	for _, bad := range []float64{-0.1, 1.1, math.NaN()} {
 		mustPanic(t, "level", func() {
-			view(100, 50, wd, func(c *ui.Context) { chat.VoiceMeter(c, "Voice", bad, chat.VoiceMeterOptions{}) })
+			view(t, 100, 50, uitest.Options{}, func() { chat.VoiceMeter("Voice", bad, chat.VoiceMeterOptions{}) })
 		})
 	}
 }
 
 func TestAttachmentChipSizesAndRemoves(t *testing.T) {
-	wd := &world{clk: newClock()}
 	removed := 0
-	tt := view(500, 200, wd, func(c *ui.Context) {
+	tt := view(t, 500, 200, uitest.Options{}, func() {
 		for _, f := range []struct {
 			name string
 			size int64
 		}{{"map.png", 2_516_582}, {"song.mp3", 12 << 20}, {"a.txt", 812}, {"b.bin", 1024}} {
-			if chat.AttachmentChip(c, f.name, f.size, chat.AttachmentChipOptions{}).Removed {
-				removed++
-			}
+			chat.AttachmentChip(f.name, f.size, chat.AttachmentChipOptions{OnRemove: func() { removed++ }})
 		}
 	})
 	for _, s := range []string{"2.4 MB", "12 MB", "812 B", "1.0 KB"} {
-		find(t, tt, s)
+		tt.Find(s)
 	}
-	click(t, tt, "REMOVE a.txt")
+	tt.Click("REMOVE a.txt")
 	if removed != 1 {
 		t.Fatal("× did not remove")
 	}
 }
 
 func TestLinkPreviewOpensItsURL(t *testing.T) {
-	wd := &world{clk: newClock()}
-	tt := view(500, 200, wd, func(c *ui.Context) {
-		chat.LinkPreview(c, "https://example.com/a", "A long title that wraps over two lines here", "example.com", chat.LinkPreviewOptions{})
+	clicks := 0
+	tt := view(t, 500, 200, uitest.Options{}, func() {
+		chat.LinkPreview("https://example.com/a", "A long title that wraps over two lines here", "example.com", chat.LinkPreviewOptions{OnClick: func() { clicks++ }})
 	})
-	r := find(t, tt, "A long title that wraps over two lines here")
+	r := tt.Find("A long title that wraps over two lines here")
 	if r.H < 2*44 {
 		t.Fatalf("a two-line title needs room for the site: %v high", r.H)
 	}
-	click(t, tt, "A long title that wraps over two lines here")
+	tt.Click("A long title that wraps over two lines here")
 	tt.Key(0, ui.KeyEnter)
 	if got := tt.OpenedURLs(); len(got) != 2 || got[0] != "https://example.com/a" {
 		t.Fatalf("opened %q", got)
 	}
+	if clicks != 2 {
+		t.Fatalf("%d clicks reported", clicks)
+	}
 }
 
 func TestPollMovesYourVote(t *testing.T) {
-	wd := &world{clk: newClock()}
-	opts := []chat.PollOption{{Text: "Mage", Votes: 2}, {Text: "Knight", Votes: 1}}
-	mine, voted := -1, -1
-	tt := view(400, 200, wd, func(c *ui.Context) {
-		if r := chat.Poll(c, "Class?", opts, &mine, chat.PollOptions{}); r.Voted >= 0 {
-			voted = r.Voted
-		}
+	opts := ui.NewSignalFunc([]chat.PollOption{{ID: "m", Text: "Mage", Votes: 2}, {ID: "k", Text: "Knight", Votes: 1}}, nil)
+	mine, voted, edits := ui.NewSignal(""), "", 0
+	tt := view(t, 400, 200, uitest.Options{}, func() {
+		chat.Poll("Class?", opts, mine, chat.PollOptions{OnVote: func(id string) { voted = id }}).OnChange(func() { edits++ })
 	})
-	click(t, tt, "Knight, 1")
-	if mine != 1 || opts[1].Votes != 2 || voted != 1 {
-		t.Fatalf("first vote: mine %d, %+v", mine, opts)
+	tt.Click("Knight, 1")
+	if mine.Peek() != "k" || opts.Peek()[1].Votes != 2 || voted != "k" || edits != 1 {
+		t.Fatalf("first vote: mine %q, %+v", mine.Peek(), opts.Peek())
 	}
-	click(t, tt, "Mage, 2")
-	if mine != 0 || opts[0].Votes != 3 || opts[1].Votes != 1 {
-		t.Fatalf("moved vote: mine %d, %+v", mine, opts)
+	tt.Click("Mage, 2")
+	if mine.Peek() != "m" || opts.Peek()[0].Votes != 3 || opts.Peek()[1].Votes != 1 || edits != 2 {
+		t.Fatalf("moved vote: mine %q, %+v", mine.Peek(), opts.Peek())
 	}
-	voted = -1
-	click(t, tt, "Mage, 3")
-	if voted != -1 || opts[0].Votes != 3 {
+	voted = ""
+	tt.Click("Mage, 3")
+	if voted != "" || opts.Peek()[0].Votes != 3 || edits != 2 {
 		t.Fatal("voting again for your choice counted twice")
 	}
-	find(t, tt, "4 VOTES")
+	tt.Find("4 VOTES")
+	uitest.Set(tt, opts, []chat.PollOption{{ID: "m", Text: "Mage", Votes: 9}, {ID: "k", Text: "Knight", Votes: 1}})
+	tt.Find("Mage, 9")
+	tt.Find("10 VOTES")
+	if edits != 2 {
+		t.Fatalf("the app's votes: %d edits", edits)
+	}
+	// The only vote moves off and back.
+	uitest.Set(tt, mine, "k")
+	uitest.Set(tt, opts, []chat.PollOption{{ID: "m", Text: "Mage"}, {ID: "k", Text: "Knight", Votes: 1}})
+	tt.Click("Mage, 0")
+	tt.Click("Knight, 0")
+	if mine.Peek() != "k" || opts.Peek()[0].Votes != 0 || opts.Peek()[1].Votes != 1 {
+		t.Fatalf("the only vote: mine %q, %+v", mine.Peek(), opts.Peek())
+	}
+	uitest.MustPanic(t, `chat: Poll "Twins" duplicate key a (keys must be unique)`, func() {
+		view(t, 300, 100, uitest.Options{}, func() {
+			chat.Poll("Twins", ui.NewSignalFunc([]chat.PollOption{{ID: "a"}, {ID: "a"}}, nil), ui.NewSignal(""), chat.PollOptions{})
+		})
+	})
 	mustPanic(t, "lone option", func() {
-		one := -1
-		view(300, 100, wd, func(c *ui.Context) { chat.Poll(c, "Q", opts[:1], &one, chat.PollOptions{}) })
+		view(t, 300, 100, uitest.Options{}, func() {
+			chat.Poll("Q", ui.NewSignalFunc(opts.Peek()[:1], nil), ui.NewSignal(""), chat.PollOptions{})
+		})
 	})
 }

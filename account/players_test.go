@@ -6,27 +6,28 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/account"
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 func TestLanguagePickerChooses(t *testing.T) {
-	chosen := 0
-	var got account.LanguagePickerResult
-	tt := view(400, 300, newWorld(), func(c *ui.Context) {
-		if r := account.LanguagePicker(c, "Language", []account.Language{{Name: "English"}, {Name: "Deutsch"}}, &chosen, account.LanguagePickerOptions{}); r.Changed {
-			got = r
-		}
+	chosen, changed := ui.NewSignal("en"), 0
+	tt := view(t, 400, 300, uitest.Options{}, func() {
+		account.LanguagePicker("Language", []account.Language{{ID: "en", Name: "English"}, {ID: "de", Name: "Deutsch"}}, chosen, account.LanguagePickerOptions{}).OnChange(func() { changed++ })
 	})
+	if _, _, w, _ := dots(find(t, tt, "Language")); w != 160 {
+		t.Fatalf("the list is %d dots wide, want 160", w)
+	}
 	click(t, tt, "Deutsch")
-	if chosen != 1 || !got.Changed {
-		t.Fatalf("clicking Deutsch chose %d", chosen)
+	if chosen.Peek() != "de" || changed != 1 {
+		t.Fatalf("clicking Deutsch chose %s", chosen.Peek())
 	}
 }
 
 func TestPalettePickerTilesWearTheirPalettes(t *testing.T) {
-	chosen, changed := 0, false
-	tt := view(600, 300, newWorld(), func(c *ui.Context) {
-		changed = account.PalettePicker(c, "Palettes", &chosen, account.PalettePickerOptions{}).Changed || changed
+	chosen, changed := ui.NewSignal(0), 0
+	tt := view(t, 600, 300, uitest.Options{}, func() {
+		account.PalettePicker("Palettes", chosen).OnChange(func() { changed++ })
 	})
 	r := find(t, tt, "Palettes")
 	// Tile 3's title bar is Summer Night's own Accent.
@@ -34,75 +35,74 @@ func TestPalettePickerTilesWearTheirPalettes(t *testing.T) {
 	if c := tt.Image().RGBAAt(int(r.X)+2*(3*56+12), int(r.Y)+2*7); c.R != want.R || c.G != want.G || c.B != want.B {
 		t.Fatalf("Summer Night's tile title is %v, want %v", c, want)
 	}
-	tt.ClickAt(r.X+2*(3*56+28), r.Y+2*20)
+	tt.ClickAt(ui.Point{X: r.X + 2*(3*56+28), Y: r.Y + 2*20})
 	x, y, _, _ := dots(r)
 	// The chosen tile wears the app's Accent ring.
-	if chosen != 3 || !changed || at(tt.Image(), x+3*56+28, y) != pixel.Accent {
-		t.Fatalf("clicking Summer Night chose %d", chosen)
+	if chosen.Peek() != 3 || changed != 1 || at(tt.Image(), x+3*56+28, y) != pixel.Accent {
+		t.Fatalf("clicking Summer Night chose %d", chosen.Peek())
 	}
 }
 
 func TestVolumeMixerFaders(t *testing.T) {
-	mix, changed := account.Mix{BGM: 0.5, SE: 0.5, Voice: 0.5}, false
-	tt := view(400, 300, newWorld(), func(c *ui.Context) {
-		changed = account.VolumeMixer(c, "Mix", &mix, account.VolumeMixerOptions{}).Changed || changed
+	sig, changed := ui.NewSignal(account.Mix{BGM: 0.5, SE: 0.5, Voice: 0.5}), 0
+	tt := view(t, 400, 300, uitest.Options{}, func() {
+		account.VolumeMixer("Mix", sig).OnChange(func() { changed++ })
 	})
 	r := find(t, tt, "SE")
-	tt.Press(r.X+r.W/2, r.Y+2)
-	tt.Release(r.X+r.W/2, r.Y+2)
-	if mix.SE < 0.9 || mix.BGM != 0.5 || mix.Voice != 0.5 || !changed {
+	tt.Press(ui.Point{X: r.X + r.W/2, Y: r.Y + 2}, 0)
+	tt.Release(ui.Point{X: r.X + r.W/2, Y: r.Y + 2})
+	mix := sig.Peek()
+	if mix.SE < 0.9 || mix.BGM != 0.5 || mix.Voice != 0.5 || changed != 1 {
 		t.Fatalf("pressing the top of SE gave %+v", mix)
 	}
 	mustPanic(t, "a level past 1", func() {
-		view(400, 300, newWorld(), func(c *ui.Context) {
-			m := account.Mix{BGM: 2}
-			account.VolumeMixer(c, "M", &m, account.VolumeMixerOptions{})
+		view(t, 400, 300, uitest.Options{}, func() {
+			account.VolumeMixer("M", ui.NewSignal(account.Mix{BGM: 2}))
 		})
 	})
 }
 
 func TestDifficultySelectMovesThePointer(t *testing.T) {
-	chosen, changed := 1, false
-	tt := view(400, 300, newWorld(), func(c *ui.Context) {
-		changed = account.DifficultySelect(c, "Difficulty", &chosen, account.DifficultySelectOptions{}).Changed || changed
+	chosen, changed := ui.NewSignal(1), 0
+	tt := view(t, 400, 300, uitest.Options{}, func() {
+		account.DifficultySelect("Difficulty", chosen).OnChange(func() { changed++ })
 	})
 	click(t, tt, "Difficulty")
 	tt.Key(0, ui.KeyEnd)
 	x, y, _, _ := dots(find(t, tt, "Difficulty"))
 	img := tt.Image()
 	// The pointer is on NIGHTMARE, which is Bad.
-	if chosen != 3 || !changed || count(img, x, y+3*16, 12, 16, pixel.Accent) == 0 || count(img, x+14, y+3*16, 60, 16, pixel.Bad) == 0 {
-		t.Fatalf("End chose %d", chosen)
+	if chosen.Peek() != 3 || changed == 0 || count(img, x, y+3*16, 12, 16, pixel.Accent) == 0 || count(img, x+14, y+3*16, 60, 16, pixel.Bad) == 0 {
+		t.Fatalf("End chose %d", chosen.Peek())
 	}
 }
 
 func TestAccessibilityOptionsSetBoth(t *testing.T) {
-	a, changed := account.Access{Dot: 2}, false
-	tt := view(500, 300, newWorld(), func(c *ui.Context) {
-		changed = account.AccessibilityOptions(c, "Access", &a, account.AccessibilityOptionsOptions{}).Changed || changed
+	sig, changed := ui.NewSignal(account.Access{Dot: 2}), 0
+	tt := view(t, 500, 300, uitest.Options{}, func() {
+		account.AccessibilityOptions("Access", sig).OnChange(func() { changed++ })
 	})
 	click(t, tt, "REDUCE MOTION")
 	click(t, tt, "3")
-	if !a.Reduce || a.Dot != 3 || !changed {
-		t.Fatalf("after the switch and 3: %+v", a)
+	if a := sig.Peek(); !a.Reduce || a.Dot != 3 || changed != 2 {
+		t.Fatalf("after the switch and 3: %+v, %d changes", a, changed)
 	}
 	mustPanic(t, "a dot of 5", func() {
-		view(500, 300, newWorld(), func(c *ui.Context) {
-			b := account.Access{Dot: 5}
-			account.AccessibilityOptions(c, "A", &b, account.AccessibilityOptionsOptions{})
+		view(t, 500, 300, uitest.Options{}, func() {
+			account.AccessibilityOptions("A", ui.NewSignal(account.Access{Dot: 5}))
 		})
 	})
 }
 
 func TestAccountSwitcherChoosesSlots(t *testing.T) {
-	cur, changed := 0, false
-	tt := view(600, 300, newWorld(), func(c *ui.Context) {
-		changed = account.AccountSwitcher(c, "Players", [4]string{"Aria", "", "", ""}, &cur, account.AccountSwitcherOptions{}).Changed || changed
+	cur, changed := ui.NewSignal(0), 0
+	tt := view(t, 600, 300, uitest.Options{}, func() {
+		account.AccountSwitcher("Players", [4]string{"Aria", "", "", ""}, cur).OnChange(func() { changed++ })
 	})
 	find(t, tt, "P1, Aria, IN USE")
 	click(t, tt, "P3, OPEN")
-	if cur != 2 || !changed {
-		t.Fatalf("P3 chose %d", cur)
+	if cur.Peek() != 2 || changed != 1 {
+		t.Fatalf("P3 chose %d", cur.Peek())
 	}
 	// P3 is green; chosen, its frame is too.
 	x, y, _, _ := dots(find(t, tt, "P3, OPEN, IN USE"))
@@ -117,36 +117,33 @@ func TestAccountSwitcherChoosesSlots(t *testing.T) {
 }
 
 func TestPlayerSelectChooses(t *testing.T) {
-	players := 1
-	var got account.PlayerSelectResult
-	tt := view(400, 300, newWorld(), func(c *ui.Context) {
-		if r := account.PlayerSelect(c, "Players", &players, account.PlayerSelectOptions{}); r.Changed || r.Chosen {
-			got = r
-		}
+	players, changed, chosen := ui.NewSignal(1), 0, 0
+	tt := view(t, 400, 300, uitest.Options{}, func() {
+		account.PlayerSelect("Players", players, account.PlayerSelectOptions{OnChoose: func() { chosen++ }}).OnChange(func() { changed++ })
 	})
 	click(t, tt, "Players")
+	changed, chosen = 0, 0
+	uitest.Set(tt, players, 1)
 	tt.Key(0, ui.KeyDown)
-	if players != 2 || !got.Changed {
-		t.Fatalf("Down gave %d players", players)
+	if players.Peek() != 2 || changed != 1 {
+		t.Fatalf("Down gave %d players", players.Peek())
 	}
-	got = account.PlayerSelectResult{}
 	tt.Key(0, ui.KeyEnter)
-	if !got.Chosen || players != 2 {
-		t.Fatalf("Enter: %+v", got)
+	if chosen != 1 || players.Peek() != 2 {
+		t.Fatalf("Enter chose %d times", chosen)
 	}
 	mustPanic(t, "three players", func() {
-		view(400, 300, newWorld(), func(c *ui.Context) {
-			p := 3
-			account.PlayerSelect(c, "P", &p, account.PlayerSelectOptions{})
+		view(t, 400, 300, uitest.Options{}, func() {
+			account.PlayerSelect("P", ui.NewSignal(3), account.PlayerSelectOptions{})
 		})
 	})
 }
 
 func TestAboutAndPatchNotesRead(t *testing.T) {
-	tt := view(500, 400, newWorld(), func(c *ui.Context) {
-		ui.Row(c).Children(func() {
-			account.About(c, "GAME", "1.2", account.AboutOptions{Credits: []account.Credit{{Role: "Art", Name: "Ann"}}})
-			account.PatchNotes(c, "Notes", []account.Patch{{Version: "v2", Added: []string{"Boats"}, Fixed: []string{"Rain"}}}, account.PatchNotesOptions{Width: 120})
+	tt := view(t, 500, 400, uitest.Options{}, func() {
+		ui.Row().Children(func() {
+			account.About("GAME", "1.2", account.AboutOptions{Credits: []account.Credit{{Role: "Art", Name: "Ann"}}})
+			account.PatchNotes("Notes", []account.Patch{{Version: "v2", Added: []string{"Boats"}, Fixed: []string{"Rain"}}}, account.PatchNotesOptions{Width: 120})
 		})
 	})
 	for _, l := range []string{"VERSION 1.2", "CREDITS", "Art", "Ann", "ADDED: Boats", "FIXED: Rain"} {
@@ -157,6 +154,6 @@ func TestAboutAndPatchNotesRead(t *testing.T) {
 		t.Fatal("the ADDED tag is not Good")
 	}
 	mustPanic(t, "no version", func() {
-		view(500, 400, newWorld(), func(c *ui.Context) { account.About(c, "G", "", account.AboutOptions{}) })
+		view(t, 500, 400, uitest.Options{}, func() { account.About("G", "", account.AboutOptions{}) })
 	})
 }

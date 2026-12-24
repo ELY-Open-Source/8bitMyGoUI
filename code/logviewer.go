@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
@@ -27,7 +28,9 @@ var levels = []struct {
 	slot pixel.Slot
 }{{"DEBUG", pixel.Faint}, {"INFO", pixel.Ink}, {"WARN", pixel.Warn}, {"ERROR", pixel.Bad}}
 
+// LogLine is a log line; ID stays with it.
 type LogLine struct {
+	ID    string
 	At    time.Time
 	Level Level
 	Text  string
@@ -36,67 +39,74 @@ type LogLine struct {
 type LogViewerOptions struct {
 	// Width and Height are dots; zeros mean 260 by 120.
 	Width, Height int
-	Disabled      bool
 }
 
-type LogViewerResult struct {
-	Element ui.Element
-	// Changed is the level filter.
-	Changed bool
-}
-
-type logKey struct{}
-
-// LogViewer colors lines by level, hides those under *least, follows.
-func LogViewer(c *ui.Context, text string, lines []LogLine, least *Level, o LogViewerOptions) LogViewerResult {
-	k := pixel.K(c)
-	if *least < Debug || *least > Error {
-		panic(fmt.Sprintf("code: LogViewer level %d", *least))
-	}
-	for _, l := range lines {
-		if l.Level < Debug || l.Level > Error {
-			panic(fmt.Sprintf("code: LogViewer line %q has level %d", l.Text, l.Level))
+// LogViewer colors lines by level, hides those under least, follows.
+func LogViewer[V ui.ListValue[LogLine]](text string, lines V, least *ui.Signal[Level], o LogViewerOptions) ui.Element {
+	need("LogViewer", text, "lines", lines)
+	need("LogViewer", text, "least signal", least)
+	k, read := pixel.K(), list[LogLine](lines)
+	lowest := ui.NewMemo(func() Level {
+		v := least.Get()
+		if v < Debug || v > Error {
+			panic(fmt.Sprintf("code: LogViewer level %d", v))
 		}
-	}
+		return v
+	})
+	shown := ui.NewMemoFunc(func() []LogLine {
+		var out []LogLine
+		for _, l := range read() {
+			if l.Level < Debug || l.Level > Error {
+				panic(fmt.Sprintf("code: LogViewer line %q has level %d", l.Text, l.Level))
+			}
+			if l.Level >= lowest.Get() {
+				out = append(out, l)
+			}
+		}
+		return out
+	}, nil)
+	shown.Peek()
 	w, h := pixel.Or("LogViewer Width", o.Width, 260), pixel.Or("LogViewer Height", o.Height, 120)
-	names := make([]string, len(levels))
+	options := make([]input.Option, len(levels))
 	for i, l := range levels {
-		names[i] = l.name
+		options[i] = input.Option{ID: l.name, Label: l.name}
 	}
-	var res LogViewerResult
-	res.Element = ui.Column(c).Width(k.D(w)).Gap(k.D(3)).Children(func() {
-		res.Changed = input.Segmented(c, text, names, (*int)(least), input.SegmentedOptions{Disabled: o.Disabled}).Changed
-		layout.Panel(c, layout.PanelOptions{Style: pixel.Sunken, Fill: pixel.Well, Padding: 2}, func() {
-			box := ui.Box(c).FillWidth().Height(k.D(h))
-			s := ui.Local(box, logKey{}, func() ui.ScrollState { return ui.ScrollState{} })
-			box.Children(func() {
-				layout.ScrollArea(c, s, layout.ScrollAreaOptions{Label: text, Follow: true, Disabled: o.Disabled}, func() {
-					ui.Column(c).FillWidth().Children(func() {
-						for _, l := range lines {
-							if l.Level >= *least {
-								row(c, k, l)
-							}
-						}
+	chosen := ui.NewSignal(levels[lowest.Peek()].name)
+	ui.Watch(lowest.Get, func(v, _ Level) { chosen.Set(levels[v].name) })
+	scroll := ui.NewScrollState()
+	root := ui.Column().Style(style.Width(k.D(w)), style.Gap(k.D(3)))
+	return root.Children(func() {
+		filter := input.Segmented(text, options, chosen)
+		filter.OnChange(func() {
+			for i, l := range levels {
+				if l.name == chosen.Peek() {
+					least.Set(Level(i))
+				}
+			}
+			slog.Debug("8bit: log viewer", "label", text, "least", chosen.Peek())
+			root.SetChanged()
+		})
+		layout.Panel(layout.PanelOptions{Style: pixel.Sunken, Fill: pixel.Well, Padding: 2}, func() {
+			ui.Box().Style(style.Width(style.Fill), style.Height(k.D(h))).Children(func() {
+				layout.ScrollArea(scroll, layout.ScrollAreaOptions{Label: text, Follow: true}, func() {
+					ui.Column().Style(style.Width(style.Fill)).Children(func() {
+						pixel.For(shown, func(l LogLine) string { return l.ID }, func(l LogLine) { row(k, l) })
 					})
-				}).Element.Fill()
+				}).Style(style.Width(style.Fill), style.Height(style.Fill))
 			})
 		})
 	})
-	if res.Changed {
-		slog.Debug("8bit: log viewer", "label", text, "least", levels[*least].name)
-	}
-	return res
 }
 
 // row is a line: time, level, words in its slot.
-func row(c *ui.Context, k pixel.Kit, l LogLine) {
+func row(k pixel.Kit, l LogLine) {
 	lv, at := levels[l.Level], l.At.Format("15:04:05")
-	ui.Row(c).FillWidth().Gap(k.D(4)).Role(ui.RoleText).Label(at + " " + lv.name + " " + l.Text).Children(func() {
-		ui.Box(c).Size(k.D(56), k.D(pixel.LineHeight)).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+	ui.Row().Style(style.Width(style.Fill), style.Gap(k.D(4))).Role(ui.RoleText).Label(at + " " + lv.name + " " + l.Text).Children(func() {
+		head := ui.Box().Style(style.Size(k.D(56), style.Length(k.D(pixel.LineHeight))))
+		pixel.Paint(k, head, func(g pixel.Canvas) {
 			g.Micro(0, 4, at, pixel.Faint, 1)
 			g.Micro(34, 4, lv.name, lv.slot, 1)
-		})
-		pixel.Text(c, l.Text, pixel.TextOptions{Slot: lv.slot, Wrap: true}).Grow(1)
+		}, nil)
+		pixel.Text(l.Text, pixel.TextOptions{Slot: lv.slot, Wrap: true}).Style(style.Grow(1))
 	})
 }

@@ -3,8 +3,10 @@ package chat
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/data"
@@ -18,37 +20,68 @@ type Message struct {
 	Mine       bool
 }
 
-// listed is a chat list's choice; Submitted is Enter.
-type listed struct {
-	Element            ui.Element
-	Changed, Submitted bool
+// need panics on a missing required value.
+func need(component, label, what string, v any) {
+	if pixel.IsNil(v) {
+		panic(fmt.Sprintf("chat: %s %q requires non-nil %s", component, label, what))
+	}
 }
 
-// list is a data.List of n named rows.
-func list(c *ui.Context, k pixel.Kit, text string, n int, selected *int, w, h int, disabled bool, name func(i int) string, row func(i int)) listed {
-	if *selected < -1 || *selected >= n {
-		panic(fmt.Sprintf("chat: %s selects %d of %d rows", text, *selected, n))
+// reader reads items, following them in a binding.
+func reader[T any, V ui.ListValue[T]](items V) func() []T {
+	switch x := any(items).(type) {
+	case []T:
+		return func() []T { return x }
+	case func() []T:
+		return x
 	}
-	var r data.ListResult
-	e := ui.Box(c).Width(k.D(w)).Children(func() {
-		r = data.List(c, text, n, selected, data.ListOptions{Height: h, Disabled: disabled}, name, row)
-	})
-	return listed{Element: e, Changed: r.Changed, Submitted: r.Submitted}
+	return any(items).(interface{ Get() []T }).Get
+}
+
+// unique panics on twin keys, naming the component.
+func unique[T any](component, label string, items []T, id func(T) string) []string {
+	out, seen := make([]string, len(items)), map[string]bool{}
+	for i, it := range items {
+		k := id(it)
+		if seen[k] {
+			panic(fmt.Sprintf("%s duplicate key %v (keys must be unique)", fmt.Sprintf("chat: %s %q", component, label), k))
+		}
+		out[i], seen[k] = k, true
+	}
+	return out
+}
+
+// find is the item with id, else zero.
+func find[T any](list []T, id func(T) string, want string) (it T) {
+	if i := slices.IndexFunc(list, func(x T) bool { return id(x) == want }); i >= 0 {
+		it = list[i]
+	}
+	return it
+}
+
+// same is a row key that is its own ID.
+func same(id string) string { return id }
+
+// list is a data.List of w dots.
+func list[T any](text string, items func() []T, id func(T) string, selected *ui.Signal[string], w int, o data.ListOptions[T], name func(T) string, row func(T)) ui.Element {
+	k := pixel.K()
+	return data.List(text, items, id, selected, o, name, row).Style(style.Width(k.D(w)))
 }
 
 // para wraps s to w dots, hugging its lines.
-func para(c *ui.Context, k pixel.Kit, s string, w, maxLines int, ink pixel.Slot) ui.Element {
+func para(k pixel.Kit, s string, w, maxLines int, ink pixel.Slot) ui.Element {
 	lines := pixel.Wrap(s, w, maxLines)
 	lw := 0
 	for _, l := range lines {
 		lw = max(lw, pixel.Measure(l))
 	}
-	return ui.Box(c).Role(ui.RoleText).Label(s).Size(k.D(lw), k.D(len(lines)*pixel.LineHeight)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := ui.Box().Role(ui.RoleText).Label(s).Style(style.Width(k.D(lw)), style.Height(k.D(len(lines)*pixel.LineHeight)))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
 		for i, l := range lines {
 			g.Text(0, i*pixel.LineHeight, l, ink, 1)
 		}
-	})
+	}, nil)
+	return el
 }
 
 // line is s cut to w dots with an ellipsis.
@@ -75,16 +108,22 @@ func tagW(s string) int {
 }
 
 // rule centers label on a line across w dots.
-func rule(c *ui.Context, k pixel.Kit, label string, w int, ink, edge pixel.Slot) ui.Element {
-	tw := tagW(label)
-	if w < tw+16 {
-		panic(fmt.Sprintf("chat: a %d-dot rule cannot hold %q", w, label))
-	}
-	return ui.Box(c).Role(ui.RoleText).Label(label).Size(k.D(w), k.D(pixel.LineHeight)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+func rule(k pixel.Kit, label func() string, w int, ink, edge pixel.Slot) ui.Element {
+	fits := ui.NewMemo(func() string {
+		s := label()
+		if w < tagW(s)+16 {
+			panic(fmt.Sprintf("chat: a %d-dot rule cannot hold %q", w, s))
+		}
+		return s
+	})
+	el := ui.Box().Role(ui.RoleText).Label(fits).Style(style.Width(k.D(w)), style.Height(k.D(pixel.LineHeight)))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		s := fits.Peek()
+		tw := tagW(s)
 		x, y := (w-tw)/2, pixel.LineHeight/2
 		g.HLine(0, y, x-4, edge)
 		g.HLine(x+tw+4, y, w-x-tw-4, edge)
-		tag(g, x, 0, label, ink)
-	})
+		tag(g, x, 0, s, ink)
+	}, func() { fits.Get() })
+	return el
 }

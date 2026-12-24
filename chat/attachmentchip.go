@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/display"
@@ -16,13 +17,9 @@ import (
 
 type AttachmentChipOptions struct {
 	// Width caps the name in dots; zero means 100.
-	Width    int
-	Disabled bool
-}
-
-type AttachmentChipResult struct {
-	Element ui.Element
-	Removed bool
+	Width int
+	// OnRemove hears the ×.
+	OnRemove func()
 }
 
 // kinds pick a file's icon by its extension.
@@ -33,8 +30,8 @@ var kinds = map[string]*pixel.Sprite{
 }
 
 // AttachmentChip shows a file's icon, name, size and ×.
-func AttachmentChip(c *ui.Context, name string, size int64, o AttachmentChipOptions) AttachmentChipResult {
-	k := pixel.K(c)
+func AttachmentChip(name string, size int64, o AttachmentChipOptions) ui.Element {
+	k := pixel.K()
 	if size < 0 {
 		panic(fmt.Sprintf("chat: attachment %q has size %d", name, size))
 	}
@@ -42,20 +39,20 @@ func AttachmentChip(c *ui.Context, name string, size int64, o AttachmentChipOpti
 	if !ok {
 		sp = icon.File
 	}
-	var res AttachmentChipResult
-	res.Element = ui.Row(c).Gap(k.D(3)).Padding(k.D(2), k.D(2), k.D(2), k.D(4)).AlignItems(ui.Center).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		g.Frame(0, 0, g.W, g.H, pixel.Notched, pixel.Face)
-	}).Children(func() {
-		display.Icon(c, sp, display.IconOptions{Slot: pixel.Faint})
-		pixel.Text(c, line(name, pixel.Or("AttachmentChip Width", o.Width, 100)), pixel.TextOptions{})
-		pixel.Text(c, bytes(size), pixel.TextOptions{Slot: pixel.Faint})
-		if input.IconButton(c, icon.Close, k.Msg("remove")+" "+name, input.IconButtonOptions{Variant: input.Ghost, Size: input.Small, Disabled: o.Disabled}).Clicked {
-			res.Removed = true
+	shown := line(name, pixel.Or("AttachmentChip Width", o.Width, 100))
+	el := ui.Row().Style(style.Gap(k.D(3)), style.Padding(k.D(2), k.D(2), k.D(2), k.D(4)), style.Align(style.Center))
+	pixel.Paint(k, el, func(g pixel.Canvas) { g.Frame(0, 0, g.W, g.H, pixel.Notched, pixel.Face) }, nil)
+	return el.Children(func() {
+		display.Icon(sp, display.IconOptions{Slot: pixel.Faint})
+		pixel.Text(shown, pixel.TextOptions{})
+		pixel.Text(bytes(size), pixel.TextOptions{Slot: pixel.Faint})
+		input.IconButton(pixel.Fixed(icon.Close), k.Msg("remove")+" "+name, func() {
 			slog.Debug("8bit: attachment removed", "name", name)
-		}
+			if o.OnRemove != nil {
+				o.OnRemove()
+			}
+		}, input.IconButtonOptions{Variant: pixel.Fixed(input.Ghost), Size: input.Small})
 	})
-	return res
 }
 
 // bytes prints n in binary units, tenths below ten.

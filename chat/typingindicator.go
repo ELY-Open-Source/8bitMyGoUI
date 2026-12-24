@@ -3,6 +3,7 @@ package chat
 import (
 	"fmt"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/display"
@@ -15,15 +16,15 @@ type TypingIndicatorOptions struct {
 }
 
 // TypingIndicator bounces three dots in a bubble while name types.
-func TypingIndicator(c *ui.Context, name string, o TypingIndicatorOptions) ui.Element {
-	k := pixel.K(c)
+func TypingIndicator(name string, o TypingIndicatorOptions) ui.Element {
+	k := pixel.K()
 	ink := o.Slot
 	if ink == pixel.Ink {
 		ink = pixel.Faint
 	}
-	return display.Bubble(c, display.BubbleOptions{Tail: display.Left, At: 4}, func() {
-		ui.Box(c).Role(ui.RoleStatus).Label(fmt.Sprintf(k.Msg("typing"), name)).Size(k.D(17), k.D(7)).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+	return display.Bubble(display.BubbleOptions{Tail: pixel.Fixed(display.Left), At: pixel.Fixed(4)}, func() {
+		el := ui.Box().Role(ui.RoleStatus).Label(fmt.Sprintf(k.Msg("typing"), name)).Style(style.Width(k.D(17)), style.Height(k.D(7)))
+		pixel.Paint(k, el, func(g pixel.Canvas) {
 			// Each dot hops in turn, then a rest step.
 			hop := g.Step(6) % 4
 			for i := range 3 {
@@ -33,6 +34,6 @@ func TypingIndicator(c *ui.Context, name string, o TypingIndicatorOptions) ui.El
 				}
 				g.Rect(i*7, y, 3, 3, ink)
 			}
-		})
-	}).AlignSelf(ui.Start)
+		}, nil)
+	}).Style(style.AlignSelf(style.Start))
 }

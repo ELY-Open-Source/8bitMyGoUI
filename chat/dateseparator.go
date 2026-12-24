@@ -16,12 +16,17 @@ type DateSeparatorOptions struct {
 }
 
 // DateSeparator rules a line with TODAY, YESTERDAY or the date.
-func DateSeparator(c *ui.Context, day time.Time, o DateSeparatorOptions) ui.Element {
-	k := pixel.K(c)
-	now := k.Now()
+func DateSeparator(day time.Time, o DateSeparatorOptions) ui.Element {
+	k := pixel.K()
 	// At midnight today becomes yesterday.
-	k.At(c, time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location()))
-	return rule(c, k, dayName(k, day.In(now.Location()), now), pixel.Or("DateSeparator Width", o.Width, 200), pixel.Faint, pixel.Edge)
+	now := pixel.At(func(now time.Time) time.Time {
+		return time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location())
+	})
+	label := func() string {
+		n := now.Get()
+		return dayName(k, day.In(n.Location()), n)
+	}
+	return rule(k, label, pixel.Or("DateSeparator Width", o.Width, 200), pixel.Faint, pixel.Edge)
 }
 
 // dayName is TODAY, YESTERDAY, or the locale's short date.

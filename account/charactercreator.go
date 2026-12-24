@@ -1,9 +1,11 @@
 package account
 
 import (
+	"fmt"
 	"log/slog"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -108,51 +110,58 @@ var (
 	`)}
 )
 
-type CharacterCreatorOptions struct {
-	Disabled bool
-}
-
-type CharacterCreatorResult struct {
-	Element ui.Element
-	Changed bool
-}
-
 // CharacterCreator cycles hair, eyes, outfit and colors; a live avatar.
-func CharacterCreator(c *ui.Context, text string, look *Look, o CharacterCreatorOptions) CharacterCreatorResult {
-	k := pixel.K(c)
+func CharacterCreator(text string, look *ui.Signal[Look]) ui.Element {
+	need("CharacterCreator", text, "look signal", look)
+	k := pixel.K()
 	styles, looks, wears, hueNames := words(k, "styles"), words(k, "looks"), words(k, "outfits"), words(k, "hues")
-	var res CharacterCreatorResult
-	res.Element = ui.Row(c).Gap(k.D(8)).AlignItems(ui.Center).Role(ui.RoleGroup).Label(text).Children(func() {
-		shown := *look
-		say := strings.Join([]string{styles[look.Hair], looks[look.Eyes], wears[look.Outfit], hueNames[look.HairColor], hueNames[look.OutfitColor]}, ", ")
-		ui.Box(c).Size(k.D(56), k.D(56)).Role(ui.RoleImage).Label(say).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+	ui.Watch(look.Get, func(l, _ Look) {
+		for _, p := range [][2]int{{l.Hair, len(hair)}, {l.Eyes, len(eyes)}, {l.Outfit, len(outfits)}, {l.HairColor, len(hues)}, {l.OutfitColor, len(hues)}} {
+			if p[0] < 0 || p[0] >= p[1] {
+				panic(fmt.Sprintf("account: CharacterCreator %q invalid look %+v (index out of range)", text, l))
+			}
+		}
+	})
+	root := ui.Row().Style(style.Gap(k.D(8)), style.Align(style.Center)).Role(ui.RoleGroup).Label(text)
+	root.Children(func() {
+		say := func() string {
+			l := look.Get()
+			return strings.Join([]string{styles[l.Hair], looks[l.Eyes], wears[l.Outfit], hueNames[l.HairColor], hueNames[l.OutfitColor]}, ", ")
+		}
+		avatar := ui.Box().Style(style.Width(k.D(56)), style.Height(k.D(56))).Role(ui.RoleImage).Label(say)
+		pixel.Paint(k, avatar, func(g pixel.Canvas) {
+			shown := look.Peek()
 			g.Frame(0, 0, 56, 56, pixel.Sunken, pixel.Well)
 			g.Sprite(4, 4, head, 0, pixel.Ink, 3)
 			g.Sprite(4+3*4, 4, eyes[shown.Eyes], 0, pixel.Ink, 3)
 			g.Sprite(4, 4, hair[shown.Hair], 0, hues[shown.HairColor], 3)
 			g.Sprite(4, 4+3*10, outfits[shown.Outfit], 0, hues[shown.OutfitColor], 3)
-		})
-		ui.Column(c).Gap(k.D(2)).Children(func() {
+		}, func() { look.Get() })
+		ui.Column().Style(style.Gap(k.D(2))).Children(func() {
 			for _, row := range []struct {
 				key   string
 				names []string
-				at    *int
+				at    func(l *Look) *int
 			}{
-				{"hair", styles, &look.Hair}, {"eyes", looks, &look.Eyes}, {"outfit", wears, &look.Outfit},
-				{"hair_color", hueNames, &look.HairColor}, {"outfit_color", hueNames, &look.OutfitColor},
+				{"hair", styles, func(l *Look) *int { return &l.Hair }}, {"eyes", looks, func(l *Look) *int { return &l.Eyes }},
+				{"outfit", wears, func(l *Look) *int { return &l.Outfit }}, {"hair_color", hueNames, func(l *Look) *int { return &l.HairColor }},
+				{"outfit_color", hueNames, func(l *Look) *int { return &l.OutfitColor }},
 			} {
-				ui.Row(c).Gap(k.D(4)).AlignItems(ui.Center).Children(func() {
-					mark(c, k, k.Msg(row.key), pixel.Faint, 64)
-					if OptionCycler(c, k.Msg(row.key), row.names, row.at, OptionCyclerOptions{Width: 48, Disabled: o.Disabled}).Changed {
-						res.Changed = true
-					}
+				ui.Row().Style(style.Gap(k.D(4)), style.Align(style.Center)).Children(func() {
+					mark(k, k.Msg(row.key), pixel.Faint, 64)
+					cycler(k, k.Msg(row.key), func() []string { return row.names }, func() int {
+						l := look.Get()
+						return *row.at(&l)
+					}, func(i int) {
+						l := look.Peek()
+						*row.at(&l) = i
+						look.Set(l)
+						slog.Debug("8bit: character creator", "label", text, "look", l)
+						root.SetChanged()
+					}, 48)
 				})
 			}
 		})
 	})
-	if res.Changed {
-		slog.Debug("8bit: character creator", "label", text, "look", *look)
-	}
-	return res
+	return root
 }

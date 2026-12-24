@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
@@ -15,36 +16,36 @@ type ComposerOptions struct {
 	Placeholder string
 	// Width is in dots, zero 160; Lines zero means 2.
 	Width, Lines int
-	Disabled     bool
-}
-
-type ComposerResult struct {
-	Element ui.Element
-	Changed bool
-	// Sent is the text sent this frame, else empty.
-	Sent string
 }
 
 // Composer: Enter or SEND ▶ sends; Shift+Enter breaks lines.
-func Composer(c *ui.Context, text string, value *string, o ComposerOptions) ComposerResult {
-	k := pixel.K(c)
+func Composer(text string, value *ui.Signal[string], onSend func(text string), o ComposerOptions) ui.Element {
+	need("Composer", text, "value signal", value)
+	need("Composer", text, "onSend", onSend)
+	k := pixel.K()
 	lines := pixel.Or("Composer Lines", o.Lines, 2)
-	var res ComposerResult
-	res.Element = ui.Row(c).Gap(k.D(4)).AlignItems(ui.End).Children(func() {
-		f := input.TextArea(c, text, value, input.TextAreaOptions{Placeholder: o.Placeholder, Width: o.Width, Lines: lines, Disabled: o.Disabled, EnterSends: true})
-		empty := strings.TrimSpace(*value) == ""
-		b := input.Button(c, k.Msg("send"), input.ButtonOptions{Disabled: o.Disabled || empty})
-		res.Changed = f.Changed
-		if f.Changed {
-			slog.Debug("8bit: composer changed", "label", text, "runes", utf8.RuneCountInString(*value))
+	root := ui.Row().Style(style.Gap(k.D(4)), style.Align(style.End))
+	var editor ui.Element
+	empty := func(s string) bool { return strings.TrimSpace(s) == "" }
+	send := func() {
+		sent := value.Peek()
+		if empty(sent) {
+			return
 		}
-		if (f.Submitted || b.Clicked) && !empty && !o.Disabled {
-			res.Sent, *value = *value, ""
-			// The cleared field shows next frame and keeps focus.
-			f.Input.Focus()
-			c.Invalidate()
-			slog.Debug("8bit: composer sent", "label", text, "runes", utf8.RuneCountInString(res.Sent))
-		}
+		value.Set("")
+		// Send turns off under the focus.
+		editor.Focus()
+		slog.Debug("8bit: composer sent", "label", text, "runes", utf8.RuneCountInString(sent))
+		root.SetChanged()
+		onSend(sent)
+	}
+	return root.Children(func() {
+		var field ui.Element
+		field, editor = input.TextArea(text, value, input.TextAreaOptions{Placeholder: o.Placeholder, Width: o.Width, Lines: lines, EnterSends: true, OnSubmit: func(string) { send() }})
+		field.OnChange(func() {
+			slog.Debug("8bit: composer changed", "label", text, "runes", utf8.RuneCountInString(value.Peek()))
+			root.SetChanged()
+		})
+		input.Button(k.Msg("send"), send, input.ButtonOptions{}).Disabled(ui.NewMemo(func() bool { return empty(value.Get()) }))
 	})
-	return res
 }

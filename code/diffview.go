@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/layout"
@@ -20,42 +21,51 @@ type change struct {
 }
 
 // DiffView marks lines removed with -, added with +.
-func DiffView(c *ui.Context, text, before, after string, o DiffViewOptions) ui.Element {
-	k := pixel.K(c)
-	changes := diff(strings.Split(tidy(before), "\n"), strings.Split(tidy(after), "\n"))
-	// Rows share the longest width, so tints line up.
-	w := 0
-	for _, ch := range changes {
-		w = max(w, 32+pixel.Measure(ch.text))
-	}
-	return layout.Panel(c, layout.PanelOptions{Style: pixel.Sunken, Fill: pixel.Well, Padding: 2}, func() {
-		for _, ch := range changes {
-			ui.Box(c).Size(k.D(w), k.D(pixel.LineHeight)).Role(ui.RoleText).Label(string(ch.sign) + " " + ch.text).Draw(func(p *ui.Painter, r ui.Rect) {
-				g := k.Canvas(p, r)
-				// Changed lines take their color and a left bar.
-				ink, text := pixel.Faint, pixel.Ink
-				switch ch.sign {
-				case '+':
-					ink, text = pixel.Good, pixel.Good
-				case '-':
-					ink, text = pixel.Bad, pixel.Bad
-				}
-				if ch.sign != ' ' {
-					g.Rect(0, 0, 2, g.H, ink)
-				}
-				num := func(x, n int) {
-					if n > 0 {
-						s := fmt.Sprint(n)
-						g.Micro(x-pixel.MicroWidth(s), 4, s, pixel.Faint, 1)
-					}
-				}
-				num(11, ch.old)
-				num(23, ch.new)
-				g.Text(26, 0, string(ch.sign), ink, 1)
-				g.Text(32, 0, ch.text, text, 1)
-			})
-		}
+func DiffView[B, A ui.StringValue](text string, before B, after A, o DiffViewOptions) ui.Element {
+	need("DiffView", text, "before", before)
+	need("DiffView", text, "after", after)
+	k, was, is := pixel.K(), pixel.Str(before), pixel.Str(after)
+	return layout.Panel(layout.PanelOptions{Style: pixel.Sunken, Fill: pixel.Well, Padding: 2}, func() {
+		pixel.Dynamic(func() {
+			changes := diff(strings.Split(tidy(was.Get()), "\n"), strings.Split(tidy(is.Get()), "\n"))
+			// Rows share the longest width, so tints line up.
+			w := 0
+			for _, ch := range changes {
+				w = max(w, 32+pixel.Measure(ch.text))
+			}
+			for _, ch := range changes {
+				changeRow(k, ch, w)
+			}
+		})
 	}).Role(ui.RoleGroup).Label(text)
+}
+
+// changeRow is one line of the diff, w dots wide.
+func changeRow(k pixel.Kit, ch change, w int) {
+	el := ui.Box().Style(style.Size(k.D(w), style.Length(k.D(pixel.LineHeight)))).Role(ui.RoleText).Label(string(ch.sign) + " " + ch.text)
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		// Changed lines take their color and a left bar.
+		ink, text := pixel.Faint, pixel.Ink
+		switch ch.sign {
+		case '+':
+			ink, text = pixel.Good, pixel.Good
+		case '-':
+			ink, text = pixel.Bad, pixel.Bad
+		}
+		if ch.sign != ' ' {
+			g.Rect(0, 0, 2, g.H, ink)
+		}
+		num := func(x, n int) {
+			if n > 0 {
+				s := fmt.Sprint(n)
+				g.Micro(x-pixel.MicroWidth(s), 4, s, pixel.Faint, 1)
+			}
+		}
+		num(11, ch.old)
+		num(23, ch.new)
+		g.Text(26, 0, string(ch.sign), ink, 1)
+		g.Text(32, 0, ch.text, text, 1)
+	}, nil)
 }
 
 // diff walks the longest common run of lines.

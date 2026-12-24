@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
@@ -12,28 +13,27 @@ import (
 
 type FeedbackFormOptions struct {
 	// Width is in dots; zero means 200.
-	Width    int
-	Disabled bool
-}
-
-type FeedbackFormResult struct {
-	Element ui.Element
-	Sent    bool
+	Width int
 }
 
 // FeedbackForm takes stars and words; SEND waits for a rating.
-func FeedbackForm(c *ui.Context, text string, rating *int, message *string, o FeedbackFormOptions) FeedbackFormResult {
-	k := pixel.K(c)
+func FeedbackForm(text string, rating *ui.Signal[int], message *ui.Signal[string], onSend func(), o FeedbackFormOptions) ui.Element {
+	need("FeedbackForm", text, "rating signal", rating)
+	need("FeedbackForm", text, "message signal", message)
+	need("FeedbackForm", text, "onSend", onSend)
+	k := pixel.K()
 	w := pixel.Or("FeedbackForm Width", o.Width, 200)
-	var res FeedbackFormResult
-	res.Element = ui.Column(c).Width(k.D(w)).Gap(k.D(5)).Role(ui.RoleGroup).Label(text).Children(func() {
-		input.Rating(c, k.Msg("rating"), rating, input.RatingOptions{Disabled: o.Disabled})
-		input.TextArea(c, k.Msg("message"), message, input.TextAreaOptions{Width: w, Disabled: o.Disabled})
-		res.Sent = input.Button(c, k.Msg("send"), input.ButtonOptions{Variant: input.Primary, Disabled: o.Disabled || *rating == 0}).Clicked
+	root := ui.Column().Style(style.Width(k.D(w)), style.Gap(k.D(5))).Role(ui.RoleGroup).Label(text)
+	forward := func() { root.SetChanged() }
+	root.Children(func() {
+		input.Rating(k.Msg("rating"), rating, input.RatingOptions{}).OnChange(forward)
+		words, _ := input.TextArea(k.Msg("message"), message, input.TextAreaOptions{Width: w})
+		words.OnChange(forward)
+		// The words stay private: the log counts them.
+		input.Button(k.Msg("send"), func() {
+			slog.Debug("8bit: feedback sent", "label", text, "rating", rating.Peek(), "runes", utf8.RuneCountInString(message.Peek()))
+			onSend()
+		}, input.ButtonOptions{Variant: pixel.Fixed(input.Primary)}).Disabled(func() bool { return rating.Get() == 0 })
 	})
-	// The words stay private: the log counts them.
-	if res.Sent {
-		slog.Debug("8bit: feedback sent", "label", text, "rating", *rating, "runes", utf8.RuneCountInString(*message))
-	}
-	return res
+	return root
 }

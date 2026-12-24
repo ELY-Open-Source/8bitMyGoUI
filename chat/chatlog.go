@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/layout"
@@ -12,17 +13,15 @@ type ChatLogOptions struct {
 	Width, Height int
 }
 
-type logKey struct{}
-
 // ChatLog scrolls messages and follows the end while there.
-func ChatLog(c *ui.Context, text string, o ChatLogOptions, content func()) ui.Element {
-	k := pixel.K(c)
+func ChatLog(text string, o ChatLogOptions, content func()) ui.Element {
+	need("ChatLog", text, "content", content)
+	k := pixel.K()
 	w, h := pixel.Or("ChatLog Width", o.Width, 220), pixel.Or("ChatLog Height", o.Height, 140)
-	box := ui.Box(c).Size(k.D(w), k.D(h))
-	s := ui.Local(box, logKey{}, func() ui.ScrollState { return ui.ScrollState{} })
+	box := ui.Box().Style(style.Width(k.D(w)), style.Height(k.D(h)))
 	return box.Children(func() {
-		layout.ScrollArea(c, s, layout.ScrollAreaOptions{Label: text, Follow: true}, func() {
-			ui.Column(c).FillWidth().Padding(k.D(4)).Gap(k.D(4)).Children(content)
-		}).Element.Fill()
+		layout.ScrollArea(ui.NewScrollState(), layout.ScrollAreaOptions{Label: text, Follow: true}, func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(k.D(4)), style.Gap(k.D(4))).Children(content)
+		}).Style(style.Width(style.Fill), style.Height(style.Fill))
 	})
 }

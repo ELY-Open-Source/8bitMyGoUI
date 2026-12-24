@@ -11,56 +11,24 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/account"
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type clock struct{ t time.Time }
-
-func (c *clock) now() time.Time { return c.t }
-
-// world is the settings a test view runs under.
-type world struct {
-	clk           *clock
-	reduce, inert bool
-}
-
-func newWorld() *world {
-	return &world{clk: &clock{time.Date(2026, 9, 2, 10, 30, 0, 0, time.UTC)}}
-}
-
-// view builds on a fake clock, two pixels a dot.
-func view(w, h int, wd *world, build func(c *ui.Context)) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Now: wd.clk.now, Inert: wd.inert})
-		build(c)
-	}, w, h)
-	if wd.reduce {
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-		tt.Frame()
-	}
-	return tt
-}
-
-// later moves the clock on and builds a frame.
-func later(tt *ui.Tester, wd *world, d time.Duration) {
-	wd.clk.t = wd.clk.t.Add(d)
-	tt.Frame()
-}
-
-func click(t *testing.T, tt *ui.Tester, label string) {
+// view shows build in a window, two pixels a dot.
+func view(t *testing.T, w, h float32, o uitest.Options, build func()) *uitest.Window {
 	t.Helper()
-	if err := tt.Click(label); err != nil {
-		t.Fatalf("%v in %q", err, tt.Texts())
-	}
+	return uitest.Open(t, w, h, o, build)
 }
 
-func find(t *testing.T, tt *ui.Tester, label string) ui.Rect {
+func click(t *testing.T, tt *uitest.Window, label string) {
 	t.Helper()
-	r, ok := tt.Find(label)
-	if !ok {
-		t.Fatalf("no %q in %q", label, tt.Texts())
-	}
-	return r
+	tt.Click(label)
+}
+
+func find(t *testing.T, tt *uitest.Window, label string) ui.Rect {
+	t.Helper()
+	return tt.Find(label)
 }
 
 // none is a color outside the palette.
@@ -117,13 +85,10 @@ func logged(fn func()) string {
 
 func TestLoginFormSubmitsAndShakesOnFailure(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
-		wd := newWorld()
-		wd.reduce = reduce
-		name, pass, fails, sent := "", "", 0, 0
-		tt := view(500, 300, wd, func(c *ui.Context) {
-			if account.LoginForm(c, "WELCOME", &name, &pass, account.LoginFormOptions{Failures: fails}).Submitted {
-				sent++
-			}
+		name, pass, fails := ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal(0)
+		sent, changed := 0, 0
+		tt := view(t, 500, 300, uitest.Options{Reduce: reduce}, func() {
+			account.LoginForm("WELCOME", name, pass, func() { sent++ }, account.LoginFormOptions{Failures: fails.Get}).OnChange(func() { changed++ })
 		})
 		click(t, tt, "LOGIN")
 		if sent != 0 {
@@ -139,19 +104,21 @@ func TestLoginFormSubmitsAndShakesOnFailure(t *testing.T) {
 		if sent != 1 || strings.Contains(log, "hunter2") || strings.Contains(log, "player1") {
 			t.Fatalf("Enter sent %d; the log must not hold credentials:\n%s", sent, log)
 		}
+		if changed != 2 {
+			t.Fatalf("typing reported %d changes", changed)
+		}
 		x0, _, _, _ := dots(find(t, tt, "LOGIN"))
 		// The caller says no: the password clears, focus comes back.
 		click(t, tt, "NAME")
-		fails++
-		tt.Frame()
-		if pass != "" || name != "player1" || !tt.HasText("WRONG NAME OR PASSWORD") || !tt.Focused("PASSWORD") {
-			t.Fatalf("after a failure: %q %q, %q", name, pass, tt.Texts())
+		uitest.Set(tt, fails, 1)
+		if pass.Peek() != "" || name.Peek() != "player1" || !tt.HasText("WRONG NAME OR PASSWORD") || !tt.Focused("PASSWORD") {
+			t.Fatalf("after a failure: %q %q, %q", name.Peek(), pass.Peek(), tt.Texts())
 		}
 		x1, _, _, _ := dots(find(t, tt, "LOGIN"))
 		if moved := x1 != x0; moved == reduce {
 			t.Fatalf("reduce %v: the form moved %v", reduce, moved)
 		}
-		later(tt, wd, time.Second)
+		tt.Advance(time.Second)
 		if x2, _, _, _ := dots(find(t, tt, "LOGIN")); x2 != x0 {
 			t.Fatalf("the shake did not settle: %d, was %d", x2, x0)
 		}
@@ -163,29 +130,28 @@ func TestLoginFormSubmitsAndShakesOnFailure(t *testing.T) {
 }
 
 func TestPasswordGridSpellsAndEnds(t *testing.T) {
-	wd := newWorld()
-	pass, ended := "", false
-	tt := view(500, 300, wd, func(c *ui.Context) {
-		ended = account.PasswordGrid(c, "Grid", &pass, account.PasswordGridOptions{Length: 4}).Submitted || ended
+	pass, ended, changed := ui.NewSignal(""), false, 0
+	tt := view(t, 500, 300, uitest.Options{}, func() {
+		account.PasswordGrid("Grid", pass, account.PasswordGridOptions{Length: 4, OnSubmit: func(string) { ended = true }}).OnChange(func() { changed++ })
 	})
 	r := find(t, tt, "SYMBOLS")
-	cell := func(i int) (float32, float32) { return r.X + float32(22*(i%8)+11), r.Y + float32(22*(i/8)+11) }
+	cell := func(i int) ui.Point { return ui.Point{X: r.X + float32(22*(i%8)+11), Y: r.Y + float32(22*(i/8)+11)} }
 	log := logged(func() {
 		for _, i := range []int{9, 20, 18, 19} {
 			tt.ClickAt(cell(i))
 		}
 	})
-	if pass != "JUST" || strings.Contains(log, "JUST") {
-		t.Fatalf("spelled %q; log:\n%s", pass, log)
+	if pass.Peek() != "JUST" || changed != 4 || strings.Contains(log, "JUST") {
+		t.Fatalf("spelled %q; log:\n%s", pass.Peek(), log)
 	}
 	tt.ClickAt(cell(0))
-	if pass != "JUST" {
+	if pass.Peek() != "JUST" || changed != 4 {
 		t.Fatal("a full password took another symbol")
 	}
 	tt.Key(0, ui.KeyBackspace)
 	click(t, tt, "BACK")
-	if pass != "JU" {
-		t.Fatalf("Backspace and BACK left %q", pass)
+	if pass.Peek() != "JU" || changed != 6 {
+		t.Fatalf("Backspace and BACK left %q", pass.Peek())
 	}
 	click(t, tt, "END")
 	if ended {
@@ -199,87 +165,87 @@ func TestPasswordGridSpellsAndEnds(t *testing.T) {
 	}
 	for name, p := range map[string]string{"lowercase": "ab", "too long": "ABCDE"} {
 		mustPanic(t, name, func() {
-			view(500, 300, newWorld(), func(c *ui.Context) {
-				account.PasswordGrid(c, "G", &p, account.PasswordGridOptions{Length: 4})
+			view(t, 500, 300, uitest.Options{}, func() {
+				account.PasswordGrid("G", ui.NewSignal(p), account.PasswordGridOptions{Length: 4})
 			})
 		})
 	}
 }
 
 func TestTwoFactorTakesDigitsAndPastes(t *testing.T) {
-	wd := newWorld()
-	code, sent := "", 0
-	tt := view(500, 300, wd, func(c *ui.Context) {
-		if account.TwoFactor(c, "Code", &code, account.TwoFactorOptions{}).Submitted {
-			sent++
-		}
+	code, sent, changed := ui.NewSignal(""), 0, 0
+	tt := view(t, 500, 300, uitest.Options{Now: time.Unix(60*1000, 0)}, func() {
+		account.TwoFactor("Code", code, account.TwoFactorOptions{OnSubmit: func(string) { sent++ }}).OnChange(func() { changed++ })
 	})
 	click(t, tt, "Code")
 	log := logged(func() { tt.Type("42a7") })
-	if code != "427" || strings.Contains(log, "427") {
-		t.Fatalf("typed %q; log:\n%s", code, log)
+	if code.Peek() != "427" || changed != 1 || strings.Contains(log, "427") {
+		t.Fatalf("typed %q; log:\n%s", code.Peek(), log)
 	}
 	tt.Key(0, ui.KeyBackspace)
 	tt.SetClipboard("your code: 1-3-5-2-4-6, enjoy")
 	tt.Key(ui.Cmd, ui.KeyV)
 	// Paste fills the four boxes left, from 1352.
-	if code != "421352" || sent != 1 {
-		t.Fatalf("paste gave %q, sent %d", code, sent)
+	if code.Peek() != "421352" || sent != 1 {
+		t.Fatalf("paste gave %q, sent %d", code.Peek(), sent)
 	}
 	tt.Type("9")
-	if code != "421352" || sent != 1 {
-		t.Fatalf("a seventh digit went in: %q, %d", code, sent)
+	if code.Peek() != "421352" || sent != 1 {
+		t.Fatalf("a seventh digit went in: %q, %d", code.Peek(), sent)
 	}
 	// Three seconds left in the period: the bar is Bad.
-	wd.clk.t = time.Unix(60*1000+27, 0)
-	tt.Frame()
+	tt.Advance(time.Unix(60*1000+27, 0).Sub(tt.Now()))
 	x, y, w, _ := dots(find(t, tt, "TIME LEFT"))
 	if count(tt.Image(), x, y+2, w, 2, pixel.Bad) == 0 {
 		t.Fatal("the bar is not Bad with three seconds left")
 	}
 	mustPanic(t, "letters in the code", func() {
-		view(500, 300, newWorld(), func(c *ui.Context) {
-			s := "12a"
-			account.TwoFactor(c, "C", &s, account.TwoFactorOptions{})
+		view(t, 500, 300, uitest.Options{}, func() {
+			account.TwoFactor("C", ui.NewSignal("12a"), account.TwoFactorOptions{})
 		})
 	})
 }
 
 func TestSessionListSignsOut(t *testing.T) {
-	wd := newWorld()
-	out := -1
-	tt := view(600, 300, wd, func(c *ui.Context) {
-		if r := account.SessionList(c, "Devices", []account.Session{
-			{Device: "Laptop", Seen: wd.clk.t, Current: true}, {Device: "Phone", Seen: wd.clk.t.Add(-2 * time.Hour)},
-		}, account.SessionListOptions{}); r.SignedOut >= 0 {
-			out = r.SignedOut
-		}
+	out := ""
+	list := ui.NewSignalFunc([]account.Session{
+		{ID: "l", Device: "Laptop", Seen: uitest.Start, Current: true}, {ID: "p", Device: "Phone", Seen: uitest.Start.Add(-2 * time.Hour)},
+	}, nil)
+	tt := view(t, 600, 300, uitest.Options{}, func() {
+		account.SessionList("Devices", list, func(id string) { out = id }, account.SessionListOptions{})
 	})
 	find(t, tt, "THIS DEVICE")
 	if !tt.HasText("2 H AGO") {
 		t.Fatalf("no last-seen time in %q", tt.Texts())
 	}
 	click(t, tt, "SIGN OUT Phone")
-	if out != 1 {
-		t.Fatalf("SIGN OUT Phone signed out %d", out)
+	if out != "p" {
+		t.Fatalf("SIGN OUT Phone signed out %q", out)
+	}
+	uitest.Set(tt, list, []account.Session{{ID: "p", Device: "Tablet", Seen: uitest.Start, Current: true}})
+	if tt.Shows("SIGN OUT Phone") || !tt.Shows("SIGN OUT Tablet") || !tt.HasText("THIS DEVICE") {
+		t.Fatalf("the new list does not show: %q", tt.Texts())
 	}
 }
 
 func TestFeedbackFormSendsOnceRated(t *testing.T) {
-	wd := newWorld()
-	rating, words, sent := 0, "", false
-	tt := view(500, 300, wd, func(c *ui.Context) {
-		sent = account.FeedbackForm(c, "Feedback", &rating, &words, account.FeedbackFormOptions{}).Sent || sent
+	rating, words, sent, changed := ui.NewSignal(0), ui.NewSignal(""), false, 0
+	tt := view(t, 500, 300, uitest.Options{}, func() {
+		account.FeedbackForm("Feedback", rating, words, func() { sent = true }, account.FeedbackFormOptions{}).OnChange(func() { changed++ })
 	})
 	click(t, tt, "MESSAGE")
 	tt.Type("more slimes")
-	click(t, tt, "SEND ▶")
+	if changed == 0 {
+		t.Fatal("typing did not report a change")
+	}
+	tt.Click("SEND ▶")
 	if sent {
 		t.Fatal("SEND worked without a rating")
 	}
+	was := changed
 	click(t, tt, "4/5")
 	log := logged(func() { click(t, tt, "SEND ▶") })
-	if !sent || rating == 0 || strings.Contains(log, "slimes") {
-		t.Fatalf("sent %v at %d stars; log:\n%s", sent, rating, log)
+	if !sent || rating.Peek() == 0 || changed != was+1 || strings.Contains(log, "slimes") {
+		t.Fatalf("sent %v at %d stars; log:\n%s", sent, rating.Peek(), log)
 	}
 }

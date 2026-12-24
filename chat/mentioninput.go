@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
@@ -14,47 +15,64 @@ import (
 type MentionInputOptions struct {
 	Placeholder string
 	// Width is in dots; zero means 160.
-	Width    int
-	Disabled bool
-}
-
-type MentionInputResult struct {
-	Element                      ui.Element
-	Changed, Submitted, Accepted bool
-	// Mentioned is the member just completed, else empty.
-	Mentioned string
+	Width int
+	// OnMention hears the member just completed.
+	OnMention func(member string)
+	// OnSubmit hears Enter with nothing to complete.
+	OnSubmit func(text string)
 }
 
 // MentionInput suggests members after @; Tab or Enter completes.
-func MentionInput(c *ui.Context, text string, value *string, members []string, o MentionInputOptions) MentionInputResult {
-	k := pixel.K(c)
+func MentionInput[V ui.ListValue[string]](text string, value *ui.Signal[string], members V, o MentionInputOptions) ui.Element {
+	need("MentionInput", text, "value signal", value)
+	need("MentionInput", text, "members", members)
+	k, read := pixel.K(), reader[string](members)
 	w := pixel.Or("MentionInput Width", o.Width, 160)
 	// The word after the last @ picks matching members.
-	var whole, names []string
-	if at := strings.LastIndex(*value, "@"); at >= 0 && !strings.ContainsAny((*value)[at:], " \n") {
-		typed := strings.ToLower((*value)[at+1:])
-		for _, m := range members {
+	matches := func() (whole, names []string) {
+		v := value.Get()
+		at := strings.LastIndex(v, "@")
+		if at < 0 || strings.ContainsAny(v[at:], " \n") {
+			return nil, nil
+		}
+		typed := strings.ToLower(v[at+1:])
+		for _, m := range read() {
 			if strings.HasPrefix(strings.ToLower(m), typed) {
-				whole, names = append(whole, (*value)[:at+1]+m+" "), append(names, m)
+				whole, names = append(whole, v[:at+1]+m+" "), append(names, m)
 			}
+		}
+		return whole, names
+	}
+	root := ui.Column().Style(style.Gap(k.D(1)))
+	accept := func(full string) {
+		name := ""
+		for _, m := range read() {
+			if len(m) > len(name) && strings.HasSuffix(full, "@"+m+" ") {
+				name = m
+			}
+		}
+		if name == "" {
+			return
+		}
+		slog.Debug("8bit: mention", "label", text, "member", name)
+		if o.OnMention != nil {
+			o.OnMention(name)
 		}
 	}
-	var res MentionInputResult
-	res.Element = ui.Column(c).Gap(k.D(1)).Children(func() {
-		r := input.Autocomplete(c, text, value, whole, input.AutocompleteOptions{Placeholder: o.Placeholder, Width: w, Disabled: o.Disabled})
-		res.Changed, res.Submitted, res.Accepted = r.Changed, r.Submitted, r.Accepted
-		if r.Changed {
-			slog.Debug("8bit: mention input changed", "label", text, "runes", utf8.RuneCountInString(*value))
-		}
-		for i, s := range whole {
-			if r.Accepted && s == *value {
-				res.Mentioned = names[i]
-				slog.Debug("8bit: mention", "label", text, "member", names[i])
+	return root.Children(func() {
+		whole := func() []string { all, _ := matches(); return all }
+		input.Autocomplete(text, value, whole, input.AutocompleteOptions{Placeholder: o.Placeholder, Width: w, OnAccept: accept, OnSubmit: o.OnSubmit}).OnChange(func() {
+			slog.Debug("8bit: mention input changed", "label", text, "runes", utf8.RuneCountInString(value.Peek()))
+			root.SetChanged()
+		})
+		hint := ui.NewMemo(func() string {
+			if _, names := matches(); len(names) > 0 {
+				return line("@"+strings.Join(names, "  @"), w)
 			}
-		}
-		if len(names) > 0 && !r.Accepted {
-			pixel.Text(c, line("@"+strings.Join(names, "  @"), w), pixel.TextOptions{Slot: pixel.Faint})
-		}
+			return ""
+		})
+		pixel.Show(ui.NewMemo(func() bool { return hint.Get() != "" }), func() {
+			pixel.Text(hint, pixel.TextOptions{Slot: pixel.Faint})
+		})
 	})
-	return res
 }
