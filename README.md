@@ -16,7 +16,7 @@ Pixel-art components in the manner of 16-bit consoles, for [MyGo](https://github
 go get github.com/ELY-Open-Source/8bitMyGoUI@latest
 ```
 
-It needs Go 1.27.3 or later and builds on MyGo v0.8.3. MyGo's native UI needs nothing else; on Linux it runs on GTK 3.
+It needs Go 1.27.3 or later and builds on MyGo v1.0.0-beta.15. MyGo's native UI needs nothing else; on Linux it runs on GTK 4 (4.14 or later).
 
 ## A first window
 
@@ -28,6 +28,7 @@ import (
 	"log"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
@@ -35,25 +36,20 @@ import (
 	"github.com/ELY-Open-Source/8bitMyGoUI/text"
 )
 
-// arcade is the app's state.
-type arcade struct{ coins int }
-
-func (a *arcade) view(c *ui.Context) {
+func view() {
 	// Settings first: palette, dot size, locale.
-	pixel.Use(c, pixel.Settings{Palette: pixel.WinterNight})
-	k := pixel.K(c)
-	ui.Column(c).Fill().Center().Gap(k.D(8)).Children(func() {
-		text.ShadowText(c, fmt.Sprintf("%d COINS", a.coins), text.ShadowTextOptions{Scale: 2})
-		if input.Button(c, "INSERT COIN", input.ButtonOptions{Variant: input.Primary}).Clicked {
-			a.coins++
-		}
+	pixel.Use(pixel.Settings{Palette: func() *pixel.Palette { return pixel.WinterNight }})
+	k, coins := pixel.K(), ui.NewSignal(0)
+	primary := func() input.Variant { return input.Primary }
+	ui.Column().Style(s.Size(s.Fill, s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(k.D(8))).Children(func() {
+		text.ShadowText(func() string { return fmt.Sprintf("%d COINS", coins.Get()) }, text.ShadowTextOptions{Scale: 2})
+		input.Button("INSERT COIN", func() { coins.Set(coins.Peek() + 1) }, input.ButtonOptions{Variant: primary})
 	})
 }
 
 func main() {
-	a := &arcade{}
 	mygo.App.WhenReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{Title: "Arcade", Width: 480, Height: 320, Content: ui.View(a.view)})
+		mygo.NewWindow(mygo.WindowOptions{Title: "Arcade", Width: 480, Height: 320, Content: ui.View(view)})
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
@@ -61,7 +57,7 @@ func main() {
 }
 ```
 
-`pixel.Use` comes first in a view. Components ask for palette slots, never colors, and measure in dots.
+`pixel.Use` comes first in a view. Components ask for palette slots, never colors, and measure in dots. State lives in `ui.Signal`, and clicks are functions passed to components.
 
 ## Palettes
 
@@ -89,7 +85,7 @@ A dot is the grid's unit. `Settings.Dot` sets device-independent pixels per dot,
 `diagram.Mermaid` draws Mermaid source on the dot grid: flowcharts, sequence diagrams, pies and 30 more types. Colors take the nearest palette slot, text is the pixel font, and one unit of the layout is one dot. A box too narrow shrinks the picture by a whole factor; text stops reading there, so give a diagram its width. A source with an error shows the engine's message with its line and column.
 
 ```go
-diagram.Mermaid(c, "flowchart TD\n  Inn[Rest at the inn] --> Boss([Fight the boss])", diagram.MermaidOptions{})
+diagram.Mermaid("flowchart TD\n  Inn[Rest at the inn] --> Boss([Fight the boss])", diagram.MermaidOptions{})
 ```
 
 The engine is [pele-go](https://github.com/Broderick-Westrope/pele-go), a Go port of [Pele](https://github.com/obsidianmd/pele) (MIT). Only programs that import `diagram` link it. Links, remote images and math are not drawn.

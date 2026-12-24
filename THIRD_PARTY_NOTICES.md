@@ -4,7 +4,7 @@
 
 | Work | Version | License | What it does here |
 | --- | --- | --- | --- |
-| [MyGo](https://github.com/egoist/mygo) | v0.8.3 | MIT | Native UI toolkit the components build on |
+| [MyGo](https://github.com/egoist/mygo) | v1.0.0-beta.15 | MIT | Native UI toolkit the components build on |
 | [Ark Pixel Font](https://github.com/TakWolf/ark-pixel-font), 12px proportional zh_Hans | 2026.09.25 | SIL OFL 1.1 | The pixel font, packed into `pixel/font12.bin` |
 | [rsc.io/qr](https://pkg.go.dev/rsc.io/qr) | v0.2.0 | BSD-3-Clause | QR encoding for `display.QRCode` |
 | [pele-go](https://github.com/Broderick-Westrope/pele-go) | v0.2.0 | MIT | Mermaid source to SVG for `diagram`: a Go port of [Pele](https://github.com/obsidianmd/pele) 1.10.0 |
