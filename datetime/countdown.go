@@ -4,52 +4,63 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type CountdownOptions struct{}
-
-type CountdownResult struct {
-	Element ui.Element
-	// Done is true in the frame time runs out.
-	Done bool
-}
-
-type countKey struct{}
-
-// counting is the deadline counted to, and whether it passed.
-type counting struct {
-	to   time.Time
-	over bool
+type CountdownOptions struct {
+	// OnDone hears time run out, once a deadline.
+	OnDone func()
 }
 
 // Countdown shows time left to deadline, Bad near the end.
-func Countdown(c *ui.Context, text string, deadline time.Time, o CountdownOptions) CountdownResult {
-	k := pixel.K(c)
-	e := ui.Box(c).Role(ui.RoleStatus).Label(text)
-	st := ui.Local(e, countKey{}, func() counting { return counting{} })
-	if !st.to.Equal(deadline) {
-		*st = counting{to: deadline}
-	}
-	left := max(0, deadline.Sub(k.Now()))
+func Countdown(text string, deadline func() time.Time, o CountdownOptions) ui.Element {
+	needs("Countdown", text, "deadline", deadline)
+	k := pixel.K()
 	// Seconds round up: zero shows only at the end.
-	shown := (left + time.Second - 1).Truncate(time.Second)
-	res := CountdownResult{Element: e}
-	if left == 0 && !st.over {
-		st.over, res.Done = true, true
-		slog.Debug("8bit: countdown done", "label", text)
-	}
-	if left > 0 {
-		k.At(c, deadline.Add(-shown+time.Second))
-	}
-	s, ink := clock(shown), pixel.Ink
-	if left < 10*time.Second {
-		ink = pixel.Bad
-	}
-	e.Description(s).Size(k.D(pixel.Measure(s)*2), k.D(pixel.LineHeight*2)).Draw(func(p *ui.Painter, r ui.Rect) {
-		k.Canvas(p, r).Text(0, 0, s, ink, 2)
+	up := func(left time.Duration) time.Duration { return (left + time.Second - 1).Truncate(time.Second) }
+	now := pixel.At(func(now time.Time) time.Time {
+		to := deadline()
+		if left := to.Sub(now); left > 0 {
+			return to.Add(-up(left) + time.Second)
+		}
+		return now
 	})
-	return res
+	left := ui.NewMemo(func() time.Duration { return max(0, deadline().Sub(now.Get())) })
+	// counting is the deadline counted to, and whether it passed.
+	type counting struct {
+		to   time.Time
+		zero bool
+	}
+	var last counting
+	over := false
+	ui.Watch(func() counting { return counting{deadline(), left.Get() == 0} }, func(v, _ counting) {
+		if !last.to.Equal(v.to) {
+			over = false
+		}
+		last = v
+		if v.zero && !over {
+			over = true
+			slog.Debug("8bit: countdown done", "label", text)
+			if o.OnDone != nil {
+				o.OnDone()
+			}
+		}
+	})
+	s := ui.NewMemo(func() string { return clock(up(left.Get())) })
+	el := ui.Box().Role(ui.RoleStatus).Label(text).Description(s)
+	el.Style(style.Width(func() float32 { return k.D(pixel.Measure(s.Get()) * 2) }), style.Height(k.D(pixel.LineHeight*2)))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		ink := pixel.Ink
+		if left.Peek() < 10*time.Second {
+			ink = pixel.Bad
+		}
+		g.Text(0, 0, s.Peek(), ink, 2)
+	}, func() {
+		s.Get()
+		left.Get()
+	})
+	return el
 }

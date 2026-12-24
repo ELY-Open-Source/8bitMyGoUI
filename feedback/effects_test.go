@@ -6,25 +6,30 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/feedback"
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
+)
+
+var (
+	boxed   = style.Of(style.Width(40), style.Height(20))
+	boxed20 = style.Of(style.Width(20), style.Height(20))
 )
 
 func TestCountUpStepsOrJumps(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
-		clk := newClock()
-		v := 0
-		tt := view(400, 100, clk, reduce, func(c *ui.Context) {
-			feedback.CountUp(c, v, feedback.CountUpOptions{Slot: pixel.Ink})
+		v := ui.NewSignal(0)
+		tt := view(t, 400, 100, reduce, func() {
+			feedback.CountUp(v.Get, feedback.CountUpOptions{Slot: pixel.Ink})
 		})
-		v = 800
-		wait(tt, clk, 0)
-		r := find(t, tt, "800")
+		uitest.Set(tt, v, 800)
+		r := tt.Find("800")
 		mid := slots(t, tt.Image(), r)
-		wait(tt, clk, time.Second)
+		wait(tt, time.Second)
 		end := slots(t, tt.Image(), r)
 		if counted := !equal(mid, end); counted == reduce {
 			t.Errorf("reduce %v: counted in steps %v", reduce, counted)
@@ -33,29 +38,26 @@ func TestCountUpStepsOrJumps(t *testing.T) {
 }
 
 func TestCountUpReachesAHugeValue(t *testing.T) {
-	clk := newClock()
-	v := 0
-	tt := view(600, 100, clk, false, func(c *ui.Context) {
-		feedback.CountUp(c, v, feedback.CountUpOptions{Slot: pixel.Ink})
-		pixel.Text(c, strconv.Itoa(math.MaxInt64), pixel.TextOptions{})
+	v := ui.NewSignal(0)
+	tt := view(t, 600, 100, false, func() {
+		feedback.CountUp(v.Get, feedback.CountUpOptions{Slot: pixel.Ink})
+		pixel.Text(strconv.Itoa(math.MaxInt64), pixel.TextOptions{})
 	})
-	v = math.MaxInt64
-	wait(tt, clk, 0)
-	wait(tt, clk, time.Second)
+	uitest.Set(tt, v, math.MaxInt64)
+	wait(tt, time.Second)
 	// The count ends on the same digits as plain text.
 	img := tt.Image()
 	if !equal(slots(t, img, ui.Rect{W: 600, H: 32}), slots(t, img, ui.Rect{Y: 32, W: 600, H: 32})) {
 		t.Fatal("the count ended on other digits")
 	}
 	// From -1, halfway is 4611686018427387903, across the sign.
-	half := -1
-	tt = view(600, 100, clk, false, func(c *ui.Context) {
-		feedback.CountUp(c, half, feedback.CountUpOptions{Slot: pixel.Ink})
-		pixel.Text(c, "4611686018427387903", pixel.TextOptions{})
+	half := ui.NewSignal(-1)
+	tt = view(t, 600, 100, false, func() {
+		feedback.CountUp(half.Get, feedback.CountUpOptions{Slot: pixel.Ink})
+		pixel.Text("4611686018427387903", pixel.TextOptions{})
 	})
-	half = math.MaxInt64
-	wait(tt, clk, 0)
-	wait(tt, clk, 4*time.Second/15+time.Millisecond)
+	uitest.Set(tt, half, math.MaxInt64)
+	wait(tt, 4*time.Second/15+time.Millisecond)
 	img = tt.Image()
 	if !equal(slots(t, img, ui.Rect{W: 600, H: 32}), slots(t, img, ui.Rect{Y: 32, W: 600, H: 32})) {
 		t.Fatal("halfway the count drew other digits")
@@ -64,133 +66,118 @@ func TestCountUpReachesAHugeValue(t *testing.T) {
 
 func TestPulseStopsUnderReduceMotion(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
-		clk := newClock()
-		tt := view(300, 200, clk, reduce, func(c *ui.Context) {
-			feedback.Pulse(c, feedback.PulseOptions{}, func() {
-				ui.Box(c).Size(20, 20).Label("dot")
+		tt := view(t, 300, 200, reduce, func() {
+			feedback.Pulse(feedback.PulseOptions{}, func() {
+				ui.Box().Style(style.Width(20), style.Height(20)).Label("dot")
 			}).Label("ring")
 		})
-		if moved := moves(t, tt, clk, "ring", 200*time.Millisecond); moved == reduce {
+		if moved := moves(t, tt, "ring", 200*time.Millisecond); moved == reduce {
 			t.Errorf("reduce %v: the ring moved %v", reduce, moved)
 		}
 	}
 }
 
 func TestLevelUpShowsOnlyOnARise(t *testing.T) {
-	clk := newClock()
-	lv := 4
-	tt := view(500, 200, clk, false, func(c *ui.Context) {
-		feedback.LevelUp(c, lv, feedback.LevelUpOptions{})
+	lv := ui.NewSignal(4)
+	tt := view(t, 500, 200, false, func() {
+		feedback.LevelUp(lv.Get, feedback.LevelUpOptions{})
 	})
-	lv = 3
-	tt.Frame()
-	if _, ok := tt.Find("LEVEL UP! LV 3"); ok {
+	uitest.Set(tt, lv, 3)
+	if tt.Shows("LEVEL UP! LV 3") {
 		t.Fatal("LEVEL UP showed without a rise")
 	}
-	lv = 5
-	tt.Frame()
-	r := find(t, tt, "LEVEL UP! LV 5")
+	uitest.Set(tt, lv, 5)
+	r := tt.Find("LEVEL UP! LV 5")
 	if count(slots(t, tt.Image(), r), pixel.Accent) != 0 {
 		t.Fatal("the banner did not start off its box")
 	}
-	wait(tt, clk, time.Second)
+	wait(tt, time.Second)
 	if count(slots(t, tt.Image(), r), pixel.Accent) == 0 {
 		t.Fatal("the banner did not slide in")
 	}
-	wait(tt, clk, 3*time.Second)
-	if _, ok := tt.Find("LEVEL UP! LV 5"); ok {
+	wait(tt, 3*time.Second)
+	if tt.Shows("LEVEL UP! LV 5") {
 		t.Fatal("the banner stayed")
 	}
 }
 
 func TestAchievementComesAndGoes(t *testing.T) {
-	clk := newClock()
-	cue := 0
-	tt := view(500, 200, clk, true, func(c *ui.Context) {
-		feedback.Achievement(c, "Slime Tamer", feedback.AchievementOptions{Cue: cue})
+	cue := ui.NewSignal(0)
+	tt := view(t, 500, 200, true, func() {
+		feedback.Achievement("Slime Tamer", feedback.AchievementOptions{Cue: cue.Get})
 	})
-	if _, ok := tt.Find("ACHIEVEMENT UNLOCKED Slime Tamer"); ok {
+	if tt.Shows("ACHIEVEMENT UNLOCKED Slime Tamer") {
 		t.Fatal("the card showed before its cue")
 	}
-	cue++
-	tt.Frame()
-	find(t, tt, "ACHIEVEMENT UNLOCKED Slime Tamer")
-	wait(tt, clk, 3*time.Second)
-	find(t, tt, "ACHIEVEMENT UNLOCKED Slime Tamer")
-	wait(tt, clk, 2*time.Second)
-	if _, ok := tt.Find("ACHIEVEMENT UNLOCKED Slime Tamer"); ok {
+	uitest.Set(tt, cue, 1)
+	tt.Find("ACHIEVEMENT UNLOCKED Slime Tamer")
+	wait(tt, 3*time.Second)
+	tt.Find("ACHIEVEMENT UNLOCKED Slime Tamer")
+	wait(tt, 2*time.Second)
+	if tt.Shows("ACHIEVEMENT UNLOCKED Slime Tamer") {
 		t.Fatal("the card stayed")
 	}
 }
 
 func TestComboCounterPopsOnARise(t *testing.T) {
-	clk := newClock()
-	n := 0
-	tt := view(400, 200, clk, false, func(c *ui.Context) {
-		feedback.ComboCounter(c, n, feedback.ComboCounterOptions{})
+	n := ui.NewSignal(0)
+	tt := view(t, 400, 200, false, func() {
+		feedback.ComboCounter(n.Get, feedback.ComboCounterOptions{})
 	})
-	if _, ok := tt.Find("×0 COMBO!"); ok {
+	if tt.Shows("×0 COMBO!") {
 		t.Fatal("a zero combo showed")
 	}
-	n = 12
-	tt.Frame()
-	r := find(t, tt, "×12 COMBO!")
+	uitest.Set(tt, n, 12)
+	r := tt.Find("×12 COMBO!")
 	popped := count(slots(t, tt.Image(), r), pixel.Warn)
-	wait(tt, clk, 500*time.Millisecond)
+	wait(tt, 500*time.Millisecond)
 	if rest := count(slots(t, tt.Image(), r), pixel.Warn); rest >= popped {
 		t.Fatalf("no pop: %d Warn dots, then %d", popped, rest)
 	}
 }
 
 func TestSaveIndicatorStates(t *testing.T) {
-	saving := false
-	tt := view(300, 100, newClock(), false, func(c *ui.Context) {
-		feedback.SaveIndicator(c, saving, feedback.SaveIndicatorOptions{})
+	saving := ui.NewSignal(false)
+	tt := view(t, 300, 100, false, func() {
+		feedback.SaveIndicator(saving, feedback.SaveIndicatorOptions{})
 	})
-	if _, ok := tt.Find("SAVED"); ok {
+	if tt.Shows("SAVED") {
 		t.Fatal("SAVED before any save")
 	}
-	saving = true
-	tt.Frame()
-	find(t, tt, "SAVING…")
-	saving = false
-	tt.Frame()
-	find(t, tt, "SAVED")
+	uitest.Set(tt, saving, true)
+	tt.Find("SAVING…")
+	uitest.Set(tt, saving, false)
+	tt.Find("SAVED")
 }
 
 func TestBusyOverlayBlocksInputAndGivesFocusBack(t *testing.T) {
-	busy, clicks, raw := false, 0, true
-	tt := view(400, 200, newClock(), false, func(c *ui.Context) {
-		input.Button(c, "top", input.ButtonOptions{})
-		feedback.BusyOverlay(c, busy, feedback.BusyOverlayOptions{}, func() {
-			if input.Button(c, "SAVE", input.ButtonOptions{}).Clicked {
-				clicks++
-			}
+	busy, raw, clicks := ui.NewSignal(false), ui.NewSignal(true), 0
+	tt := view(t, 400, 200, false, func() {
+		input.Button("top", func() {}, input.ButtonOptions{})
+		feedback.BusyOverlay(busy, feedback.BusyOverlayOptions{}, func() {
+			input.Button("SAVE", func() { clicks++ }, input.ButtonOptions{})
 			// Plain boxes, not library controls.
-			if ui.Box(c).Size(40, 20).Label("raw").Clicked() {
-				clicks++
-			}
-			if raw && ui.Box(c).Size(40, 20).Label("rawkey").Focusable().Shortcut(0, ui.KeyEnter) {
-				clicks++
-			}
+			ui.Box().Style(boxed).Label("raw").OnClick(func() { clicks++ })
+			pixel.Show(raw, func() {
+				ui.Box().Style(boxed).Label("rawkey").Focusable().OnShortcut(0, ui.KeyEnter, func() { clicks++ })
+			})
 		})
-		ui.Box(c).Size(4, 4).Label("elsewhere")
-		input.Button(c, "after", input.ButtonOptions{})
+		ui.Box().Style(style.Width(4), style.Height(4)).Label("elsewhere")
+		input.Button("after", func() {}, input.ButtonOptions{})
 	})
 	// Focused counts ancestors; a sibling tells the two apart.
 	own := func() bool { return tt.Focused("SAVE") && !tt.Focused("elsewhere") }
-	click(t, tt, "rawkey")
-	busy = true
-	tt.Frame()
+	tt.Click("rawkey")
+	clicks = 0
+	uitest.Set(tt, busy, true)
 	tt.Key(0, ui.KeyEnter)
 	if clicks != 0 || tt.Focused("rawkey") && !tt.Focused("elsewhere") {
 		t.Fatal("a plain focusable inside kept the focus or its keys")
 	}
-	busy, raw = false, false
-	tt.Frame()
-	click(t, tt, "SAVE")
-	busy = true
-	tt.Frame()
+	uitest.Set(tt, busy, false)
+	uitest.Set(tt, raw, false)
+	tt.Click("SAVE")
+	uitest.Set(tt, busy, true)
 	tt.Key(0, ui.KeyEnter)
 	// Focus waits on the veil; Tab goes on from it.
 	tt.Key(0, ui.KeyTab)
@@ -198,14 +185,14 @@ func TestBusyOverlayBlocksInputAndGivesFocusBack(t *testing.T) {
 		t.Fatal("Tab did not pass over the busy content")
 	}
 	// Presses land on the veil, which keeps the focus.
-	r := find(t, tt, "SAVE") // the veil takes it
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
-	r = find(t, tt, "raw")
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	r := tt.Find("SAVE") // the veil takes it
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+	r = tt.Find("raw")
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	if clicks != 1 || own() {
 		t.Fatalf("busy content took input: %d clicks, focus %v", clicks, own())
 	}
-	busy = false
+	uitest.Set(tt, busy, false)
 	tt.Frame()
 	if !own() {
 		t.Fatal("the focus did not come back")
@@ -217,18 +204,18 @@ func TestBusyOverlayBlocksInputAndGivesFocusBack(t *testing.T) {
 }
 
 func TestBusyContentIsOneTabStop(t *testing.T) {
-	tt := view(400, 200, newClock(), false, func(c *ui.Context) {
-		input.Button(c, "before", input.ButtonOptions{})
-		feedback.BusyOverlay(c, true, feedback.BusyOverlayOptions{}, func() {
-			ui.Box(c).Size(40, 20).Label("raw").Focusable()
-			input.Button(c, "SAVE", input.ButtonOptions{})
+	tt := view(t, 400, 200, false, func() {
+		input.Button("before", func() {}, input.ButtonOptions{})
+		feedback.BusyOverlay(true, feedback.BusyOverlayOptions{}, func() {
+			ui.Box().Style(boxed).Label("raw").Focusable()
+			input.Button("SAVE", func() {}, input.ButtonOptions{})
 		})
-		input.Button(c, "after", input.ButtonOptions{})
+		input.Button("after", func() {}, input.ButtonOptions{})
 	})
-	click(t, tt, "before")
+	tt.Click("before")
 	tt.Key(0, ui.KeyTab)
 	// FocusMark rings the veil two dots outside it.
-	v := find(t, tt, "PLEASE WAIT")
+	v := tt.Find("PLEASE WAIT")
 	if count(slots(t, tt.Image(), ui.Rect{X: v.X, Y: v.Y + v.H + 2, W: v.W, H: 2}), pixel.Accent) == 0 {
 		t.Fatal("the focused veil showed no focus")
 	}
@@ -244,77 +231,70 @@ func TestBusyContentIsOneTabStop(t *testing.T) {
 }
 
 func TestReadyGoCountsAndReportsDone(t *testing.T) {
-	clk := newClock()
-	cue, done := 0, 0
-	tt := view(400, 300, clk, true, func(c *ui.Context) {
-		if feedback.ReadyGo(c, feedback.ReadyGoOptions{Cue: cue}).Done {
-			done++
-		}
+	cue, done := ui.NewSignal(0), 0
+	tt := view(t, 400, 300, true, func() {
+		feedback.ReadyGo(feedback.ReadyGoOptions{Cue: cue.Get, OnDone: func() { done++ }})
 	})
-	cue++
-	tt.Frame()
+	uitest.Set(tt, cue, 1)
 	for _, want := range []string{"3", "2", "1", "GO!"} {
-		find(t, tt, want)
-		wait(tt, clk, 500*time.Millisecond)
-		wait(tt, clk, 500*time.Millisecond)
+		tt.Find(want)
+		wait(tt, 500*time.Millisecond)
+		wait(tt, 500*time.Millisecond)
 	}
-	if _, ok := tt.Find("GO!"); ok || done != 1 {
+	if tt.Shows("GO!") || done != 1 {
 		t.Fatalf("GO! stayed, or Done came %d times", done)
 	}
 }
 
 func TestReadyGoReportsDoneAfterAJump(t *testing.T) {
-	clk := newClock()
-	cue, done := 0, 0
-	tt := view(400, 300, clk, false, func(c *ui.Context) {
-		if feedback.ReadyGo(c, feedback.ReadyGoOptions{Cue: cue}).Done {
-			done++
-		}
+	cue, done := ui.NewSignal(0), 0
+	tt := view(t, 400, 300, false, func() {
+		feedback.ReadyGo(feedback.ReadyGoOptions{Cue: cue.Get, OnDone: func() { done++ }})
 	})
-	cue++
-	tt.Frame()
-	wait(tt, clk, 5*time.Second)
-	wait(tt, clk, time.Second)
+	uitest.Set(tt, cue, 1)
+	wait(tt, 5*time.Second)
+	wait(tt, time.Second)
 	if done != 1 {
 		t.Fatalf("a jump past GO! gave Done %d times", done)
+	}
+	// A cue back to an earlier value counts anew.
+	for i, n := range []int{2, 1, 0} {
+		uitest.Set(tt, cue, n)
+		wait(tt, 5*time.Second)
+		if done != i+2 {
+			t.Fatalf("cue %d: Done came %d times", n, done)
+		}
 	}
 }
 
 func TestShakeSpendsCuesUnderReduceMotion(t *testing.T) {
-	clk, cue := newClock(), 0
-	tt := view(300, 100, clk, false, func(c *ui.Context) {
-		feedback.Shake(c, feedback.ShakeOptions{Cue: cue}, func() {
-			ui.Box(c).Size(20, 20).Label("box")
-		})
+	cue := ui.NewSignal(0)
+	tt := view(t, 300, 100, false, func() {
+		feedback.Shake(feedback.ShakeOptions{Cue: cue.Get}, func() { ui.Box().Style(boxed20).Label("box") })
 	})
-	x := find(t, tt, "box").X
+	x := tt.Find("box").X
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	cue++
-	tt.Frame()
+	uitest.Set(tt, cue, 1)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: false, TextScale: 1})
 	tt.Frame()
-	if find(t, tt, "box").X != x {
+	if tt.Find("box").X != x {
 		t.Fatal("a cue spent under Reduce Motion shook later")
 	}
 }
 
 func TestShakeJoltsUnlessReduced(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
-		clk := newClock()
-		cue := 0
-		tt := view(300, 100, clk, reduce, func(c *ui.Context) {
-			feedback.Shake(c, feedback.ShakeOptions{Cue: cue}, func() {
-				ui.Box(c).Size(20, 20).Label("box")
-			})
+		cue := ui.NewSignal(0)
+		tt := view(t, 300, 100, reduce, func() {
+			feedback.Shake(feedback.ShakeOptions{Cue: cue.Get}, func() { ui.Box().Style(boxed20).Label("box") })
 		})
-		x := find(t, tt, "box").X
-		cue++
-		tt.Frame()
-		if jolted := find(t, tt, "box").X != x; jolted == reduce {
+		x := tt.Find("box").X
+		uitest.Set(tt, cue, 1)
+		if jolted := tt.Find("box").X != x; jolted == reduce {
 			t.Errorf("reduce %v: jolted %v", reduce, jolted)
 		}
-		wait(tt, clk, time.Second)
-		if find(t, tt, "box").X != x {
+		wait(tt, time.Second)
+		if tt.Find("box").X != x {
 			t.Error("the box did not settle")
 		}
 	}

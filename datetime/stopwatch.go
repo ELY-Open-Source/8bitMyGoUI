@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
@@ -12,21 +13,14 @@ import (
 )
 
 type StopwatchOptions struct {
-	Disabled bool
+	// OnStart, OnStop, OnLap and OnReset hear their buttons.
+	OnStart, OnStop, OnLap, OnReset func()
 }
 
-type StopwatchResult struct {
-	Element                         ui.Element
-	Started, Stopped, Lapped, Reset bool
-}
-
-type watchKey struct{}
-
-// watch is time banked, since when it runs, and laps.
-type watch struct {
-	banked time.Duration
-	since  time.Time
-	laps   []time.Duration
+// lap is a lap's number and time.
+type lap struct {
+	n  int
+	at time.Duration
 }
 
 // tenths prints d as MM:SS.T.
@@ -35,48 +29,79 @@ func tenths(d time.Duration) string {
 }
 
 // Stopwatch times with START, STOP, LAP, RESET; laps below.
-func Stopwatch(c *ui.Context, text string, o StopwatchOptions) StopwatchResult {
-	k := pixel.K(c)
-	col := ui.Column(c).Gap(k.D(4)).Role(ui.RoleGroup).Label(text)
-	w := ui.Local(col, watchKey{}, func() watch { return watch{} })
-	now := k.Now()
-	running := !w.since.IsZero()
-	elapsed := w.banked
-	if running {
-		elapsed += k.Elapsed(&w.since)
-		k.Tick(c, 10)
-	}
-	res := StopwatchResult{Element: col}
-	col.Children(func() {
-		s := tenths(elapsed)
-		ui.Box(c).Size(k.D(pixel.Measure(s)*2), k.D(pixel.LineHeight*2)).Role(ui.RoleText).Label(s).Draw(func(p *ui.Painter, r ui.Rect) {
-			k.Canvas(p, r).Text(0, 0, s, pixel.Ink, 2)
-		})
-		ui.Row(c).Gap(k.D(4)).Children(func() {
-			toggle := k.Msg("start")
-			if running {
-				toggle = k.Msg("stop")
-			}
-			if input.Button(c, toggle, input.ButtonOptions{Size: input.Small, Variant: input.Primary, Disabled: o.Disabled}).Clicked {
-				if running {
-					w.banked, w.since, res.Stopped = elapsed, time.Time{}, true
-				} else {
-					w.since, res.Started = now, true
-				}
-			}
-			if input.Button(c, k.Msg("lap"), input.ButtonOptions{Size: input.Small, Disabled: o.Disabled || !running}).Clicked {
-				w.laps, res.Lapped = append(w.laps, elapsed), true
-			}
-			if input.Button(c, k.Msg("reset"), input.ButtonOptions{Size: input.Small, Disabled: o.Disabled || running || elapsed == 0}).Clicked {
-				*w, res.Reset = watch{}, true
-			}
-		})
-		for i := len(w.laps) - 1; i >= max(0, len(w.laps)-5); i-- {
-			pixel.Text(c, fmt.Sprintf("%s %d  %s", k.Msg("lap"), i+1, tenths(w.laps[i])), pixel.TextOptions{Slot: pixel.Faint})
+func Stopwatch(text string, o StopwatchOptions) ui.Element {
+	k, c := pixel.K(), ui.Current()
+	col := ui.Column().Style(style.Gap(k.D(4))).Role(ui.RoleGroup).Label(text)
+	// banked is time before since, from which it runs.
+	var banked time.Duration
+	var since time.Time
+	running, shown := ui.NewSignal(false), ui.NewSignal(time.Duration(0))
+	laps := ui.NewSignalFunc[[]lap](nil, nil)
+	read := func(now time.Time) time.Duration {
+		if !running.Peek() {
+			return banked
 		}
-	})
-	if res.Started || res.Stopped || res.Lapped || res.Reset {
-		slog.Debug("8bit: stopwatch", "label", text, "elapsed", elapsed, "laps", len(w.laps))
+		return banked + elapsed(now, &since)
 	}
-	return res
+	tick := every(time.Second/10, running.Get)
+	ui.Watch(tick.Get, func(now, _ time.Time) { shown.Set(read(now)) })
+	said := func(fn func()) {
+		slog.Debug("8bit: stopwatch", "label", text, "elapsed", shown.Peek(), "laps", len(laps.Peek()))
+		if fn != nil {
+			fn()
+		}
+	}
+	// off turns a button off, keeping its focus for later.
+	off := func(el ui.Element, fn func() bool) {
+		el.Disabled(fn)
+		pixel.Park(el, fn)
+	}
+	small := input.ButtonOptions{Size: input.Small}
+	return col.Children(func() {
+		pixel.Text(func() string { return tenths(shown.Get()) }, pixel.TextOptions{Slot: pixel.Ink, Scale: 2})
+		ui.Row().Style(style.Gap(k.D(4))).Children(func() {
+			toggle := func() string {
+				if running.Get() {
+					return k.Msg("stop")
+				}
+				return k.Msg("start")
+			}
+			input.Button(toggle, func() {
+				now := c.Now()
+				if running.Peek() {
+					banked = read(now)
+					running.Set(false)
+					shown.Set(banked)
+					said(o.OnStop)
+					return
+				}
+				since = now
+				running.Set(true)
+				said(o.OnStart)
+			}, input.ButtonOptions{Size: input.Small, Variant: pixel.Fixed(input.Primary)})
+			off(input.Button(k.Msg("lap"), func() {
+				n := len(laps.Peek())
+				shown.Set(read(c.Now()))
+				laps.Set(append(laps.Peek()[:n:n], lap{n + 1, shown.Peek()}))
+				said(o.OnLap)
+			}, small), func() bool { return !running.Get() })
+			off(input.Button(k.Msg("reset"), func() {
+				banked = 0
+				shown.Set(0)
+				laps.Set(nil)
+				said(o.OnReset)
+			}, small), func() bool { return running.Get() || shown.Get() == 0 })
+		})
+		last := func() []lap {
+			all := laps.Get()
+			var out []lap
+			for i := len(all) - 1; i >= max(0, len(all)-5); i-- {
+				out = append(out, all[i])
+			}
+			return out
+		}
+		pixel.For(last, func(l lap) int { return l.n }, func(l lap) {
+			pixel.Text(fmt.Sprintf("%s %d  %s", k.Msg("lap"), l.n, tenths(l.at)), pixel.TextOptions{Slot: pixel.Faint})
+		})
+	})
 }

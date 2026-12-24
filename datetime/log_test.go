@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/datetime"
@@ -17,19 +18,19 @@ func TestPopupsAndPagesAreLogged(t *testing.T) {
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	defer slog.SetDefault(old)
-	date, month, year := raid, raid, 2026
-	tt := view(600, 500, newClock(), false, func(c *ui.Context) {
-		ui.Row(c).Gap(8).Children(func() {
-			datetime.DateInput(c, "Due", &date, datetime.DateInputOptions{})
-			datetime.MonthPicker(c, "Month", &month, datetime.MonthPickerOptions{})
-			datetime.YearPicker(c, "Year", &year, datetime.YearPickerOptions{})
+	date, month, year := ui.NewSignal(raid), ui.NewSignal(raid), ui.NewSignal(2026)
+	tt := view(t, 600, 500, start, false, func() {
+		ui.Row().Style(style.Gap(8)).Children(func() {
+			datetime.DateInput("Due", date)
+			datetime.MonthPicker("Month", month)
+			datetime.YearPicker("Year", year)
 		})
 	})
 	click(t, tt, "Due")
 	tt.Key(0, ui.KeyEscape)
 	for _, l := range []string{"Month", "Year"} {
 		r := find(t, tt, l)
-		tt.ClickAt(r.X+16, r.Y-20)
+		tt.ClickAt(pt(r.X+16, r.Y-20))
 	}
 	out := buf.String()
 	for _, want := range []string{"date input popup", "month picker turned", "year picker turned"} {
@@ -40,14 +41,12 @@ func TestPopupsAndPagesAreLogged(t *testing.T) {
 }
 
 func TestInertTimerKeepsItsSetting(t *testing.T) {
-	set := time.Minute
-	tt := view(400, 200, newClock(), true, func(c *ui.Context) {
-		datetime.Timer(c, "Egg", &set, datetime.TimerOptions{})
-	})
+	set := ui.NewSignal(time.Minute)
+	tt := view(t, 400, 200, start, true, func() { datetime.Timer("Egg", set, datetime.TimerOptions{}) })
 	r := find(t, tt, "MIN")
-	tt.Press(r.X+r.W+12, r.Y+8)
-	tt.Release(r.X+r.W+12, r.Y+8)
-	if set != time.Minute {
-		t.Fatalf("an inert timer was set to %v", set)
+	tt.Press(pt(r.X+r.W+12, r.Y+8), 0)
+	tt.Release(pt(r.X+r.W+12, r.Y+8))
+	if set.Peek() != time.Minute {
+		t.Fatalf("an inert timer was set to %v", set.Peek())
 	}
 }

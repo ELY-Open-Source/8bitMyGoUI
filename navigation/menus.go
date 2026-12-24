@@ -1,12 +1,14 @@
 package navigation
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 type MenuItem struct {
+	ID    string
 	Label string
 	// Icon and Keys, a shortcut's name, sit beside the label.
 	Icon     *pixel.Sprite
@@ -16,98 +18,104 @@ type MenuItem struct {
 	Separator bool
 }
 
-type menuKey struct{}
+func menuID(it MenuItem) string { return it.ID }
 
-// menu is a popup's state: open, lit item, pointer.
-type menu struct {
-	open bool
-	lit  int
-	ptr  [2]float32
+// popup makes m's menu of items; in enters the settings.
+func popup(k pixel.Kit, in func(func()), m *ui.MenuParts, open *ui.Signal[bool], all func() []MenuItem,
+	choose func(MenuItem), keys func(ui.KeyEvent) bool) {
+	m.Popup(func(panel ui.Element) {
+		in(func() {
+			if keys != nil {
+				panel.OnKey(keys)
+			}
+			// Clicks on a rule or the edge close it too.
+			panel.OnClick(func() { open.Set(false) })
+			panel.Style(style.Padding(k.D(3)))
+			pixel.Paint(k, panel, func(g pixel.Canvas) { g.Frame(0, 0, g.W, g.H, pixel.Window, pixel.Face) }, nil)
+			first := true
+			panel.Children(func() {
+				ui.Column().Style(style.Align(style.Stretch)).Children(func() {
+					each(all, menuID, func(id string, it *ui.Memo[MenuItem]) {
+						if it.Peek().Separator {
+							rule := ui.Box().Style(style.Height(k.D(5)))
+							pixel.Paint(k, rule, func(g pixel.Canvas) { g.HLine(2, 2, g.W-4, pixel.Shade) }, nil)
+							return
+						}
+						el := item(k, m, it)
+						el.OnClick(func() { choose(it.Peek()) })
+						// The first item that can be chosen starts lit.
+						if first && !it.Peek().Disabled {
+							first = false
+							el.AutoFocus()
+						}
+					})
+				})
+			})
+		})
+	}, ui.Placement{})
 }
 
-// show opens the menu with its first item lit.
-func (m *menu) show(items []MenuItem) {
-	m.open, m.lit = true, -1
-	m.step(items, 1)
+// item is one drawn menu item; focus lights it.
+func item(k pixel.Kit, m *ui.MenuParts, it *ui.Memo[MenuItem]) ui.Element {
+	el := m.Item().Label(ui.NewMemo(func() string { return it.Get().Label }))
+	el.Disabled(ui.NewMemo(func() bool { return it.Get().Disabled }))
+	el.Style(style.Height(k.D(pixel.LineHeight)), style.MinWidth(func() float32 { return k.D(menuWidth(it.Get())) }))
+	pixel.Shell(el)
+	ui.Effect(func() {
+		why := ""
+		if it.Get().Disabled {
+			why = k.Msg("disabled")
+		}
+		el.Description(why)
+	})
+	pixel.Paint(k, el, func(g pixel.Canvas) { menuRow(g, it.Peek(), el.Focused()) }, func() {
+		it.Get()
+		el.Focused()
+	})
+	return el
 }
 
-// step moves the light d items, past rules and disabled.
-func (m *menu) step(items []MenuItem, d int) {
-	for i, n := m.lit, 0; n < len(items); n++ {
-		i = ((i+d)%len(items) + len(items)) % len(items)
-		if !items[i].Separator && !items[i].Disabled {
-			m.lit = i
-			return
+// shutter closes open as el paints off, parking its focus.
+func shutter(k pixel.Kit, el ui.Element, open *ui.Signal[bool]) func(off bool) {
+	c, held := ui.Current(), false
+	ui.Effect(func() {
+		k.Inert().Get()
+		open.Get()
+		el.FocusVisible()
+		el.Repaint()
+	})
+	return func(off bool) {
+		switch {
+		case off && open.Peek():
+			c.Post(func() {
+				if open.Peek() {
+					held = c.FocusInOverlay()
+					open.Set(false)
+				}
+			})
+		case !off && held:
+			held = false
+			c.Post(func() {
+				// Focus comes back unless something else took it.
+				if !c.Root().FocusWithin() && !c.FocusInOverlay() {
+					el.Focus()
+				}
+			})
 		}
 	}
 }
 
-// keys moves the light; Enter or Space picks, else -1.
-func (m *menu) keys(short func(ui.Modifiers, ui.Key) bool, items []MenuItem) int {
-	if !m.open {
-		return -1
-	}
-	down, up := short(0, ui.KeyDown), short(0, ui.KeyUp)
-	enter, space := short(0, ui.KeyEnter), short(0, ui.KeySpace)
-	switch {
-	case down:
-		m.step(items, 1)
-	case up:
-		m.step(items, -1)
-	case (enter || space) && m.lit >= 0 && !items[m.lit].Disabled:
-		m.open = false
-		return m.lit
-	}
-	return -1
-}
-
-// list shows the menu under anchor and returns clicks.
-func (m *menu) list(c *ui.Context, anchor ui.Element, items []MenuItem) (panel ui.Element, clicked int) {
-	k := pixel.K(c)
-	clicked = -1
-	panel = ui.PopoverBase(c, anchor, &m.open, func(panel ui.Element) {
-		// Only a pointer that moves lights the item under it.
-		px, py, over := panel.PointerPosition()
-		moved := over && [2]float32{px, py} != m.ptr
-		m.ptr = [2]float32{px, py}
-		panel.Padding(k.D(3)).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
-			g.Frame(0, 0, g.W, g.H, pixel.Window, pixel.Face)
-		}).Children(func() {
-			ui.Column(c).AlignItems(ui.Stretch).Children(func() {
-				for i, it := range items {
-					if it.Separator {
-						ui.Box(c).Height(k.D(5)).Draw(func(p *ui.Painter, r ui.Rect) {
-							g := k.Canvas(p, r)
-							g.HLine(2, 2, g.W-4, pixel.Shade)
-						})
-						continue
-					}
-					row := ui.Row(c).Role(ui.RoleListItem).Label(it.Label).Height(k.D(pixel.LineHeight)).MinWidth(k.D(menuWidth(it)))
-					if it.Disabled {
-						row.Description(k.Msg("disabled"))
-					}
-					if moved && row.Hovered() && !it.Disabled {
-						m.lit = i
-					}
-					// Any click closes; MyGo hands focus back to the opener.
-					if row.Clicked() {
-						m.open = false
-						if !it.Disabled {
-							clicked = i
-						}
-					}
-					lit := i == m.lit
-					row.Draw(func(p *ui.Painter, r ui.Rect) { menuRow(k.Canvas(p, r), it, lit) })
-				}
-			})
-		})
+// shutOver shuts from DrawOver, leaving el's own Draw.
+func shutOver(k pixel.Kit, el ui.Element, open *ui.Signal[bool], mark bool) {
+	shut := shutter(k, el, open)
+	el.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		g := k.Canvas(p, r)
+		st := g.State(el)
+		shut(st.Disabled || k.Inert().Peek())
+		if mark && st.Focus {
+			g.FocusMark(0, 0, g.W, g.H)
+		}
 	})
-	// Clicks on a rule or the edge close it too.
-	if panel.Valid() && panel.Clicked() {
-		m.open = false
-	}
-	return panel, clicked
 }
 
 // menuWidth is a row's room for icon, label and keys.

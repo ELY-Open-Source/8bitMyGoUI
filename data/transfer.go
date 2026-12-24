@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -13,52 +14,71 @@ import (
 
 type TransferOptions struct {
 	// Height is each list's in dots; zero means 120.
-	Height   int
-	Disabled bool
+	Height int
 }
-
-type TransferResult struct {
-	Element ui.Element
-	Changed bool
-}
-
-type transferKey struct{}
 
 // Transfer moves chosen items between lists with → ←.
-func Transfer(c *ui.Context, text string, left, right *[]string, o TransferOptions) TransferResult {
-	k := pixel.K(c)
-	row := ui.Row(c).Gap(k.D(4)).AlignItems(ui.Center).Role(ui.RoleGroup).Label(text)
-	sel := ui.Local(row, transferKey{}, func() [2]int { return [2]int{} })
-	res := TransferResult{Element: row}
-	// side lists one side's items, its choice kept in range.
-	side := func(name string, items []string, at *int) {
-		*at = max(0, min(*at, len(items)-1))
-		List(c, name, len(items), at, ListOptions{Height: o.Height, Disabled: o.Disabled}, func(i int) string { return items[i] }, func(i int) {
-			pixel.Text(c, items[i], pixel.TextOptions{})
-		}).Element.Width(k.D(100))
+func Transfer(label string, left, right *ui.Signal[[]input.Option], o TransferOptions) ui.Element {
+	need("Transfer", label, "left signal", left)
+	need("Transfer", label, "right signal", right)
+	k := pixel.K()
+	row := ui.Row().Style(s.Gap(k.D(4)), s.Align(s.Center)).Role(ui.RoleGroup).Label(label)
+	id := func(it input.Option) string { return it.ID }
+	index := func(list []input.Option, v string) int {
+		return slices.IndexFunc(list, func(it input.Option) bool { return it.ID == v })
 	}
-	shift := func(from, to *[]string, at int) {
-		if at < 0 || at >= len(*from) {
+	// choice keeps a side's chosen place as its items change.
+	choice := func(items *ui.Signal[[]input.Option]) *ui.Signal[string] {
+		first := ""
+		if list := items.Peek(); len(list) > 0 {
+			first = list[0].ID
+		}
+		sel, at := ui.NewSignal(first), 0
+		type state struct {
+			id   string
+			list []input.Option
+		}
+		ui.WatchFunc(func() state { return state{sel.Get(), items.Get()} }, func(now, _ state) {
+			if i := index(now.list, now.id); i >= 0 {
+				at = i
+			} else if len(now.list) > 0 {
+				at = min(at, len(now.list)-1)
+				sel.Set(now.list[at].ID)
+			}
+		}, nil)
+		return sel
+	}
+	lsel, rsel := choice(left), choice(right)
+	// side lists one side's items.
+	side := func(name string, items *ui.Signal[[]input.Option], sel *ui.Signal[string]) {
+		el := List(name, items, id, sel, ListOptions[input.Option]{Height: o.Height}, func(it input.Option) string { return it.Label }, func(it input.Option) {
+			pixel.Text(it.Label, pixel.TextOptions{})
+		})
+		el.Style(s.Width(k.D(100)))
+	}
+	shift := func(from, to *ui.Signal[[]input.Option], v string) {
+		list := from.Peek()
+		at := index(list, v)
+		if at < 0 {
 			return
 		}
-		*to = append(*to, (*from)[at])
-		*from = slices.Delete(*from, at, at+1)
-		res.Changed = true
+		to.Set(append(slices.Clone(to.Peek()), list[at]))
+		from.Set(slices.Delete(slices.Clone(list), at, at+1))
+		slog.Debug("8bit: transfer", "label", label, "left", len(left.Peek()), "right", len(right.Peek()))
+		row.SetChanged()
 	}
 	row.Children(func() {
-		side(text+" "+k.Msg("left"), *left, &sel[0])
-		ui.Column(c).Gap(k.D(4)).Children(func() {
-			if input.IconButton(c, icon.ArrowRight, k.Msg("right"), input.IconButtonOptions{Disabled: o.Disabled || len(*left) == 0}).Clicked {
-				shift(left, right, sel[0])
+		side(label+" "+k.Msg("left"), left, lsel)
+		ui.Column().Style(s.Gap(k.D(4))).Children(func() {
+			arrow := func(name string, art *pixel.Sprite, from, to *ui.Signal[[]input.Option], sel *ui.Signal[string]) {
+				none := func() bool { return len(from.Get()) == 0 }
+				b := input.IconButton(pixel.Fixed(art), k.Msg(name), func() { shift(from, to, sel.Peek()) }, input.IconButtonOptions{}).Disabled(none)
+				pixel.Park(b, none)
 			}
-			if input.IconButton(c, icon.ArrowLeft, k.Msg("left"), input.IconButtonOptions{Disabled: o.Disabled || len(*right) == 0}).Clicked {
-				shift(right, left, sel[1])
-			}
+			arrow("right", icon.ArrowRight, left, right, lsel)
+			arrow("left", icon.ArrowLeft, right, left, rsel)
 		})
-		side(text+" "+k.Msg("right"), *right, &sel[1])
+		side(label+" "+k.Msg("right"), right, rsel)
 	})
-	if res.Changed {
-		slog.Debug("8bit: transfer", "label", text, "left", len(*left), "right", len(*right))
-	}
-	return res
+	return row
 }

@@ -1,6 +1,7 @@
 package feedback
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -32,17 +33,16 @@ type InlineMessageOptions struct {
 }
 
 // InlineMessage is a small ✓ or ! field note.
-func InlineMessage(c *ui.Context, message string, o InlineMessageOptions) ui.Element {
-	k := pixel.K(c)
+func InlineMessage(message string, o InlineMessageOptions) ui.Element {
+	k := pixel.K()
 	slot, _ := o.Kind.look()
 	sp := bang
 	if o.Kind == Success {
 		sp = tick
 	}
-	return ui.Row(c).Gap(k.D(3)).AlignItems(ui.Center).Role(ui.RoleStatus).Label(message).Children(func() {
-		ui.Box(c).Size(k.D(sp.W), k.D(sp.H)).Draw(func(p *ui.Painter, r ui.Rect) {
-			k.Canvas(p, r).Sprite(0, 0, sp, 0, slot, 1)
-		})
-		pixel.Text(c, message, pixel.TextOptions{Slot: slot})
+	return ui.Row().Role(ui.RoleStatus).Label(message).Style(style.Gap(k.D(3)), style.Align(style.Center)).Children(func() {
+		mark := ui.Box().Style(size(k, sp.W, sp.H))
+		pixel.Paint(k, mark, func(g pixel.Canvas) { g.Sprite(0, 0, sp, 0, slot, 1) }, nil)
+		pixel.Text(message, pixel.TextOptions{Slot: slot})
 	})
 }

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	pele "github.com/Broderick-Westrope/pele-go"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/feedback"
@@ -17,59 +18,94 @@ type MermaidOptions struct {
 	Label string
 }
 
-type mermaidKey struct{}
+// inputs are what a scene is rendered from.
+type inputs struct {
+	source string
+	colors [pixel.Slots]s.Color
+}
 
 // drawn is a scene, or its error, and their inputs.
 type drawn struct {
-	source string
-	colors [pixel.Slots]ui.Color
-	sc     *scene
-	err    error
+	inputs
+	sc  *scene
+	err error
 	// fit holds the scene's cells by shrink factor.
 	fit map[int][]cell
 }
 
 // Mermaid draws Mermaid source on dots, shrunk to fit.
-func Mermaid(c *ui.Context, source string, o MermaidOptions) ui.Element {
-	k := pixel.K(c)
-	pal := k.Palette()
-	root := ui.Column(c).FillWidth()
-	d := ui.Local(root, mermaidKey{}, func() drawn { return drawn{} })
-	if d.fit == nil || d.source != source || d.colors != pal.Colors {
-		*d = drawn{source: source, colors: pal.Colors, fit: map[int][]cell{}}
-		d.sc, d.err = render(source, tokens(pal), &pal.Colors)
-		d.report()
+func Mermaid[S ui.StringValue](source S, o MermaidOptions) ui.Element {
+	if pixel.IsNil(source) {
+		panic("diagram: Mermaid requires non-nil source")
 	}
+	k, src := pixel.K(), pixel.Str(source)
+	in := ui.NewMemo(func() inputs { return inputs{src.Get(), k.Palette().Get().Colors} })
+	d := ui.NewMemoFunc(func() *drawn {
+		d := &drawn{inputs: in.Get(), fit: map[int][]cell{}}
+		d.sc, d.err = render(d.source, tokens(&pixel.Palette{Colors: d.colors}), &d.colors)
+		return d
+	}, nil)
+	ui.Watch(d.Get, func(d, _ *drawn) { d.report() })
+	root := ui.Column().Style(s.Width(s.Fill))
 	return root.Children(func() {
-		if d.err != nil {
-			body := d.err.Error()
-			var pe *pele.Error
-			if errors.As(d.err, &pe) && pe.Line > 0 {
-				body = fmt.Sprintf("%d:%d %s", pe.Line, pe.Column, body)
-			}
-			feedback.Alert(c, k.Msg("diagram_failed"), body, feedback.AlertOptions{Kind: feedback.Danger})
+		pixel.Show(func() bool { return d.Get().err == nil },
+			func() { picture(k, d, o.Label) },
+			func() { failed(k, d) })
+	})
+}
+
+// failed tells why the source drew nothing.
+func failed(k pixel.Kit, d *ui.Memo[*drawn]) {
+	feedback.Alert(k.Msg("diagram_failed"), func() string {
+		err := d.Get().err
+		if err == nil {
+			return ""
+		}
+		var pe *pele.Error
+		if errors.As(err, &pe) && pe.Line > 0 {
+			return fmt.Sprintf("%d:%d %s", pe.Line, pe.Column, err.Error())
+		}
+		return err.Error()
+	}, feedback.AlertOptions{Kind: feedback.Danger})
+}
+
+// picture is the scene's image, no wider than its dots.
+func picture(k pixel.Kit, d *ui.Memo[*drawn], label string) {
+	name := func() string {
+		if label != "" {
+			return label
+		}
+		if sc := d.Get().sc; sc != nil && sc.title != "" {
+			return sc.title
+		}
+		return k.Msg("diagram")
+	}
+	// A failed scene is nil while its branch goes.
+	wide := func() float32 {
+		if sc := d.Get().sc; sc != nil {
+			return k.D(sc.w)
+		}
+		return 0
+	}
+	ratio := func() float32 {
+		if sc := d.Get().sc; sc != nil {
+			return float32(sc.w) / float32(sc.h)
+		}
+		return 0
+	}
+	el := ui.Box().Role(ui.RoleImage).Label(name).
+		Style(s.Width(s.Fill), s.MaxWidth(wide), s.AspectRatio(ratio))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		now, r := d.Peek(), el.LayoutBounds()
+		// A hair of float error must not cost a dot.
+		w, h := int(r.W/k.Dot()+0.01), int(r.H/k.Dot()+0.01)
+		if now.sc == nil || w < 1 || h < 1 {
 			return
 		}
-		label := o.Label
-		if label == "" {
-			label = d.sc.title
+		for _, cl := range now.cells(max(ceil(now.sc.w, w), ceil(now.sc.h, h))) {
+			g.Rect(cl.x, cl.y, cl.w, cl.h, cl.slot)
 		}
-		if label == "" {
-			label = k.Msg("diagram")
-		}
-		ui.Box(c).FillWidth().MaxWidth(k.D(d.sc.w)).AspectRatio(float32(d.sc.w) / float32(d.sc.h)).
-			Role(ui.RoleImage).Label(label).Draw(func(p *ui.Painter, r ui.Rect) {
-			// A hair of float error must not cost a dot.
-			w, h := int(r.W/k.Dot()+0.01), int(r.H/k.Dot()+0.01)
-			if w < 1 || h < 1 {
-				return
-			}
-			g := k.Canvas(p, r)
-			for _, cl := range d.cells(max(ceil(d.sc.w, w), ceil(d.sc.h, h))) {
-				g.Rect(cl.x, cl.y, cl.w, cl.h, cl.slot)
-			}
-		})
-	})
+	}, func() { d.Get() })
 }
 
 func ceil(a, b int) int { return (a + b - 1) / b }

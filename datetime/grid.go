@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -26,25 +27,33 @@ func addMonths(t time.Time, n int) time.Time {
 	return onDay(t, time.Date(first.Year(), first.Month(), min(d, last), 0, 0, 0, 0, t.Location()))
 }
 
-// month moves *cur by keys; clicks, Enter and Space pick.
-func month(c *ui.Context, text string, cur *time.Time, disabled, focus bool, mark func(time.Time) look) (e, grid ui.Element, picked bool) {
-	k := pixel.K(c)
-	e = ui.Column(c).Gap(k.D(2)).Role(ui.RoleGroup).Label(text)
-	e.Children(func() {
-		ui.Row(c).Width(k.D(7 * cell)).AlignItems(ui.Center).Children(func() {
-			if input.IconButton(c, icon.ChevronLeft, k.Msg("prev"), input.IconButtonOptions{Size: input.Small, Disabled: disabled}).Clicked {
-				*cur = addMonths(*cur, -1)
-			}
-			ui.Row(c).Grow(1).Justify(ui.Center).Children(func() {
-				pixel.Text(c, fmt.Sprintf("%s %d", monthName(k, cur.Month()), cur.Year()), pixel.TextOptions{})
-			})
-			if input.IconButton(c, icon.ChevronRight, k.Msg("next"), input.IconButtonOptions{Size: input.Small, Disabled: disabled}).Clicked {
-				*cur = addMonths(*cur, 1)
-			}
-		})
+// firstCell is the grid's first day, a Sunday.
+func firstCell(cur time.Time) time.Time {
+	y, m, _ := cur.Date()
+	first := time.Date(y, m, 1, 0, 0, 0, 0, cur.Location())
+	return first.AddDate(0, 0, -int(first.Weekday()))
+}
+
+// month moves cur by keys; clicks, Enter and Space pick.
+func month(text string, cur *ui.Signal[time.Time], mark func(time.Time) look, reads func(), done func(changed, picked bool)) (root, grid ui.Element) {
+	k := pixel.K()
+	set := func(to time.Time, picked bool) {
+		changed := !to.Equal(cur.Peek())
+		cur.Set(to)
+		if changed || picked {
+			done(changed, picked)
+		}
+	}
+	root = ui.Column().Style(style.Gap(k.D(2))).Role(ui.RoleGroup).Label(text)
+	root.Children(func() {
+		title := func() string {
+			d := cur.Get()
+			return fmt.Sprintf("%s %d", monthName(k, d.Month()), d.Year())
+		}
+		pager(title, 7*cell, func(d int) { set(addMonths(cur.Peek(), d), false) })
 		names := weekdays(k)
-		ui.Box(c).Size(k.D(7*cell), k.D(pixel.LineHeight)).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+		head := ui.Box().Role(ui.RoleNone).Style(style.Width(k.D(7*cell)), style.Height(k.D(pixel.LineHeight)))
+		pixel.Paint(k, head, func(g pixel.Canvas) {
 			for i, n := range names {
 				// Micro letters leave room between two-letter names.
 				if pixel.MicroOK(n) {
@@ -53,47 +62,55 @@ func month(c *ui.Context, text string, cur *time.Time, disabled, focus bool, mar
 					g.Text(i*cell+(cell-pixel.Measure(n))/2, 0, n, pixel.Faint, 1)
 				}
 			}
-		})
-		shell, base, st := pixel.Shell(c, func() ui.Element {
-			return ui.Box(c).Focusable().Role(ui.RoleTable).Label(text).Disabled(disabled)
-		})
-		grid = base
-		if focus {
-			pixel.AutoFocus(c, base)
-		}
-		y, m, d := cur.Date()
-		for _, mv := range []struct {
-			key ui.Key
-			to  time.Time
-		}{
-			{ui.KeyLeft, cur.AddDate(0, 0, -1)}, {ui.KeyRight, cur.AddDate(0, 0, 1)},
-			{ui.KeyUp, cur.AddDate(0, 0, -7)}, {ui.KeyDown, cur.AddDate(0, 0, 7)},
-			{ui.KeyPageUp, addMonths(*cur, -1)}, {ui.KeyPageDown, addMonths(*cur, 1)},
-			{ui.KeyHome, cur.AddDate(0, 0, 1-d)}, {ui.KeyEnd, addMonths(cur.AddDate(0, 0, 1-d), 1).AddDate(0, 0, -1)},
-		} {
-			if pixel.Shortcut(base, 0, mv.key) {
-				*cur = mv.to
+		}, nil)
+		grid = pixel.Shell(ui.Box().Focusable().Role(ui.RoleTable).Label(text))
+		grid.Style(style.Width(k.D(7*cell)), style.Height(k.D(6*cell)))
+		grid.Description(func() string { return cur.Get().Format("2006-01-02") })
+		grid.OnKey(func(ev ui.KeyEvent) bool {
+			if ev.Mods != 0 {
+				return false
 			}
-		}
-		enter, space := pixel.Shortcut(base, 0, ui.KeyEnter), pixel.Shortcut(base, 0, ui.KeySpace)
-		picked = enter || space
-		first := time.Date(y, m, 1, 0, 0, 0, 0, cur.Location())
-		first = first.AddDate(0, 0, -int(first.Weekday()))
-		// Enter and Space are taken, so clicks come from pointers.
-		if base.Clicked() {
-			px, py, _ := base.PointerPosition()
-			if col, row := int(px/k.D(cell)), int(py/k.D(cell)); px >= 0 && py >= 0 && col < 7 && row < 6 {
-				*cur, picked = onDay(*cur, first.AddDate(0, 0, row*7+col)), true
+			at := cur.Peek()
+			head := at.AddDate(0, 0, 1-at.Day())
+			switch ev.Key {
+			case ui.KeyLeft:
+				set(at.AddDate(0, 0, -1), false)
+			case ui.KeyRight:
+				set(at.AddDate(0, 0, 1), false)
+			case ui.KeyUp:
+				set(at.AddDate(0, 0, -7), false)
+			case ui.KeyDown:
+				set(at.AddDate(0, 0, 7), false)
+			case ui.KeyPageUp:
+				set(addMonths(at, -1), false)
+			case ui.KeyPageDown:
+				set(addMonths(at, 1), false)
+			case ui.KeyHome:
+				set(head, false)
+			case ui.KeyEnd:
+				set(addMonths(head, 1).AddDate(0, 0, -1), false)
+			case ui.KeyEnter, ui.KeySpace:
+				set(at, true)
+			default:
+				return false
 			}
-		}
-		base.Description(cur.Format("2006-01-02"))
-		now, shown := today(c, k), cur.Month()
-		shell.Size(k.D(7*cell), k.D(6*cell)).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+			return true
+		})
+		grid.OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind != ui.PointerRelease || ev.Button != 0 || ev.X < 0 || ev.Y < 0 {
+				return
+			}
+			if col, row := int(ev.X/k.D(cell)), int(ev.Y/k.D(cell)); col < 7 && row < 6 {
+				set(onDay(cur.Peek(), firstCell(cur.Peek()).AddDate(0, 0, row*7+col)), true)
+			}
+		})
+		el, now := grid, today()
+		pixel.Paint(k, el, func(g pixel.Canvas) {
+			st, at, day0 := g.State(el), cur.Peek(), firstCell(cur.Peek())
 			for i := range 42 {
-				day, x, y := first.AddDate(0, 0, i), i%7*cell, i/7*cell
+				day, x, y := day0.AddDate(0, 0, i), i%7*cell, i/7*cell
 				lk, ink := mark(day), pixel.Ink
-				if day.Month() != shown {
+				if day.Month() != at.Month() {
 					ink = pixel.Faint
 				}
 				if lk.between {
@@ -104,10 +121,10 @@ func month(c *ui.Context, text string, cur *time.Time, disabled, focus bool, mar
 				}
 				n := strconv.Itoa(day.Day())
 				g.Text(x+(cell-pixel.Measure(n))/2, y, n, ink, 1)
-				if sameDay(day, now) {
+				if sameDay(day, now.Peek()) {
 					g.HLine(x+3, y+cell-2, cell-6, pixel.Accent)
 				}
-				if st.Focus && sameDay(day, *cur) {
+				if st.Focus && sameDay(day, at) {
 					g.Rect(x, y, cell, 1, pixel.Accent)
 					g.Rect(x, y+cell-1, cell, 1, pixel.Accent)
 					g.Rect(x, y, 1, cell, pixel.Accent)
@@ -115,7 +132,26 @@ func month(c *ui.Context, text string, cur *time.Time, disabled, focus bool, mar
 				}
 			}
 			g.Finish(st)
+		}, func() {
+			cur.Get()
+			now.Get()
+			if reads != nil {
+				reads()
+			}
 		})
 	})
-	return e, grid, picked
+	return root, grid
+}
+
+// pager heads a grid: ◀ title ▶ call turn.
+func pager(title func() string, w int, turn func(d int)) {
+	k := pixel.K()
+	arrow := func(sp *pixel.Sprite, name string, d int) {
+		input.IconButton(func() *pixel.Sprite { return sp }, name, func() { turn(d) }, input.IconButtonOptions{Size: input.Small})
+	}
+	ui.Row().Style(style.Width(k.D(w)), style.Align(style.Center)).Children(func() {
+		arrow(icon.ChevronLeft, k.Msg("prev"), -1)
+		ui.Row().Style(style.Grow(1), style.Justify(style.Center)).Children(func() { pixel.Text(title, pixel.TextOptions{}) })
+		arrow(icon.ChevronRight, k.Msg("next"), 1)
+	})
 }

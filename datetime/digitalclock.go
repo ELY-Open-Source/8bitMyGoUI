@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -16,30 +17,30 @@ type DigitalClockOptions struct {
 }
 
 // DigitalClock shows HH:MM:SS in seven segments; colons blink.
-func DigitalClock(c *ui.Context, o DigitalClockOptions) ui.Element {
-	k := pixel.K(c)
+func DigitalClock(o DigitalClockOptions) ui.Element {
+	k := pixel.K()
 	sc := pixel.Or("DigitalClock Scale", o.Scale, 2)
 	if sc > 4 {
 		panic(fmt.Sprintf("datetime: DigitalClock Scale %d outside 1–4", sc))
 	}
-	// Wake on the next whole second.
-	now := k.Now()
-	k.At(c, now.Truncate(time.Second).Add(time.Second))
+	now := every(time.Second, nil)
+	show := func(layout string) func() string { return func() string { return now.Get().Format(layout) } }
+	digits := func(layout string) { text.SevenSegment(show(layout), text.SevenSegmentOptions{Scale: sc}) }
 	colon := func() {
-		ui.Box(c).Size(k.D(3*sc), k.D(11*sc)).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+		el := ui.Box().Role(ui.RoleNone).Style(style.Width(k.D(3*sc)), style.Height(k.D(11*sc)))
+		pixel.Paint(k, el, func(g pixel.Canvas) {
 			// The colon blinks each half second, unless reduced.
-			if k.Reduce() || g.Step(4)%4 < 2 {
+			if g.Step(4)%4 < 2 {
 				g.Rect(sc, 3*sc, sc, sc, pixel.Bad)
 				g.Rect(sc, 7*sc, sc, sc, pixel.Bad)
 			}
-		})
+		}, nil)
 	}
-	return ui.Row(c).Gap(k.D(2 * sc)).Role(ui.RoleText).Label(now.Format("15:04:05")).Children(func() {
-		text.SevenSegment(c, now.Format("15"), text.SevenSegmentOptions{Scale: sc})
+	return ui.Row().Style(style.Gap(k.D(2 * sc))).Role(ui.RoleText).Label(show("15:04:05")).Children(func() {
+		digits("15")
 		colon()
-		text.SevenSegment(c, now.Format("04"), text.SevenSegmentOptions{Scale: sc})
+		digits("04")
 		colon()
-		text.SevenSegment(c, now.Format("05"), text.SevenSegmentOptions{Scale: sc})
+		digits("05")
 	})
 }

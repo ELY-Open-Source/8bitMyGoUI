@@ -5,48 +5,28 @@ import (
 	"image"
 	"slices"
 	"testing"
-	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/data"
+	"github.com/ELY-Open-Source/8bitMyGoUI/input"
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type clock struct{ t time.Time }
-
-func (c *clock) now() time.Time { return c.t }
-
-func newClock() *clock { return &clock{time.Unix(3_000_000, 0)} }
-
-// view builds on a fake clock; inert veils every control.
-func view(w, h int, clk *clock, inert bool, build func(c *ui.Context)) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Now: clk.now, Inert: inert})
-		build(c)
-	}, w, h)
-}
-
-func find(t *testing.T, tt *ui.Tester, label string) ui.Rect {
+// view opens a window; inert veils every control.
+func view(t *testing.T, w, h float32, inert bool, build func()) *uitest.Window {
 	t.Helper()
-	r, ok := tt.Find(label)
-	if !ok {
-		t.Fatalf("no %q in %q", label, tt.Texts())
-	}
-	return r
+	return uitest.Open(t, w, h, uitest.Options{Inert: inert}, build)
 }
 
-func click(t *testing.T, tt *ui.Tester, label string) {
+func find(t *testing.T, tt *uitest.Window, label string) ui.Rect {
 	t.Helper()
-	if err := tt.Click(label); err != nil {
-		t.Fatal(err)
-	}
+	return tt.Find(label)
 }
 
-func shows(tt *ui.Tester, label string) bool {
-	_, ok := tt.Find(label)
-	return ok
-}
+func shows(tt *uitest.Window, label string) bool { return tt.Shows(label) }
 
 // slot is the palette slot of pixel x, y.
 func slot(t *testing.T, img *image.RGBA, x, y int) pixel.Slot {
@@ -76,83 +56,71 @@ func keeps(t *testing.T, img *image.RGBA) {
 	}
 }
 
-var heroes = []string{"Aria", "Brom", "Cyra", "Dax", "Eko"}
-
-func party(c *ui.Context, sel *int, o data.ListOptions, changes, sent *int) {
-	r := data.List(c, "Party", len(heroes), sel, o, func(i int) string { return heroes[i] }, func(i int) {
-		pixel.Text(c, heroes[i], pixel.TextOptions{})
-	})
-	if r.Changed {
-		*changes++
-	}
-	if r.Submitted {
-		*sent++
-	}
+func click(t *testing.T, tt *uitest.Window, label string) {
+	t.Helper()
+	tt.Click(label)
 }
 
-func TestListChoosesByClickAndKeys(t *testing.T) {
-	sel, changes, sent := 0, 0, 0
-	tt := view(400, 300, newClock(), false, func(c *ui.Context) { party(c, &sel, data.ListOptions{}, &changes, &sent) })
-	click(t, tt, "Cyra")
-	tt.Key(0, ui.KeyDown)
-	tt.Key(0, ui.KeyEnter)
-	if sel != 3 || changes != 2 || sent != 1 {
-		t.Fatalf("click, Down, Enter: sel %d, %d changes, %d submits", sel, changes, sent)
+var names = []string{"Aria", "Brom", "Cyra", "Dax", "Eko"}
+
+func self(s string) string { return s }
+
+func ids(list ...string) []input.Option {
+	out := make([]input.Option, len(list))
+	for i, l := range list {
+		out[i] = input.Option{ID: l, Label: l}
 	}
-	keeps(t, tt.Image())
+	return out
 }
 
-func TestListOffTakesNoChoice(t *testing.T) {
-	for _, inert := range []bool{false, true} {
-		sel, changes, sent := 1, 0, 0
-		tt := view(400, 300, newClock(), inert, func(c *ui.Context) {
-			party(c, &sel, data.ListOptions{Disabled: !inert}, &changes, &sent)
-		})
-		r := find(t, tt, "Dax") // the off list's cover takes it
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
-		tt.Key(0, ui.KeyDown)
-		if sel != 1 || changes != 0 {
-			t.Fatalf("inert %v: sel %d after a click and Down", inert, sel)
+func labels(list []input.Option) (out []string) {
+	for _, o := range list {
+		out = append(out, o.ID)
+	}
+	return out
+}
+
+func roster(sort *ui.Signal[data.Sort], sel *ui.Signal[string], sorted, changes *int) {
+	cols := []data.Column{{ID: "name", Title: "Name"}, {ID: "lv", Title: "LV", Width: 30}}
+	data.Table("Roster", cols, names, self, sort, sel, data.TableOptions[string]{OnSort: func(data.Sort) { *sorted++ }}, func(n, col string) string {
+		if col == "name" {
+			return n
 		}
-	}
-}
-
-func roster(c *ui.Context, sort *data.Sort, sel *int, sorted *int) {
-	cols := []data.Column{{Title: "Name"}, {Title: "LV", Width: 30}}
-	if data.Table(c, "Roster", cols, len(heroes), sort, sel, data.TableOptions{}, func(r, col int) string {
-		if col == 0 {
-			return heroes[r]
-		}
-		return fmt.Sprint(r + 1)
-	}).Sorted {
-		*sorted++
-	}
+		return fmt.Sprint(slices.Index(names, n) + 1)
+	}).OnChange(func() { *changes++ })
 }
 
 func TestTableSortsAndChooses(t *testing.T) {
-	sort, sel, sorted := data.Sort{}, -1, 0
-	tt := view(500, 300, newClock(), false, func(c *ui.Context) { roster(c, &sort, &sel, &sorted) })
+	sort, sel := ui.NewSignal(data.Sort{}), ui.NewSignal("")
+	sorted, changes := 0, 0
+	tt := view(t, 500, 300, false, func() { roster(sort, sel, &sorted, &changes) })
 	click(t, tt, "LV")
 	click(t, tt, "LV")
-	if sort != (data.Sort{Column: 1, Desc: true}) || sorted != 2 {
-		t.Fatalf("two clicks on LV gave %+v", sort)
+	if sort.Peek() != (data.Sort{Column: "lv", Desc: true}) || sorted != 2 {
+		t.Fatalf("two clicks on LV gave %+v", sort.Peek())
 	}
 	click(t, tt, "Name")
-	if sort != (data.Sort{Column: 0}) {
-		t.Fatalf("a click on Name gave %+v", sort)
+	if sort.Peek() != (data.Sort{Column: "name"}) || changes != 0 {
+		t.Fatalf("a click on Name gave %+v", sort.Peek())
 	}
-	click(t, tt, "Cyra, 3")
+	tt.ClickAt(tt.Find("Cyra, 3").Center())
 	tt.Key(0, ui.KeyDown)
 	r := find(t, tt, "Dax, 4")
-	if bar := slot(t, tt.Image(), int(r.X)+r2i(r.W)-4, int(r.Y)+4); sel != 3 || bar != pixel.Accent {
-		t.Fatalf("click on Cyra, Down chose %d, painted %v", sel, bar)
+	if bar := slot(t, tt.Image(), int(r.X)+r2i(r.W)-4, int(r.Y)+4); sel.Peek() != "Dax" || changes != 2 || bar != pixel.Accent {
+		t.Fatalf("click on Cyra, Down chose %q, painted %v", sel.Peek(), bar)
+	}
+	uitest.Set(tt, sel, "Aria")
+	r = find(t, tt, "Aria, 1")
+	if bar := slot(t, tt.Image(), int(r.X)+r2i(r.W)-4, int(r.Y)+4); bar != pixel.Accent || changes != 2 {
+		t.Fatalf("a choice set outside painted %v", bar)
 	}
 	keeps(t, tt.Image())
 }
 
 func TestTableZebraDithersOddRows(t *testing.T) {
-	sort, sel, sorted := data.Sort{}, -1, 0
-	tt := view(500, 300, newClock(), false, func(c *ui.Context) { roster(c, &sort, &sel, &sorted) })
+	sort, sel := ui.NewSignal(data.Sort{}), ui.NewSignal("")
+	sorted, changes := 0, 0
+	tt := view(t, 500, 300, false, func() { roster(sort, sel, &sorted, &changes) })
 	shaded := func(label string) int {
 		r, img, n := find(t, tt, label), tt.Image(), 0
 		for x := int(r.X) + 120; x < int(r.X)+160; x += 2 {
@@ -167,123 +135,190 @@ func TestTableZebraDithersOddRows(t *testing.T) {
 	}
 }
 
-var bag = []data.TreeNode{{Label: "Bag", Children: []data.TreeNode{{Label: "Potion"}, {Label: "Ether"}}}, {Label: "Keys"}}
+var bag = []data.TreeNode{{ID: "bag", Label: "Bag", Children: []data.TreeNode{{ID: "potion", Label: "Potion"}, {ID: "ether", Label: "Ether"}}}, {ID: "keys", Label: "Keys"}}
 
 func TestTreeOpensAndSteers(t *testing.T) {
-	sel := "1"
-	tt := view(400, 300, newClock(), false, func(c *ui.Context) {
-		data.Tree(c, "Items", bag, &sel, data.TreeOptions{})
+	sel, changes := ui.NewSignal("keys"), 0
+	tt := view(t, 400, 300, false, func() {
+		data.Tree("Items", bag, sel, data.TreeOptions{}).OnChange(func() { changes++ })
 	})
 	r := find(t, tt, "Items")
-	tt.ClickAt(r.X+60, r.Y+8)
+	tt.ClickAt(ui.Point{X: r.X + 60, Y: r.Y + 8})
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyDown)
-	if sel != "0/1" {
-		t.Fatalf("click, Right, Right, Down chose %q", sel)
+	if sel.Peek() != "ether" || changes != 3 {
+		t.Fatalf("click, Right, Right, Down chose %q in %d", sel.Peek(), changes)
 	}
 	tt.Key(0, ui.KeyLeft)
 	tt.Key(0, ui.KeyLeft)
 	tt.Key(0, ui.KeyDown)
-	if sel != "1" {
-		t.Fatalf("Left, Left, Down chose %q", sel)
+	if sel.Peek() != "keys" {
+		t.Fatalf("Left, Left, Down chose %q", sel.Peek())
 	}
-	tt.ClickAt(r.X+4, r.Y+8)
-	if sel != "0" || !tt.HasText("Items") {
-		t.Fatalf("a click on the arrow chose %q", sel)
+	tt.ClickAt(ui.Point{X: r.X + 4, Y: r.Y + 8})
+	if sel.Peek() != "bag" {
+		t.Fatalf("a click on the arrow chose %q", sel.Peek())
 	}
 	tt.Key(0, ui.KeyDown)
-	if sel != "0/0" {
-		t.Fatalf("the arrow did not open Bag: Down chose %q", sel)
+	if sel.Peek() != "potion" {
+		t.Fatalf("the arrow did not open Bag: Down chose %q", sel.Peek())
+	}
+}
+
+func TestTreeRevealsAChoiceInAClosedBranch(t *testing.T) {
+	sel := ui.NewSignal("ether")
+	tt := view(t, 400, 300, false, func() { data.Tree("Items", bag, sel, data.TreeOptions{}) })
+	if r := find(t, tt, "Items"); sel.Peek() != "ether" || r.H != 4*2*pixel.LineHeight {
+		t.Fatalf("the choice became %q in %v, want Bag opened on Ether", sel.Peek(), r)
+	}
+}
+
+func TestTreeDrawsValuesInTheirSlot(t *testing.T) {
+	sel := ui.NewSignal("name")
+	roots := []data.TreeNode{{ID: "name", Label: "name", Value: `"Aria"`, Slot: pixel.Good}, {ID: "hp", Label: "hp", Value: "42", Slot: pixel.Warn}}
+	tt := view(t, 300, 200, false, func() { data.Tree("Doc", roots, sel, data.TreeOptions{}) })
+	count := func(row int, s pixel.Slot) int {
+		r, img := find(t, tt, "Doc"), tt.Image()
+		n, want := 0, pixel.SpringDay.Colors[s]
+		for y := int(r.Y) + row*2*pixel.LineHeight; y < int(r.Y)+(row+1)*2*pixel.LineHeight; y++ {
+			for x := int(r.X); x < int(r.X+r.W); x++ {
+				if c := img.RGBAAt(x, y); c.R == want.R && c.G == want.G && c.B == want.B {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	if count(0, pixel.Good) != 0 || count(1, pixel.Warn) == 0 {
+		t.Fatalf("values: Good on the chosen row %d, Warn below %d", count(0, pixel.Good), count(1, pixel.Warn))
+	}
+	// A click on the middle chooses the second row.
+	tt.ClickAt(tt.Find("Doc").Center())
+	if sel.Peek() != "hp" || count(0, pixel.Good) == 0 || count(1, pixel.Warn) != 0 {
+		t.Fatalf("choosing hp (%q) did not swap which value is inked", sel.Peek())
+	}
+	uitest.Set(tt, sel, "name")
+	if count(0, pixel.Good) != 0 || count(1, pixel.Warn) == 0 {
+		t.Fatal("a choice set outside does not show")
+	}
+	uitest.Set(tt, sel, "hp")
+	if count(0, pixel.Good) == 0 || count(1, pixel.Warn) != 0 {
+		t.Fatal("choosing hp did not swap which value is inked")
+	}
+}
+
+func TestTreeLeavesAnUnknownChoiceAlone(t *testing.T) {
+	chosen, changed := ui.NewSignal("9/9"), 0
+	tt := view(t, 400, 300, false, func() { data.Tree("Files", bag, chosen, data.TreeOptions{}).OnChange(func() { changed++ }) })
+	if chosen.Peek() != "9/9" || changed != 0 {
+		t.Fatalf("an unknown choice became %q, %d changes", chosen.Peek(), changed)
+	}
+	tt.Key(0, ui.KeyTab)
+	tt.Key(0, ui.KeyDown)
+	if chosen.Peek() != "bag" || changed != 1 {
+		t.Fatalf("Down chose %q, %d changes", chosen.Peek(), changed)
 	}
 }
 
 func TestOutlineOpensAndChooses(t *testing.T) {
-	sel := "/"
+	sel, changes := ui.NewSignal("?"), 0
 	kids := map[string][]string{"/": {"/a", "/b"}, "/a": {"/a/x"}}
-	tt := view(400, 300, newClock(), false, func(c *ui.Context) {
-		data.Outline(c, "Files", []string{"/"}, func(k string) []string { return kids[k] }, func(k string) string { return k }, &sel, data.OutlineOptions{})
+	tt := view(t, 400, 300, false, func() {
+		data.Outline("Files", []string{"/"}, func(k string) []string { return kids[k] }, self, sel, data.OutlineOptions[string]{}).OnChange(func() { changes++ })
 	})
-	click(t, tt, "/")
+	tt.ClickAt(tt.Find("/").Center())
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyRight)
-	if sel != "/a/x" || !shows(tt, "/b") {
-		t.Fatalf("Right, Down, Right, Right chose %q", sel)
+	if sel.Peek() != "/a/x" || !shows(tt, "/b") || changes != 3 {
+		t.Fatalf("Right, Down, Right, Right chose %q in %d", sel.Peek(), changes)
 	}
 	tt.Key(0, ui.KeyLeft)
 	tt.Key(0, ui.KeyLeft)
-	if sel != "/a" || shows(tt, "/a/x") {
-		t.Fatalf("Left, Left chose %q", sel)
+	if sel.Peek() != "/a" || shows(tt, "/a/x") {
+		t.Fatalf("Left, Left chose %q", sel.Peek())
 	}
-	click(t, tt, "/b")
+	tt.ClickAt(tt.Find("/b").Center())
 	r := find(t, tt, "/b")
-	if bar := slot(t, tt.Image(), int(r.X)+4, int(r.Y)+4); sel != "/b" || bar != pixel.Accent {
-		t.Fatalf("a click chose %q, painted %v", sel, bar)
+	if bar := slot(t, tt.Image(), int(r.X)+4, int(r.Y)+4); sel.Peek() != "/b" || bar != pixel.Accent {
+		t.Fatalf("a click chose %q, painted %v", sel.Peek(), bar)
+	}
+	uitest.Set(tt, sel, "/a")
+	r = find(t, tt, "/a")
+	if bar := slot(t, tt.Image(), int(r.X)+4, int(r.Y)+4); bar != pixel.Accent {
+		t.Fatalf("a choice set outside painted %v", bar)
 	}
 	keeps(t, tt.Image())
 }
 
 func TestGridViewMovesInTwoDimensions(t *testing.T) {
-	sel, changes, sent := 0, 0, 0
-	tt := view(400, 300, newClock(), false, func(c *ui.Context) {
-		r := data.GridView(c, "Tiles", 30, &sel, data.GridViewOptions{CellWidth: 40, CellHeight: 40}, func(i int) {
-			ui.Box(c).Grow(1).Label(fmt.Sprintf("tile %d", i))
-		})
-		if r.Changed {
-			changes++
-		}
-		if r.Submitted {
-			sent++
-		}
+	sel, changes, sent := ui.NewSignal(0), 0, 0
+	items := make([]int, 30)
+	for i := range items {
+		items[i] = i
+	}
+	tt := view(t, 400, 300, false, func() {
+		data.GridView("Tiles", items, func(i int) int { return i }, sel, data.GridViewOptions[int]{CellWidth: 40, CellHeight: 40, OnSubmit: func(int) { sent++ }}, func(i int) {
+			ui.Box().Style(s.Grow(1)).Label(fmt.Sprintf("tile %d", i))
+		}).OnChange(func() { changes++ })
 	})
-	click(t, tt, "tile 1")
+	// The columns settle on the second frame.
+	tt.Frame()
+	tt.ClickAt(tt.Find("tile 1").Center())
 	tt.Key(0, ui.KeyDown)
-	a, b := find(t, tt, "tile 1"), find(t, tt, fmt.Sprintf("tile %d", sel))
+	a, b := find(t, tt, "tile 1"), find(t, tt, fmt.Sprintf("tile %d", sel.Peek()))
 	if a.X != b.X || b.Y <= a.Y || changes != 2 {
-		t.Fatalf("Down from tile 1 chose %d at %v, from %v; %d changes", sel, b, a, changes)
+		t.Fatalf("Down from tile 1 chose %d at %v, from %v; %d changes", sel.Peek(), b, a, changes)
 	}
 	tt.Key(0, ui.KeyEnter)
 	if sent != 1 {
 		t.Fatal("Enter did not submit")
 	}
+	uitest.Set(tt, sel, 0)
+	r := find(t, tt, "tile 0")
+	if got := slot(t, tt.Image(), int(r.X), int(r.Y)); got != pixel.Accent || changes != 2 {
+		t.Fatalf("a choice set outside painted %v", got)
+	}
 	keeps(t, tt.Image())
 }
 
 func TestInfiniteListAsksOncePerLength(t *testing.T) {
-	n, asks, done := 3, 0, false
-	tt := view(300, 300, newClock(), false, func(c *ui.Context) {
-		if data.InfiniteList(c, "Log", n, data.InfiniteListOptions{Done: done}, func(i int) {
-			pixel.Text(c, fmt.Sprintf("line %d", i), pixel.TextOptions{})
-		}).More {
-			asks++
+	n := ui.NewSignal(3)
+	asks, done := 0, ui.NewSignal(false)
+	lines := func() []int {
+		out := make([]int, n.Get())
+		for i := range out {
+			out[i] = i
 		}
+		return out
+	}
+	tt := view(t, 300, 300, false, func() {
+		data.InfiniteList("Log", lines, func(i int) int { return i }, func() { asks++ }, data.InfiniteListOptions{Done: done.Get}, func(i int) {
+			pixel.Text(fmt.Sprintf("line %d", i), pixel.TextOptions{})
+		})
 	})
 	tt.Frame()
 	if asks != 1 || !tt.HasText("NOW LOADING") {
 		t.Fatalf("%d asks with LOADING %v", asks, tt.HasText("NOW LOADING"))
 	}
-	n = 5
-	tt.Frame()
+	uitest.Set(tt, n, 5)
 	tt.Frame()
 	if asks != 2 {
 		t.Fatalf("%d asks after more rows came", asks)
 	}
-	done = true
-	tt.Frame()
+	uitest.Set(tt, done, true)
 	if tt.HasText("NOW LOADING") || asks != 2 {
 		t.Fatal("Done kept the LOADING row")
 	}
 }
 
 func TestSearchResultsCountAndMark(t *testing.T) {
-	sel, opened := 0, 0
-	hits := []data.Hit{{Title: "Fire Sword", Text: "A blade of fire"}, {Title: "Ice Bow", Text: "Shoots ice"}}
-	tt := view(400, 300, newClock(), false, func(c *ui.Context) {
-		if data.SearchResults(c, "Results", "fire", hits, &sel, data.SearchResultsOptions{}).Submitted {
-			opened++
-		}
+	sel, opened, changes := ui.NewSignal("sword"), 0, 0
+	hits := []data.Hit{{ID: "sword", Title: "Fire Sword", Text: "A blade of fire"}, {ID: "bow", Title: "Ice Bow", Text: "Shoots ice"}}
+	tt := view(t, 400, 300, false, func() {
+		data.SearchResults("Results", "fire", hits, sel, data.SearchResultsOptions{OnSubmit: func(data.Hit) { opened++ }}).OnChange(func() { changes++ })
 	})
 	if !tt.HasText("FOUND: 2") {
 		t.Fatalf("texts %q", tt.Texts())
@@ -292,130 +327,87 @@ func TestSearchResultsCountAndMark(t *testing.T) {
 	if marks := slot(t, img, int(r.X)+4, int(r.Y)+6); marks != pixel.Warn {
 		t.Fatalf("the match is marked %v", marks)
 	}
-	click(t, tt, "Ice Bow")
+	tt.ClickAt(tt.Find("Ice Bow").Center())
 	tt.Key(0, ui.KeyEnter)
-	if sel != 1 || opened != 1 {
-		t.Fatalf("sel %d, %d opened", sel, opened)
+	if sel.Peek() != "bow" || opened != 1 || changes != 1 {
+		t.Fatalf("sel %q, %d opened, %d changes", sel.Peek(), opened, changes)
+	}
+	before := tt.Image()
+	uitest.Set(tt, sel, "sword")
+	if slices.Equal(before.Pix, tt.Image().Pix) || changes != 1 {
+		t.Fatal("a hit chosen outside does not show")
 	}
 	if !slices.Contains(tt.Texts(), "Shoots ice") {
 		t.Fatal("snippets are not read")
 	}
 }
 
-func TestListsKeepWholeDotsWhenScrolledByHalfADot(t *testing.T) {
-	sel, sort, row, file := 1, data.Sort{}, 1, "row 1"
-	many := make([]string, 40)
+// lists shows one of each scrolling view.
+func lists(off *ui.Signal[bool]) {
+	many := make([]string, 90)
 	for i := range many {
 		many[i] = fmt.Sprintf("row %d", i)
 	}
-	tt := view(600, 300, newClock(), false, func(c *ui.Context) {
-		ui.Row(c).Children(func() {
-			data.List(c, "Rows", len(many), &sel, data.ListOptions{Height: 60}, func(i int) string { return many[i] }, func(i int) {
-				pixel.Text(c, many[i], pixel.TextOptions{})
-			}).Element.Width(100)
-			data.Table(c, "Grid", []data.Column{{Title: "Row"}}, len(many), &sort, &row, data.TableOptions{Height: 60}, func(r, _ int) string { return many[r] })
-			data.Outline(c, "Tree", many, func(string) []string { return nil }, func(k string) string { return k }, &file, data.OutlineOptions{Height: 40})
+	ui.Row().Children(func() {
+		data.List("Rows", many, self, ui.NewSignal("row 1"), data.ListOptions[string]{Height: 60}, self, func(v string) {
+			pixel.Text(v, pixel.TextOptions{})
+		}).Style(s.Width(100)).Disabled(off)
+		data.Table("Grid", []data.Column{{ID: "row", Title: "Row"}}, many, self, ui.NewSignal(data.Sort{}), ui.NewSignal("row 1"), data.TableOptions[string]{Height: 60}, func(v, _ string) string { return v }).Disabled(off)
+		data.Outline("Tree", many, func(string) []string { return nil }, self, ui.NewSignal("row 1"), data.OutlineOptions[string]{Height: 60}).Disabled(off)
+		ui.Box().Style(s.Width(120)).Children(func() {
+			data.GridView("Cells", many, self, ui.NewSignal("row 0"), data.GridViewOptions[string]{CellWidth: 20, CellHeight: 20, Height: 40}, func(v string) {
+				ui.Box().Style(s.Grow(1)).Label("cell " + v)
+			}).Disabled(off)
 		})
 	})
-	for _, l := range []string{"Tree", "Grid", "Rows"} {
+}
+
+func TestListsKeepWholeDotsWhenScrolledByHalfADot(t *testing.T) {
+	tt := view(t, 800, 300, false, func() { lists(ui.NewSignal(false)) })
+	for _, l := range []string{"Tree", "Grid", "Rows", "Cells"} {
 		r := find(t, tt, l)
-		tt.Move(r.X+20, r.Y+20)
-		tt.Scroll(r.X+20, r.Y+20, 0, 1)
+		at := ui.Point{X: r.X + 20, Y: r.Y + 20}
+		tt.MoveTo(at)
+		tt.Scroll(at, 0, 1)
 	}
-	// The pointer stays on a row, hovering it.
 	keeps(t, tt.Image())
 }
 
-func TestOffListsIgnoreTheWheel(t *testing.T) {
-	many := make([]string, 40)
-	for i := range many {
-		many[i] = fmt.Sprintf("row %d", i)
-	}
+func TestOffListsIgnoreTheWheelAndKeepThePalette(t *testing.T) {
 	for _, inert := range []bool{false, true} {
-		sel, sort, row, file, tile := 0, data.Sort{}, 0, "row 0", 0
-		tt := view(800, 300, newClock(), inert, func(c *ui.Context) {
-			ui.Row(c).Children(func() {
-				data.List(c, "Rows", len(many), &sel, data.ListOptions{Height: 60, Disabled: !inert}, func(i int) string { return many[i] }, func(i int) {
-					pixel.Text(c, many[i], pixel.TextOptions{})
-				})
-				data.Table(c, "Grid", []data.Column{{Title: "Row"}}, len(many), &sort, &row, data.TableOptions{Height: 60, Disabled: !inert}, func(r, _ int) string { return many[r] })
-				data.Outline(c, "Tree", many, func(string) []string { return nil }, func(k string) string { return k }, &file, data.OutlineOptions{Height: 60, Disabled: !inert})
-				ui.Box(c).Width(120).Children(func() {
-					data.GridView(c, "Cells", 90, &tile, data.GridViewOptions{CellWidth: 20, CellHeight: 20, Height: 40, Disabled: !inert}, func(i int) {
-						ui.Box(c).Grow(1).Label(fmt.Sprintf("cell %d", i))
-					})
-				})
-			})
-		})
+		tt := view(t, 800, 300, inert, func() { lists(ui.NewSignal(!inert)) })
 		for _, l := range []string{"Rows", "Grid", "Tree", "Cells"} {
 			r := find(t, tt, l)
 			before := tt.Texts()
-			tt.Move(r.X+20, r.Y+30)
-			tt.Scroll(r.X+20, r.Y+30, 0, 80)
+			at := ui.Point{X: r.X + 20, Y: r.Y + 30}
+			tt.MoveTo(at)
+			tt.Scroll(at, 0, 80)
 			if !slices.Equal(before, tt.Texts()) {
 				t.Fatalf("inert %v: the wheel moved %s", inert, l)
 			}
 		}
+		keeps(t, tt.Image())
 	}
 }
 
 func TestInertInfiniteListIgnoresTheWheel(t *testing.T) {
+	items := make([]int, 40)
+	for i := range items {
+		items[i] = i
+	}
 	asks := 0
-	tt := view(300, 300, newClock(), true, func(c *ui.Context) {
-		if data.InfiniteList(c, "Log", 40, data.InfiniteListOptions{Height: 60}, func(i int) {
-			pixel.Text(c, fmt.Sprintf("line %d", i), pixel.TextOptions{})
-		}).More {
-			asks++
-		}
+	tt := view(t, 300, 300, true, func() {
+		data.InfiniteList("Log", items, func(i int) int { return i }, func() { asks++ }, data.InfiniteListOptions{Height: 60}, func(i int) {
+			pixel.Text(fmt.Sprintf("line %d", i), pixel.TextOptions{})
+		})
 	})
 	r := find(t, tt, "Log")
-	tt.Move(r.X+20, r.Y+30)
+	at := ui.Point{X: r.X + 20, Y: r.Y + 30}
+	tt.MoveTo(at)
 	for range 20 {
-		tt.Scroll(r.X+20, r.Y+30, 0, 200)
+		tt.Scroll(at, 0, 200)
 	}
 	if !shows(tt, "line 0") || asks != 0 {
 		t.Fatalf("the wheel moved an inert list to %q; %d asks", tt.Texts(), asks)
-	}
-}
-
-func TestListNamesRowsForReadersAndTyping(t *testing.T) {
-	fruit := []string{"Apple", "Banana", "Cherry"}
-	sel := 0
-	tt := view(300, 200, newClock(), false, func(c *ui.Context) {
-		data.List(c, "Fruit", len(fruit), &sel, data.ListOptions{}, func(i int) string { return fruit[i] + " row" }, func(i int) {
-			pixel.Text(c, fruit[i], pixel.TextOptions{})
-		})
-	})
-	find(t, tt, "Banana row")
-	// Type-ahead reads key presses, as a keyboard sends them.
-	click(t, tt, "Apple")
-	tt.Key(0, ui.KeyC)
-	tt.Key(0, ui.KeyH)
-	if sel != 2 {
-		t.Fatalf("typing ch chose row %d", sel)
-	}
-}
-
-// MyGo would halve a disabled list's colors off the palette.
-func TestOffListsKeepThePalette(t *testing.T) {
-	fruit := []string{"Apple", "Banana"}
-	for _, tc := range []struct {
-		name            string
-		disabled, inert bool
-	}{{"disabled", true, false}, {"inert", false, true}} {
-		sel := 0
-		tt := view(300, 200, newClock(), tc.inert, func(c *ui.Context) {
-			data.List(c, "Fruit", len(fruit), &sel, data.ListOptions{Disabled: tc.disabled}, func(i int) string { return fruit[i] }, func(i int) {
-				pixel.Text(c, fruit[i], pixel.TextOptions{})
-			})
-		})
-		r, img := find(t, tt, "Fruit"), tt.Image()
-		for y := int(r.Y); y < int(r.Y+r.H); y++ {
-			for x := int(r.X); x < int(r.X+r.W); x++ {
-				if c := img.RGBAAt(x, y); !slices.ContainsFunc(pixel.SpringDay.Colors[:], func(p ui.Color) bool { return p.R == c.R && p.G == c.G && p.B == c.B }) {
-					t.Fatalf("%s list shows %v at %d, %d, off the palette", tc.name, c, x, y)
-				}
-			}
-		}
 	}
 }

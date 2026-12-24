@@ -3,6 +3,7 @@ package data
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/display"
@@ -26,36 +27,49 @@ type BestiaryOptions struct {
 }
 
 // Bestiary is a monster card; unseen ones are silhouettes.
-func Bestiary(c *ui.Context, m Monster, o BestiaryOptions) ui.Element {
-	k := pixel.K(c)
+func Bestiary(monster func() Monster, o BestiaryOptions) ui.Element {
+	need("Bestiary", "", "monster", monster)
+	k := pixel.K()
 	sc := pixel.Or("Bestiary Scale", o.Scale, 2)
-	if m.Sprite == nil || sc > 4 {
-		panic(fmt.Sprintf("data: Bestiary %q needs a Sprite and Scale 1–4", m.Name))
-	}
-	hide := func(s string) string {
-		if m.Seen {
-			return s
+	check := func(m Monster) {
+		if m.Sprite == nil || sc > 4 {
+			panic(fmt.Sprintf("data: Bestiary %q needs a Sprite and Scale 1–4", m.Name))
 		}
-		return k.Msg("unknown")
 	}
-	return layout.Card(c, layout.CardOptions{Title: hide(m.Name)}, func() {
-		ui.Row(c).Gap(k.D(8)).Children(func() {
-			ui.Box(c).Size(k.D(m.Sprite.W*sc+8), k.D(m.Sprite.H*sc+8)).Shrink(0).Role(ui.RoleImage).Label(hide(m.Name)).Draw(func(p *ui.Painter, r ui.Rect) {
-				g := k.Canvas(p, r)
-				g.Frame(0, 0, g.W, g.H, pixel.Sunken, pixel.Well)
+	check(ui.Untrack(monster))
+	box := ui.Column()
+	box.Children(func() {
+		pixel.Dynamic(func() {
+			m := monster()
+			check(m)
+			hide := func(v string) string {
 				if m.Seen {
-					g.Sprite(4, 4, m.Sprite, 0, pixel.Ink, sc)
-				} else {
-					g.Silhouette(4, 4, m.Sprite, 0, pixel.Shade, sc)
+					return v
 				}
-			})
-			ui.Column(c).Grow(1).Gap(k.D(2)).Children(func() {
-				for _, s := range m.Stats {
-					display.KeyValue(c, s[0], hide(s[1]), display.KeyValueOptions{})
-				}
+				return k.Msg("unknown")
+			}
+			title := hide(m.Name)
+			layout.Card(layout.CardOptions{Title: pixel.Fixed(title)}, func() {
+				ui.Row().Style(s.Gap(k.D(8))).Children(func() {
+					art := ui.Box().Style(s.Width(k.D(m.Sprite.W*sc+8)), s.Height(k.D(m.Sprite.H*sc+8)), s.NoShrink(true)).Role(ui.RoleImage).Label(title)
+					pixel.Paint(k, art, func(g pixel.Canvas) {
+						g.Frame(0, 0, g.W, g.H, pixel.Sunken, pixel.Well)
+						if m.Seen {
+							g.Sprite(4, 4, m.Sprite, 0, pixel.Ink, sc)
+						} else {
+							g.Silhouette(4, 4, m.Sprite, 0, pixel.Shade, sc)
+						}
+					}, nil)
+					ui.Column().Style(s.Grow(1), s.Gap(k.D(2))).Children(func() {
+						for _, stat := range m.Stats {
+							display.KeyValue(stat[0], hide(stat[1]), display.KeyValueOptions{})
+						}
+					})
+				})
+				ui.Box().Style(s.Height(k.D(6)))
+				text.Paragraph(hide(m.Notes), text.ParagraphOptions{})
 			})
 		})
-		ui.Box(c).Height(k.D(6))
-		text.Paragraph(c, hide(m.Notes), text.ParagraphOptions{})
 	})
+	return box
 }

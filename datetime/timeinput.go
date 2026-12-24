@@ -1,110 +1,107 @@
 package datetime
 
 import (
-	"fmt"
 	"log/slog"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type TimeInputOptions struct {
-	Disabled bool
-}
-
-type TimeInputResult struct {
-	Element ui.Element
-	Changed bool
-}
-
-type timeKey struct{}
-
-// timing is the segment edited, and a first digit typed.
-type timing struct {
-	seg, first int
-}
-
 // TimeInput edits HH:MM; Up and Down step, digits type.
-func TimeInput(c *ui.Context, text string, tm *time.Time, o TimeInputOptions) TimeInputResult {
-	k := pixel.K(c)
-	old := *tm
-	shell, base, st := pixel.Shell(c, func() ui.Element {
-		return ui.Box(c).Focusable().Role(ui.RoleTextField).Label(text).Disabled(o.Disabled)
-	})
-	s := ui.Local(base, timeKey{}, func() timing { return timing{first: -1} })
-	h, m := tm.Hour(), tm.Minute()
+func TimeInput(text string, tm *ui.Signal[time.Time]) ui.Element {
+	needs("TimeInput", text, "tm signal", tm)
+	k := pixel.K()
+	el := pixel.Shell(ui.Box().Focusable().Role(ui.RoleTextField).Label(text))
+	// seg is the segment edited, first a digit typed.
+	seg, first := ui.NewSignal(0), -1
 	set := func(hour, minute int) {
-		*tm = time.Date(tm.Year(), tm.Month(), tm.Day(), hour, minute, 0, 0, tm.Location())
-		h, m = hour, minute
+		old := tm.Peek()
+		to := time.Date(old.Year(), old.Month(), old.Day(), hour, minute, 0, 0, old.Location())
+		if to.Equal(old) {
+			return
+		}
+		tm.Set(to)
+		slog.Debug("8bit: time input", "label", text, "time", to.Format("15:04"))
+		el.SetChanged()
 	}
 	step := func(d int) {
-		if s.seg == 0 {
+		h, m := tm.Peek().Hour(), tm.Peek().Minute()
+		if seg.Peek() == 0 {
 			set((h+d+24)%24, m)
 		} else {
 			set(h, (m+d+60)%60)
 		}
-		s.first = -1
+		first = -1
 	}
-	if pixel.Shortcut(base, 0, ui.KeyUp) {
-		step(1)
-	}
-	if pixel.Shortcut(base, 0, ui.KeyDown) {
-		step(-1)
-	}
-	for _, mv := range []struct {
-		key ui.Key
-		seg int
-	}{{ui.KeyLeft, 0}, {ui.KeyRight, 1}} {
-		if pixel.Shortcut(base, 0, mv.key) {
-			s.seg, s.first = mv.seg, -1
-		}
-	}
-	for d := range 10 {
-		if !pixel.Shortcut(base, 0, ui.Key0+ui.Key(d)) {
-			continue
-		}
+	digit := func(d int) {
 		top := 23
-		if s.seg == 1 {
+		if seg.Peek() == 1 {
 			top = 59
 		}
 		v := d
-		if s.first >= 0 && s.first*10+d <= top {
-			v = s.first*10 + d
+		if first >= 0 && first*10+d <= top {
+			v = first*10 + d
 		}
-		if s.seg == 0 {
-			set(v, m)
+		if seg.Peek() == 0 {
+			set(v, tm.Peek().Minute())
 		} else {
-			set(h, v)
+			set(tm.Peek().Hour(), v)
 		}
 		// A second digit ends a segment; hours pass to minutes.
-		if s.first >= 0 {
-			s.first, s.seg = -1, 1
+		if first >= 0 {
+			first = -1
+			seg.Set(1)
 		} else {
-			s.first = d
+			first = d
 		}
 	}
-	// Enter and Space are taken, so clicks come from pointers.
-	pixel.Shortcut(base, 0, ui.KeyEnter)
-	pixel.Shortcut(base, 0, ui.KeySpace)
-	if base.Clicked() {
-		x, _, _ := base.PointerPosition()
-		s.seg, s.first = 0, -1
-		if int(x/k.Dot()) >= 4+pixel.Measure("00:") {
-			s.seg = 1
+	el.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 {
+			return false
 		}
-	}
-	shown := fmt.Sprintf("%02d:%02d", h, m)
-	base.Description(shown)
-	seg := s.seg
-	shell.Size(k.D(pixel.Measure("00:00")+10), k.D(pixel.LineHeight+6)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+		switch {
+		case ev.Key == ui.KeyUp:
+			step(1)
+		case ev.Key == ui.KeyDown:
+			step(-1)
+		case ev.Key == ui.KeyLeft:
+			seg.Set(0)
+			first = -1
+		case ev.Key == ui.KeyRight:
+			seg.Set(1)
+			first = -1
+		case ev.Key >= ui.Key0 && ev.Key <= ui.Key0+9:
+			digit(int(ev.Key - ui.Key0))
+		case ev.Key != ui.KeyEnter && ev.Key != ui.KeySpace:
+			return false
+		}
+		return true
+	})
+	el.OnPointer(func(ev ui.PointerEvent) {
+		box := el.LayoutBounds()
+		if ev.Kind != ui.PointerRelease || ev.Button != 0 || ev.X < 0 || ev.Y < 0 || ev.X >= box.W || ev.Y >= box.H {
+			return
+		}
+		first = -1
+		if int(ev.X/k.Dot()) >= 4+pixel.Measure("00:") {
+			seg.Set(1)
+		} else {
+			seg.Set(0)
+		}
+	})
+	shown := ui.NewMemo(func() string { return tm.Get().Format("15:04") })
+	el.Description(shown)
+	el.Style(style.Width(k.D(pixel.Measure("00:00")+10)), style.Height(k.D(pixel.LineHeight+6)))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		st, s := g.State(el), shown.Peek()
 		g.Frame(0, 0, g.W, g.H, pixel.Sunken, pixel.Well)
-		hh, mm, at := shown[:2], shown[3:], 5
-		for i, part := range []string{hh, ":", mm} {
+		at := 5
+		for i, part := range []string{s[:2], ":", s[3:]} {
 			ink, w := pixel.Ink, pixel.Measure(part)
-			if st.Focus && (i == 0 && seg == 0 || i == 2 && seg == 1) {
+			if st.Focus && (i == 0 && seg.Peek() == 0 || i == 2 && seg.Peek() == 1) {
 				g.Rect(at-1, 2, w+2, g.H-4, pixel.Accent)
 				ink = pixel.AccentInk
 			}
@@ -112,10 +109,9 @@ func TimeInput(c *ui.Context, text string, tm *time.Time, o TimeInputOptions) Ti
 			at += w
 		}
 		g.Finish(st)
+	}, func() {
+		shown.Get()
+		seg.Get()
 	})
-	res := TimeInputResult{Element: shell, Changed: !tm.Equal(old)}
-	if res.Changed {
-		slog.Debug("8bit: time input", "label", text, "time", shown)
-	}
-	return res
+	return el
 }

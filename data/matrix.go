@@ -3,94 +3,123 @@ package data
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type MatrixOptions struct {
-	Disabled bool
-}
-
-type MatrixResult struct {
-	Element ui.Element
-	Changed bool
-}
-
-type matrixKey struct{}
-
 // Matrix toggles cells under row and column headers.
-func Matrix(c *ui.Context, text string, rows, cols []string, on [][]bool, o MatrixOptions) MatrixResult {
-	k := pixel.K(c)
-	if len(on) != len(rows) {
-		panic(fmt.Sprintf("data: Matrix has %d rows, %d of values", len(rows), len(on)))
-	}
-	cw, rw, ch := 14, 0, pixel.LineHeight+2
-	for _, l := range cols {
-		cw = max(cw, pixel.Measure(l)+6)
-	}
-	for i, l := range rows {
-		rw = max(rw, pixel.Measure(l)+6)
-		if len(on[i]) != len(cols) {
-			panic(fmt.Sprintf("data: Matrix row %q has %d values, not %d", l, len(on[i]), len(cols)))
+func Matrix[R, C ui.ListValue[input.Option]](label string, rows R, cols C, on *ui.Signal[[][]bool]) ui.Element {
+	need("Matrix", label, "rows", rows)
+	need("Matrix", label, "cols", cols)
+	need("Matrix", label, "on signal", on)
+	k, down, across := pixel.K(), reader[input.Option](rows), reader[input.Option](cols)
+	ch := pixel.LineHeight + 2
+	check := func() {
+		r, c, v := down(), across(), on.Get()
+		if len(v) != len(r) {
+			panic(fmt.Sprintf("data: Matrix has %d rows, %d of values", len(r), len(v)))
+		}
+		for i, l := range r {
+			if len(v[i]) != len(c) {
+				panic(fmt.Sprintf("data: Matrix row %q has %d values, not %d", l.Label, len(v[i]), len(c)))
+			}
 		}
 	}
-	box := ui.Column(c)
-	cur := ui.Local(box, matrixKey{}, func() int { return 0 })
-	res := MatrixResult{Element: box}
-	head := func(l string, w, h int) {
-		ui.Box(c).Size(k.D(w), k.D(h)).Role(ui.RoleText).Label(l).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+	ui.Untrack(func() bool { check(); return true })
+	ui.Effect(check)
+	cw := ui.NewMemo(func() int {
+		w := 14
+		for _, l := range across() {
+			w = max(w, pixel.Measure(l.Label)+6)
+		}
+		return w
+	})
+	rw := ui.NewMemo(func() int {
+		w := 0
+		for _, l := range down() {
+			w = max(w, pixel.Measure(l.Label)+6)
+		}
+		return w
+	})
+	box := ui.Column()
+	cur := ui.NewSignal(0)
+	id := func(o input.Option) string { return o.ID }
+	head := func(l string, w func() float32, h int) {
+		el := ui.Box().Style(s.Width(w), s.Height(k.D(h))).Role(ui.RoleText).Label(l)
+		pixel.Paint(k, el, func(g pixel.Canvas) {
 			g.Text((g.W-pixel.Measure(l))/2, (g.H-pixel.LineHeight)/2, l, pixel.Faint, 1)
-		})
+		}, nil)
 	}
 	box.Children(func() {
-		ui.Row(c).Padding(0, 0, 0, k.D(rw)).Children(func() {
-			for _, l := range cols {
-				head(l, cw, pixel.LineHeight)
-			}
+		ui.Row().Style(s.PaddingLeft(func() float32 { return k.D(rw.Get()) })).Children(func() {
+			pixel.For(cols, id, func(l input.Option) {
+				head(l.Label, func() float32 { return k.D(cw.Get()) }, pixel.LineHeight)
+			})
 		})
-		ui.Row(c).Children(func() {
-			ui.Column(c).Children(func() {
-				for _, l := range rows {
-					head(l, rw, ch)
+		ui.Row().Children(func() {
+			ui.Column().Children(func() {
+				pixel.For(rows, id, func(l input.Option) {
+					head(l.Label, func() float32 { return k.D(rw.Get()) }, ch)
+				})
+			})
+			cells := func() pixel.Cells {
+				n := len(across())
+				return pixel.Cells{Cols: max(1, n), N: len(down()) * n, W: cw.Get(), H: ch}
+			}
+			// The cursor stays inside shrunk data.
+			ui.Effect(func() {
+				if n := len(down()) * len(across()); cur.Get() >= n && n > 0 {
+					ui.Current().Post(func() { cur.Set(min(cur.Peek(), n-1)) })
 				}
 			})
-			n := len(cols)
-			*cur = max(0, min(*cur, len(rows)*n-1))
-			shell, base, st, picked := pixel.Pad(c, text, n, len(rows)*n, cw, ch, cur, o.Disabled)
-			if picked >= 0 {
-				on[picked/n][picked%n] = !on[picked/n][picked%n]
-				res.Changed = true
-			}
-			if *cur < len(rows)*n {
-				r, cl, state := *cur/n, *cur%n, "off"
-				if on[r][cl] {
+			el := pixel.Pad(label, cells, cur, func(i int) {
+				n := len(ui.Untrack(across))
+				v := slices.Clone(on.Peek())
+				v[i/n] = slices.Clone(v[i/n])
+				v[i/n][i%n] = !v[i/n][i%n]
+				on.Set(v)
+				slog.Debug("8bit: matrix", "label", label, "cell", i)
+				box.SetChanged()
+			})
+			// Moving the cursor is no edit of the matrix.
+			el.Description(func() string {
+				r, c, v, i := down(), across(), on.Get(), cur.Get()
+				n := len(c)
+				if i < 0 || i >= len(r)*n || len(v) != len(r) || len(v[i/n]) != n {
+					return ""
+				}
+				state := "off"
+				if v[i/n][i%n] {
 					state = "on"
 				}
-				base.Description(rows[r] + " " + cols[cl] + " " + k.Msg(state))
-			}
-			shell.Draw(func(p *ui.Painter, rc ui.Rect) {
-				g := k.Canvas(p, rc)
-				for r := range rows {
-					for cl := range cols {
-						x, y := cl*cw, r*ch
-						if st.Focus && r*n+cl == *cur {
-							g.Cursor(x, y, cw, ch)
+				return r[i/n].Label + " " + c[i%n].Label + " " + k.Msg(state)
+			})
+			pixel.Paint(k, el, func(g pixel.Canvas) {
+				st, w, v := g.State(el), cw.Peek(), on.Peek()
+				for r, vals := range v {
+					for c, set := range vals {
+						x, y := c*w, r*ch
+						if st.Focus && r*len(vals)+c == cur.Peek() {
+							g.Cursor(x, y, w, ch)
 						}
-						g.Frame(x+(cw-8)/2, y+(ch-8)/2, 8, 8, pixel.Sunken, pixel.Well)
-						if on[r][cl] {
-							g.Rect(x+(cw-8)/2+2, y+(ch-8)/2+2, 4, 4, pixel.Accent)
+						g.Frame(x+(w-8)/2, y+(ch-8)/2, 8, 8, pixel.Sunken, pixel.Well)
+						if set {
+							g.Rect(x+(w-8)/2+2, y+(ch-8)/2+2, 4, 4, pixel.Accent)
 						}
 					}
 				}
 				g.Finish(st)
+			}, func() {
+				on.Get()
+				cur.Get()
+				cw.Get()
 			})
 		})
 	})
-	if res.Changed {
-		slog.Debug("8bit: matrix", "label", text, "cell", *cur)
-	}
-	return res
+	return box
 }

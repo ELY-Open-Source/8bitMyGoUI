@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
@@ -18,63 +20,62 @@ var cross = pixel.MustSprite(`
 `)
 
 type DocumentTabsOptions struct {
-	Disabled bool
+	// OnClose hears the ID × or Delete closed.
+	OnClose func(id string)
 }
 
-type DocumentTabsResult struct {
-	Element ui.Element
-	Changed bool
-	// Closed is the tab × or Delete closed, or -1.
-	Closed int
-}
-
-// DocumentTabs are closable tabs; × or Delete reports Closed.
-func DocumentTabs(c *ui.Context, text string, titles []string, selected *int, o DocumentTabsOptions) DocumentTabsResult {
-	k := pixel.K(c)
-	seen := map[string]bool{}
-	for _, t := range titles {
-		if seen[t] {
-			panic(fmt.Sprintf("navigation: DocumentTabs has %q twice", t))
+// DocumentTabs are closable tabs; × or Delete reports OnClose.
+func DocumentTabs[V ui.ListValue[input.Option]](text string, titles V, selected *ui.Signal[string], o DocumentTabsOptions) ui.Element {
+	needs("DocumentTabs", text, selected != nil, "non-nil selected signal")
+	k, all := pixel.K(), listed("DocumentTabs", text, titles, optionID)
+	// Titles stay apart too, as v0.8.3 required.
+	checked := ui.NewMemoFunc(func() []option {
+		seen := map[string]bool{}
+		for _, t := range all.Get() {
+			if seen[t.Label] {
+				panic(fmt.Sprintf("navigation: DocumentTabs has %q twice", t.Label))
+			}
+			seen[t.Label] = true
 		}
-		seen[t] = true
-	}
-	res := DocumentTabsResult{Closed: -1}
-	// The base turns before it learns it is off.
-	v := *selected
-	p := ui.TabsBase(c, &v, len(titles))
-	p.List.Label(text).Children(func() {
-		for i, t := range titles {
-			// Keyed by title, so focus follows its tab.
-			ui.Box(c).Key(t).Children(func() {
-				var x ui.Element
-				shell, base, st := pixel.Shell(c, func() ui.Element {
-					tab := p.Tab(i).Label(t).Disabled(o.Disabled)
-					// The × is no Tab stop; Delete closes by keyboard.
-					tab.Children(func() {
-						x = ui.Box(c).Absolute().Right(k.D(4)).Top(k.D(6)).Size(k.D(7), k.D(7)).Role(ui.RoleButton).Label(k.Msg("close") + " " + t)
-					})
-					return tab
-				})
-				del := pixel.Shortcut(base, 0, ui.KeyDelete)
-				if x.Clicked() || del {
-					res.Closed = i
+		return all.Get()
+	}, nil)
+	var root ui.Element
+	root = ui.RadioGroup(func() {
+		each(checked.Get, optionID, func(id string, it *ui.Memo[option]) {
+			title := ui.NewMemo(func() string { return it.Get().Label })
+			el := choice("tabs", text, id, selected, &root, title.Get).Role(ui.RoleTab)
+			on := ui.NewMemo(func() bool { return selected.Get() == id })
+			el.Style(style.Width(func() float32 { return k.D(pixel.Measure(title.Get()) + 24) }), style.Height(k.D(pixel.LineHeight+6)))
+			shut := func() {
+				slog.Debug("8bit: tab closed", "label", text, "tab", title.Peek())
+				if o.OnClose != nil {
+					o.OnClose(id)
 				}
-				hot := x.Hovered()
-				shell.Size(k.D(pixel.Measure(t)+24), k.D(pixel.LineHeight+6)).Draw(func(p *ui.Painter, r ui.Rect) {
-					g := k.Canvas(p, r)
-					folder(g, t, i == *selected, false, st)
-					ink := pixel.Faint
-					if hot {
-						ink = pixel.Bad
-					}
-					g.Sprite(g.W-10, 7, cross, 0, ink, 1)
-				})
+			}
+			el.OnShortcut(0, ui.KeyDelete, shut)
+			var x ui.Element
+			hot := ui.NewSignal(false)
+			// The × is no Tab stop; Delete closes by keyboard.
+			el.Children(func() {
+				x = ui.Box().Role(ui.RoleButton).Label(ui.NewMemo(func() string { return k.Msg("close") + " " + title.Get() })).
+					Style(style.Position(style.Absolute), style.Right(k.D(4)), style.Top(k.D(6)), style.Width(k.D(7)), style.Height(k.D(7)))
+				x.OnClick(shut)
+				x.OnHover(hot.Set)
 			})
-		}
+			pixel.Paint(k, el, func(g pixel.Canvas) {
+				folder(g, title.Peek(), on.Peek(), false, g.State(el))
+				ink := pixel.Faint
+				if hot.Get() {
+					ink = pixel.Bad
+				}
+				g.Sprite(g.W-10, 7, cross, 0, ink, 1)
+			}, func() {
+				title.Get()
+				on.Get()
+				hot.Get()
+			})
+		})
 	})
-	res.Element, res.Changed = p.List, keep(c, v, selected, o.Disabled)
-	if res.Closed >= 0 {
-		slog.Debug("8bit: tab closed", "label", text, "tab", titles[res.Closed])
-	}
-	return res
+	root.Role(ui.RoleTabList).Label(text).Style(style.Direction(style.Horizontal), style.Gap(0), style.Align(style.Center))
+	return root
 }

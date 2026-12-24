@@ -1,7 +1,6 @@
 package datetime_test
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -13,63 +12,64 @@ import (
 
 func TestKeysDoNotClickWhereThePointerRests(t *testing.T) {
 	day := time.Date(2026, 10, 12, 9, 30, 0, 0, time.UTC)
+	ran := 0
 	for name, tc := range map[string]struct {
-		build func(c *ui.Context, v *string)
+		// build shows the control and tells what a click changed.
+		build func() func() string
 		// fx is where, across the control, the pointer rests.
 		fx    float32
 		after ui.Key
 	}{
-		"WeekStrip": {func(c *ui.Context, v *string) {
-			d := day
-			datetime.WeekStrip(c, "Week", &d, datetime.WeekStripOptions{})
-			if !d.Equal(day) {
-				*v = d.Format("Jan 2")
+		"WeekStrip": {func() func() string {
+			d := ui.NewSignal(day)
+			datetime.WeekStrip("Week", d)
+			return func() string {
+				if !d.Peek().Equal(day) {
+					return d.Peek().Format("Jan 2")
+				}
+				return ""
 			}
 		}, 0.95, 0},
-		"SeasonWheel": {func(c *ui.Context, v *string) {
-			s := pixel.Spring
-			datetime.SeasonWheel(c, "Week", &s, datetime.SeasonWheelOptions{})
-			if s != pixel.Spring {
-				*v = "turned"
+		"SeasonWheel": {func() func() string {
+			s := ui.NewSignal(pixel.Spring)
+			datetime.SeasonWheel("Week", s)
+			return func() string {
+				if s.Peek() != pixel.Spring {
+					return "turned"
+				}
+				return ""
 			}
 		}, 0.9, 0},
-		"TimeInput": {func(c *ui.Context, v *string) {
-			tm := day
-			datetime.TimeInput(c, "Week", &tm, datetime.TimeInputOptions{})
+		"TimeInput": {func() func() string {
+			tm := ui.NewSignal(day)
+			datetime.TimeInput("Week", tm)
 			// Up after the keys must step the hours.
-			if tm.Minute() != day.Minute() {
-				*v = tm.Format("15:04")
+			return func() string {
+				if tm.Peek().Minute() != day.Minute() {
+					return tm.Peek().Format("15:04")
+				}
+				return ""
 			}
 		}, 0.9, ui.KeyUp},
 	} {
-		got := ""
-		tt := view(400, 300, newClock(), false, func(c *ui.Context) { tc.build(c, &got) })
-		r := find(t, tt, "Week")
-		tt.Move(r.X+r.W*tc.fx, r.Y+r.H/2)
-		tt.Key(0, ui.KeyTab)
-		tt.Key(0, ui.KeySpace)
-		tt.Key(0, ui.KeyEnter)
-		if tc.after != 0 {
-			tt.Key(0, tc.after)
-		}
-		if got != "" {
-			t.Errorf("%s: Space and Enter clicked where the pointer rests: %s", name, got)
-		}
+		t.Run(name, func(t *testing.T) {
+			ran++
+			var got func() string
+			tt := view(t, 400, 300, start, false, func() { got = tc.build() })
+			r := find(t, tt, "Week")
+			tt.MoveTo(pt(r.X+r.W*tc.fx, r.Y+r.H/2))
+			tt.Key(0, ui.KeyTab)
+			tt.Key(0, ui.KeySpace)
+			tt.Key(0, ui.KeyEnter)
+			if tc.after != 0 {
+				tt.Key(0, tc.after)
+			}
+			if v := got(); v != "" {
+				t.Errorf("Space and Enter clicked where the pointer rests: %s", v)
+			}
+		})
 	}
-}
-
-func TestStopwatchHoldsWhenTheClockStepsBack(t *testing.T) {
-	clk := newClock()
-	tt := view(400, 200, clk, false, func(c *ui.Context) { datetime.Stopwatch(c, "Watch", datetime.StopwatchOptions{}) })
-	if err := tt.Click("START"); err != nil {
-		t.Fatal(err)
-	}
-	clk.t = clk.t.Add(-1200 * time.Millisecond)
-	tt.Frame()
-	if err := tt.Click("STOP"); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(strings.Join(tt.Texts(), " "), "-") {
-		t.Fatalf("a negative time: %q", tt.Texts())
+	if ran == 0 {
+		t.Fatal("no case ran")
 	}
 }

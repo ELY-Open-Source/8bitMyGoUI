@@ -16,8 +16,9 @@ type MeterOptions struct {
 }
 
 // Meter shows a level in Good, Warn or Bad.
-func Meter(c *ui.Context, text string, value float64, o MeterOptions) ui.Element {
-	k := pixel.K(c)
+func Meter[V ui.FloatValue](text string, value V, o MeterOptions) ui.Element {
+	need(who("Meter", text), "value", value)
+	k, v := pixel.K(), pixel.Num(value)
 	lo, hi := o.Min, o.Max
 	if lo == 0 && hi == 0 {
 		hi = 1
@@ -27,15 +28,16 @@ func Meter(c *ui.Context, text string, value float64, o MeterOptions) ui.Element
 	}
 	w := pixel.Or("Meter Width", o.Width, 120)
 	at := func(v float64) int { return 2 + int(max(0, min(1, (v-lo)/(hi-lo)))*float64(w-4)) }
-	ink := level(value, o.Warning, o.Critical)
-	return ui.Box(c).Role(ui.RoleMeter).Label(text).Description(fmtNum(value)).Size(k.D(w), k.D(10)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := ui.Box().Role(ui.RoleMeter).Label(text).Description(func() string { return fmtNum(v.Get()) }).Style(size(k, w, 10))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		now := v.Peek()
 		g.Frame(0, 0, w, 10, pixel.Sunken, pixel.Well)
-		g.Rect(2, 2, at(value)-2, 6, ink)
+		g.Rect(2, 2, at(now)-2, 6, level(now, o.Warning, o.Critical))
 		for _, mark := range []float64{o.Warning, o.Critical} {
 			if mark != 0 {
 				g.VLine(at(mark), 1, 8, pixel.Edge)
 			}
 		}
-	})
+	}, func() { v.Get() })
+	return el
 }

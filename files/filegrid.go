@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/data"
@@ -12,42 +13,41 @@ import (
 
 type FileGridOptions struct {
 	// Height is in dots; zero means 140.
-	Height   int
-	Disabled bool
-}
-
-type FileGridResult struct {
-	Element ui.Element
-	// Opened is Enter or a double click on a file.
-	Changed, Opened bool
+	Height int
+	// OnOpen hears the ID on Enter or a double click.
+	OnOpen func(id string)
 }
 
 const gridCellW, gridCellH = 64, 64
 
 // FileGrid shows files as big icons over their names.
-func FileGrid(c *ui.Context, text string, files []File, selected *int, o FileGridOptions) FileGridResult {
-	k := pixel.K(c)
-	pick("FileGrid", selected, len(files))
-	for _, f := range files {
-		check("FileGrid", f)
-	}
-	g := data.GridView(c, text, len(files), selected, data.GridViewOptions{CellWidth: gridCellW, CellHeight: gridCellH, Height: o.Height, Disabled: o.Disabled}, func(i int) {
-		ui.Column(c).FillWidth().Padding(k.D(4), 0, 0, 0).Gap(k.D(2)).AlignItems(ui.Center).Children(func() {
-			FileIcon(c, files[i].Kind, FileIconOptions{Scale: 2})
-			lines := label(files[i].Name, gridCellW-4)
-			ui.Box(c).Size(k.D(gridCellW), k.D(2*pixel.LineHeight)).Role(ui.RoleText).Label(files[i].Name).Draw(func(p *ui.Painter, r ui.Rect) {
-				g := k.Canvas(p, r)
+func FileGrid[V ui.ListValue[File]](text string, files V, selected *ui.Signal[string], o FileGridOptions) ui.Element {
+	need("FileGrid", text, "files", files)
+	need("FileGrid", text, "selected signal", selected)
+	k := pixel.K()
+	list := checked(reader[File](files), func(all []File) {
+		for _, f := range all {
+			check("FileGrid", f)
+		}
+	})
+	opts := data.GridViewOptions[File]{CellWidth: gridCellW, CellHeight: gridCellH, Height: o.Height, OnSubmit: func(f File) {
+		slog.Debug("8bit: file grid open", "label", text, "file", f.ID)
+		if o.OnOpen != nil {
+			o.OnOpen(f.ID)
+		}
+	}}
+	return data.GridView(text, list, fileID, selected, opts, func(f File) {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(k.D(4), 0, 0, 0), s.Gap(k.D(2)), s.Align(s.Center)).Children(func() {
+			FileIcon(f.Kind, FileIconOptions{Scale: 2})
+			lines := label(f.Name, gridCellW-4)
+			name := ui.Box().Style(s.Width(k.D(gridCellW)), s.Height(k.D(2*pixel.LineHeight))).Role(ui.RoleText).Label(f.Name)
+			pixel.Paint(k, name, func(g pixel.Canvas) {
 				for j, l := range lines {
 					g.Text((gridCellW-pixel.Measure(l))/2, j*pixel.LineHeight, l, pixel.Ink, 1)
 				}
-			})
+			}, nil)
 		})
 	})
-	res := FileGridResult{Element: g.Element, Changed: g.Changed, Opened: g.Submitted && *selected >= 0}
-	if res.Opened {
-		slog.Debug("8bit: file grid open", "label", text, "file", *selected)
-	}
-	return res
 }
 
 // label fits a name in two lines, extension whole.

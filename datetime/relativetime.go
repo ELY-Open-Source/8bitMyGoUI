@@ -14,22 +14,25 @@ type RelativeTimeOptions struct {
 	Slot pixel.Slot
 }
 
+// minutes since t; ahead of it, rounded up and negative.
+func minutes(d time.Duration) int {
+	if d >= 0 {
+		return int(d / time.Minute)
+	}
+	return -int((-d + time.Minute - 1) / time.Minute)
+}
+
 // RelativeTime says how long since or until t, each minute.
-func RelativeTime(c *ui.Context, t time.Time, o RelativeTimeOptions) ui.Element {
-	k := pixel.K(c)
+func RelativeTime(t time.Time, o RelativeTimeOptions) ui.Element {
+	k := pixel.K()
 	ink := o.Slot
 	if ink == 0 {
 		ink = pixel.Faint
 	}
-	// Minutes since t; ahead of it, rounded up and negative.
-	d, m := k.Now().Sub(t), 0
-	if d >= 0 {
-		m = int(d / time.Minute)
-	} else {
-		m = -int((-d + time.Minute - 1) / time.Minute)
-	}
-	k.At(c, t.Add(time.Duration(m+1)*time.Minute))
-	return pixel.Text(c, words(k, m), pixel.TextOptions{Slot: ink})
+	now := pixel.At(func(now time.Time) time.Time {
+		return t.Add(time.Duration(minutes(now.Sub(t))+1) * time.Minute)
+	})
+	return pixel.Text(func() string { return words(k, minutes(now.Get().Sub(t))) }, pixel.TextOptions{Slot: ink})
 }
 
 // words says m minutes: ago when positive, ahead when negative.

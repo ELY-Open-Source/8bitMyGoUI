@@ -9,47 +9,41 @@ import (
 )
 
 func TestPageDotsKeysDoNotClickWhereThePointerRests(t *testing.T) {
-	page := 1
-	tt := view(400, 200, newClock(), false, func(c *ui.Context) {
-		navigation.PageDots(c, "Pages", &page, 9, navigation.PageDotsOptions{})
-	})
-	r := find(t, tt, "Pages")
-	tt.Move(r.X+r.W-4, r.Y+r.H/2)
+	page := ui.NewSignal(1)
+	tt := open(t, 400, 200, func() { navigation.PageDots("Pages", page, 9) })
+	r := tt.Find("Pages")
+	tt.MoveTo(ui.Point{X: r.X + r.W - 4, Y: r.Y + r.H/2})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeySpace)
 	tt.Key(0, ui.KeyEnter)
-	if page != 1 {
-		t.Fatalf("Space and Enter turned to page %d", page)
+	if page.Peek() != 1 {
+		t.Fatalf("Space and Enter turned to page %d", page.Peek())
 	}
 }
 
 func TestSpaceTakesTheCursorNotThePointer(t *testing.T) {
-	chosen := -1
-	tt := view(400, 300, newClock(), false, func(c *ui.Context) {
-		if r := navigation.CommandMenu(c, "Battle", []navigation.MenuItem{{Label: "FIGHT"}, {Label: "MAGIC"}, {Label: "RUN"}}, navigation.CommandMenuOptions{}); r.Chosen >= 0 {
-			chosen = r.Chosen
-		}
+	chosen := ""
+	tt := open(t, 400, 300, func() {
+		navigation.CommandMenu("Battle", []navigation.MenuItem{{ID: "FIGHT", Label: "FIGHT"}, {ID: "MAGIC", Label: "MAGIC"}, {ID: "RUN", Label: "RUN"}}, navigation.CommandMenuOptions{OnChoose: func(id string) { chosen = id }})
 	})
-	r := find(t, tt, "Battle")
-	tt.Move(r.X+r.W/2, r.Y+r.H-6)
+	r := tt.Find("Battle")
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H - 6})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeySpace)
-	if chosen != 0 {
-		t.Fatalf("Space in the menu chose %d", chosen)
+	if chosen != "FIGHT" {
+		t.Fatalf("Space in the menu chose %q", chosen)
 	}
-	at, entered := 0, 0
-	nodes := []navigation.MapNode{{Name: "Town", X: 20, Y: 20}, {Name: "Cave", X: 120, Y: 20}}
-	tt = view(600, 400, newClock(), false, func(c *ui.Context) {
-		if navigation.WorldMap(c, "Map", nodes, [][2]int{{0, 1}}, &at, navigation.WorldMapOptions{}).Entered {
-			entered++
-		}
+	at, entered := ui.NewSignal("town"), 0
+	nodes := []navigation.MapNode{{ID: "town", Name: "Town", X: 20, Y: 20}, {ID: "cave", Name: "Cave", X: 120, Y: 20}}
+	tt = open(t, 600, 400, func() {
+		navigation.WorldMap("Map", nodes, [][2]string{{"town", "cave"}}, at, navigation.WorldMapOptions{OnEnter: func(string) { entered++ }})
 	})
-	r = find(t, tt, "Map")
+	r = tt.Find("Map")
 	// The pointer rests on the Cave; the hero is home.
-	tt.Move(r.X+2*120, r.Y+2*20)
+	tt.MoveTo(ui.Point{X: r.X + 2*120, Y: r.Y + 2*20})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeySpace)
-	if at != 0 || entered != 1 {
-		t.Fatalf("Space walked to %d, entered %d times", at, entered)
+	if at.Peek() != "town" || entered != 1 {
+		t.Fatalf("Space walked to %s, entered %d times", at.Peek(), entered)
 	}
 }

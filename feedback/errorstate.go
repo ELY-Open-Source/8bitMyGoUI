@@ -3,8 +3,8 @@ package feedback
 import (
 	"log/slog"
 	"strconv"
-	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/display"
@@ -15,35 +15,26 @@ import (
 )
 
 type ErrorStateOptions struct {
-	Disabled bool
+	// OnContinue hears CONTINUE.
+	OnContinue func()
 }
-
-type ErrorStateResult struct {
-	Element  ui.Element
-	Continue bool
-}
-
-type startKey struct{}
 
 // ErrorState is GAME OVER, a CONTINUE? countdown, and CONTINUE.
-func ErrorState(c *ui.Context, message string, o ErrorStateOptions) ErrorStateResult {
-	k := pixel.K(c)
-	col := ui.Column(c).Gap(k.D(8)).Padding(k.D(16)).AlignItems(ui.Center).Role(ui.RoleGroup).Label(k.Msg("game_over"))
-	start := ui.Local(col, startKey{}, func() time.Time { return k.Now() })
-	left := max(0, 9-max(0, int(k.Now().Sub(*start)/time.Second)))
-	if left > 0 {
-		k.Tick(c, 10)
-	}
-	res := ErrorStateResult{Element: col}
-	col.Children(func() {
-		text.ShadowText(c, k.Msg("game_over"), text.ShadowTextOptions{Slot: pixel.Bad, Scale: 3})
-		pixel.Text(c, message, pixel.TextOptions{Slot: pixel.Faint, Wrap: true, MaxLines: 6}).Width(k.D(min(pixel.Measure(message), 280)))
-		display.Icon(c, icon.Skull, display.IconOptions{Scale: 3})
-		text.ShadowText(c, k.Msg("continue")+" "+strconv.Itoa(left), text.ShadowTextOptions{Slot: pixel.Accent, Scale: 2})
-		res.Continue = input.Button(c, k.Msg("continue_game"), input.ButtonOptions{Variant: input.Primary, Disabled: o.Disabled}).Clicked
+func ErrorState(message string, o ErrorStateOptions) ui.Element {
+	k := pixel.K()
+	left := countdown(9)
+	col := ui.Column().Role(ui.RoleGroup).Label(k.Msg("game_over")).Style(style.Gap(k.D(8)), style.Padding(k.D(16)), style.Align(style.Center))
+	return col.Children(func() {
+		text.ShadowText(k.Msg("game_over"), text.ShadowTextOptions{Slot: pixel.Bad, Scale: 3})
+		pixel.Text(message, pixel.TextOptions{Slot: pixel.Faint, Wrap: true, MaxLines: 6}).Style(style.Width(k.D(min(pixel.Measure(message), 280))))
+		display.Icon(icon.Skull, display.IconOptions{Scale: 3})
+		count := func() string { return k.Msg("continue") + " " + strconv.Itoa(left.Get()) }
+		text.ShadowText(count, text.ShadowTextOptions{Slot: pixel.Accent, Scale: 2})
+		input.Button(k.Msg("continue_game"), func() {
+			slog.Debug("8bit: continue", "left", left.Peek())
+			if o.OnContinue != nil {
+				o.OnContinue()
+			}
+		}, input.ButtonOptions{Variant: pixel.Fixed(input.Primary)})
 	})
-	if res.Continue {
-		slog.Debug("8bit: continue", "left", left)
-	}
-	return res
 }

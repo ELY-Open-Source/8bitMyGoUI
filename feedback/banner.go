@@ -1,12 +1,13 @@
 package feedback
 
 import (
+	"fmt"
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/display"
-	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 	"github.com/ELY-Open-Source/8bitMyGoUI/text"
@@ -14,42 +15,48 @@ import (
 
 type BannerOptions struct {
 	Kind Kind
-	// Actions label buttons; Action reports the one clicked.
-	Actions []string
-	// Dismissable adds a × that reports Dismissed.
+	// Actions make buttons; OnAction hears the one clicked.
+	Actions  []input.Option
+	OnAction func(id string)
+	// Dismissable adds a × that calls OnDismiss.
 	Dismissable bool
-	Disabled    bool
-}
-
-type BannerResult struct {
-	Element   ui.Element
-	Action    string
-	Dismissed bool
+	OnDismiss   func()
 }
 
 // Banner is a full-width strip with a message and actions.
-func Banner(c *ui.Context, message string, o BannerOptions) BannerResult {
-	k := pixel.K(c)
+func Banner(message string, o BannerOptions) ui.Element {
 	slot, sp := o.Kind.look()
-	res := BannerResult{}
-	res.Element = ui.Row(c).Gap(k.D(6)).Padding(k.D(4), k.D(8)).AlignItems(ui.Center).Role(ui.RoleStatus).Label(message).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	seen := map[string]bool{}
+	for _, a := range o.Actions {
+		if seen[a.ID] {
+			panic(fmt.Sprintf("%s duplicate key %v (keys must be unique)", "feedback: "+who("Banner", message), a.ID))
+		}
+		seen[a.ID] = true
+	}
+	k := pixel.K()
+	el := ui.Row().Role(ui.RoleStatus).Label(message).Style(style.Gap(k.D(6)), style.Padding(k.D(4), k.D(8)), style.Align(style.Center))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
 		g.Dither(0, 0, g.W, g.H, slot, pixel.Face, 12)
 		g.HLine(0, g.H-1, g.W, slot)
-	}).Children(func() {
-		display.Icon(c, sp, display.IconOptions{Slot: slot})
-		ui.Column(c).Grow(1).Children(func() { text.Paragraph(c, message, text.ParagraphOptions{}) })
+	}, nil)
+	return el.Children(func() {
+		display.Icon(sp, display.IconOptions{Slot: slot})
+		ui.Column().Style(style.Grow(1)).Children(func() { text.Paragraph(message, text.ParagraphOptions{}) })
 		for _, a := range o.Actions {
-			if input.Button(c, a, input.ButtonOptions{Size: input.Small, Disabled: o.Disabled}).Clicked {
-				res.Action = a
-			}
+			input.Button(a.Label, func() {
+				slog.Debug("8bit: banner", "action", a.ID, "dismissed", false)
+				if o.OnAction != nil {
+					o.OnAction(a.ID)
+				}
+			}, input.ButtonOptions{Size: input.Small})
 		}
 		if o.Dismissable {
-			res.Dismissed = input.IconButton(c, icon.Close, k.Msg("close"), input.IconButtonOptions{Variant: input.Ghost, Size: input.Small, Disabled: o.Disabled}).Clicked
+			closeButton(k, func() {
+				slog.Debug("8bit: banner", "action", "", "dismissed", true)
+				if o.OnDismiss != nil {
+					o.OnDismiss()
+				}
+			})
 		}
 	})
-	if res.Action != "" || res.Dismissed {
-		slog.Debug("8bit: banner", "action", res.Action, "dismissed", res.Dismissed)
-	}
-	return res
 }

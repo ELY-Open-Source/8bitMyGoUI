@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -18,40 +19,48 @@ type ProgressOptions struct {
 }
 
 // Progress fills chunk by chunk; below zero a block runs.
-func Progress(c *ui.Context, text string, value float64, o ProgressOptions) ui.Element {
-	k := pixel.K(c)
-	if value > 1 || math.IsNaN(value) {
-		panic(fmt.Sprintf("feedback: Progress value %v is past 1", value))
-	}
+func Progress[V ui.FloatValue](text string, value V, o ProgressOptions) ui.Element {
+	need(who("Progress", text), "value", value)
+	k, read := pixel.K(), pixel.Num(value)
+	v := ui.NewMemo(func() float64 {
+		v := read.Get()
+		if v > 1 || math.IsNaN(v) {
+			panic(fmt.Sprintf("feedback: Progress value %v is past 1", v))
+		}
+		return v
+	})
 	w := pixel.Or("Progress Width", o.Width, 120)
 	n := (w - 3) / 5
-	pct := strconv.Itoa(int(math.Round(value*100))) + "%"
-	e := ui.Box(c).Role(ui.RoleProgress).Label(text)
-	full := w
-	if value < 0 {
-		e.Description(k.Msg("loading"))
-	} else {
-		e.Description(pct)
-		if o.Percent {
-			full += 4 + pixel.MicroWidth("100%")
+	pct := func(v float64) string { return strconv.Itoa(int(math.Round(v*100))) + "%" }
+	el := ui.Box().Role(ui.RoleProgress).Label(text).Description(func() string {
+		if v.Get() < 0 {
+			return k.Msg("loading")
 		}
-	}
-	return e.Size(k.D(full), k.D(10)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+		return pct(v.Get())
+	})
+	el.Style(style.Height(k.D(10)), style.Width(func() float32 {
+		if v.Get() >= 0 && o.Percent {
+			return k.D(w + 4 + pixel.MicroWidth("100%"))
+		}
+		return k.D(w)
+	}))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		now := v.Peek()
 		g.Frame(0, 0, w, 10, pixel.Sunken, pixel.Well)
 		chunk := func(i int) { g.Rect(3+i*5, 3, 4, 4, pixel.Accent) }
-		if value < 0 {
+		if now < 0 {
 			at := pingpong(g.Busy(12), n-3)
 			for i := range 3 {
 				chunk(at + i)
 			}
 			return
 		}
-		for i := range int(value * float64(n)) {
+		for i := range int(now * float64(n)) {
 			chunk(i)
 		}
 		if o.Percent {
-			g.Micro(w+4, 2, pct, pixel.Ink, 1)
+			g.Micro(w+4, 2, pct(now), pixel.Ink, 1)
 		}
-	})
+	}, func() { v.Get() })
+	return el
 }

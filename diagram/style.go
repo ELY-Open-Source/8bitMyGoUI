@@ -4,12 +4,12 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // style is what an element inherits, as SVG does.
 type style struct {
-	fill, stroke          ui.Color
+	fill, stroke          s.Color
 	fillA, strokeA, alpha float32
 	width                 float32
 	dash                  []float32

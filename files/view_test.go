@@ -9,52 +9,38 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type clock struct{ t time.Time }
-
-func (c *clock) now() time.Time { return c.t }
-
 // world is the settings a test view runs under.
 type world struct {
-	clk           *clock
+	now           time.Time
 	reduce, inert bool
 }
 
-func newWorld() *world {
-	return &world{clk: &clock{time.Date(2026, 9, 2, 10, 30, 0, 0, time.UTC)}}
-}
+func newWorld() *world { return &world{now: uitest.Start} }
 
-// view builds on a fake clock, two pixels a dot.
-func view(w, h int, wd *world, build func(c *ui.Context)) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Now: wd.clk.now, Inert: wd.inert, Reduce: wd.reduce})
-		build(c)
-	}, w, h)
-	return tt
+// view opens a window, two pixels a dot.
+func view(t testing.TB, w, h float32, wd *world, build func()) *uitest.Window {
+	t.Helper()
+	return uitest.Open(t, w, h, uitest.Options{Now: wd.now, Inert: wd.inert, Reduce: wd.reduce}, build)
 }
 
 // later moves the clock on and builds a frame.
-func later(tt *ui.Tester, wd *world, d time.Duration) {
-	wd.clk.t = wd.clk.t.Add(d)
+func later(tt *uitest.Window, d time.Duration) {
+	tt.Advance(d)
 	tt.Frame()
 }
 
-func click(t *testing.T, tt *ui.Tester, label string) {
+func click(t *testing.T, tt *uitest.Window, label string) {
 	t.Helper()
-	if err := tt.Click(label); err != nil {
-		t.Fatalf("%v in %q", err, tt.Texts())
-	}
+	tt.Click(label)
 }
 
-func find(t *testing.T, tt *ui.Tester, label string) ui.Rect {
+func find(t *testing.T, tt *uitest.Window, label string) ui.Rect {
 	t.Helper()
-	r, ok := tt.Find(label)
-	if !ok {
-		t.Fatalf("no %q in %q", label, tt.Texts())
-	}
-	return r
+	return tt.Find(label)
 }
 
 // none is a color outside the palette.

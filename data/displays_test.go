@@ -5,6 +5,7 @@ import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/data"
@@ -13,8 +14,8 @@ import (
 )
 
 func TestDescriptionListSetsTermsBesideText(t *testing.T) {
-	tt := view(400, 200, newClock(), false, func(c *ui.Context) {
-		data.DescriptionList(c, [][2]string{{"Class", "Knight"}, {"Home", "Castle Town"}}, data.DescriptionListOptions{})
+	tt := view(t, 400, 200, false, func() {
+		data.DescriptionList([][2]string{{"Class", "Knight"}, {"Home", "Castle Town"}}, func(p [2]string) string { return p[0] }, data.DescriptionListOptions{})
 	})
 	term, desc := find(t, tt, "Home"), find(t, tt, "Castle Town")
 	if desc.X != term.X+176 || desc.Y != term.Y {
@@ -24,9 +25,9 @@ func TestDescriptionListSetsTermsBesideText(t *testing.T) {
 }
 
 func TestLeaderboardMedalsAndPlayer(t *testing.T) {
-	scores := []data.Score{{Name: "ACE", Score: 9000}, {Name: "BOB", Score: 8000}, {Name: "CAT", Score: 7000}, {Name: "YOU", Score: 6000}, {Name: "DOG", Score: 5000}}
-	tt := view(300, 200, newClock(), false, func(c *ui.Context) {
-		data.Leaderboard(c, scores, data.LeaderboardOptions{Player: 3})
+	scores := []data.Score{{ID: "1", Name: "ACE", Score: 9000}, {ID: "2", Name: "BOB", Score: 8000}, {ID: "3", Name: "CAT", Score: 7000}, {ID: "4", Name: "YOU", Score: 6000}, {ID: "5", Name: "DOG", Score: 5000}}
+	tt := view(t, 300, 200, false, func() {
+		data.Leaderboard(scores, data.LeaderboardOptions{Player: 3})
 	})
 	for _, l := range []string{"GOLD", "SILVER", "BRONZE", "0006000", "4 YOU 6000"} {
 		if !shows(tt, l) {
@@ -43,8 +44,8 @@ func TestLeaderboardMedalsAndPlayer(t *testing.T) {
 func r2i(f float32) int { return int(f) }
 
 func TestTimelineMarksEachEvent(t *testing.T) {
-	tt := view(300, 200, newClock(), false, func(c *ui.Context) {
-		data.Timeline(c, []data.Event{{Date: "1986", Text: "Zelda"}, {Date: "1991", Text: "A Link to the Past"}}, data.TimelineOptions{})
+	tt := view(t, 300, 200, false, func() {
+		data.Timeline([]data.Event{{ID: "z", Date: "1986", Text: "Zelda"}, {ID: "l", Date: "1991", Text: "A Link to the Past"}}, data.TimelineOptions{})
 	})
 	for _, l := range []string{"1986", "Zelda", "1991", "A Link to the Past"} {
 		if !shows(tt, l) {
@@ -60,8 +61,8 @@ func TestTimelineMarksEachEvent(t *testing.T) {
 }
 
 func TestStatCompareInksDeltas(t *testing.T) {
-	tt := view(300, 200, newClock(), false, func(c *ui.Context) {
-		data.StatCompare(c, []data.Change{{Label: "ATK", Old: 12, New: 15}, {Label: "DEF", Old: 9, New: 7}, {Label: "SPD", Old: 5, New: 5}}, data.StatCompareOptions{})
+	tt := view(t, 300, 200, false, func() {
+		data.StatCompare([]data.Change{{ID: "a", Label: "ATK", Old: 12, New: 15}, {ID: "d", Label: "DEF", Old: 9, New: 7}, {ID: "s", Label: "SPD", Old: 5, New: 5}}, data.StatCompareOptions{})
 	})
 	for _, l := range []string{"ATK 12 → 15 ▲3", "DEF 9 → 7 ▼2", "SPD 5 → 5 "} {
 		if !shows(tt, l) {
@@ -88,7 +89,7 @@ func TestBestiaryHidesUnseen(t *testing.T) {
 	m := data.Monster{Sprite: icon.Skull, Name: "Skeleton", Stats: [][2]string{{"HP", "30"}}, Notes: "Rattles."}
 	for _, seen := range []bool{true, false} {
 		m.Seen = seen
-		tt := view(300, 240, newClock(), false, func(c *ui.Context) { data.Bestiary(c, m, data.BestiaryOptions{}) })
+		tt := view(t, 300, 240, false, func() { data.Bestiary(func() data.Monster { return m }, data.BestiaryOptions{}) })
 		if shows(tt, "Skeleton") != seen || shows(tt, "HP 30") != seen || shows(tt, "Rattles.") != seen || shows(tt, "???") == seen {
 			t.Fatalf("seen %v: texts %q", seen, tt.Texts())
 		}
@@ -97,8 +98,8 @@ func TestBestiaryHidesUnseen(t *testing.T) {
 }
 
 func TestFeedListsEntries(t *testing.T) {
-	tt := view(300, 200, newClock(), false, func(c *ui.Context) {
-		data.Feed(c, []data.Activity{{Icon: icon.Star, Text: "Aria found a star", Time: "2m"}, {Icon: icon.Coin, Text: "Brom sold a coin", Time: "5m"}}, data.FeedOptions{})
+	tt := view(t, 300, 200, false, func() {
+		data.Feed([]data.Activity{{ID: "s", Icon: icon.Star, Text: "Aria found a star", Time: "2m"}, {ID: "c", Icon: icon.Coin, Text: "Brom sold a coin", Time: "5m"}}, data.FeedOptions{})
 	})
 	a, b := find(t, tt, "Aria found a star"), find(t, tt, "Brom sold a coin")
 	if !shows(tt, "2m") || !shows(tt, "5m") || b.Y <= a.Y || b.X != a.X {
@@ -110,10 +111,10 @@ func TestFeedListsEntries(t *testing.T) {
 func TestCardGridFitsColumns(t *testing.T) {
 	// Widths are pixels, two per dot; cards need 96 dots.
 	for _, tc := range []struct{ w, cols int }{{800, 4}, {500, 2}, {180, 1}} {
-		tt := view(tc.w+32, 300, newClock(), false, func(c *ui.Context) {
-			ui.Column(c).Padding(16).Children(func() {
-				data.CardGrid(c, 6, data.CardGridOptions{}, func(i int) {
-					pixel.Text(c, fmt.Sprintf("card %d", i), pixel.TextOptions{})
+		tt := view(t, float32(tc.w+32), 300, false, func() {
+			ui.Column().Style(s.Padding(16)).Children(func() {
+				data.CardGrid([]int{0, 1, 2, 3, 4, 5}, func(i int) int { return i }, data.CardGridOptions{}, func(i int) {
+					pixel.Text(fmt.Sprintf("card %d", i), pixel.TextOptions{})
 				})
 			})
 		})
@@ -137,7 +138,7 @@ func TestItemSlotRefusesNaNCooldown(t *testing.T) {
 			t.Fatal("a NaN cooldown did not panic")
 		}
 	}()
-	view(100, 100, newClock(), false, func(c *ui.Context) {
-		data.ItemSlot(c, data.Item{Name: "Ether"}, data.ItemSlotOptions{Cooldown: math.NaN()})
+	view(t, 100, 100, false, func() {
+		data.ItemSlot(data.Item{Name: "Ether"}, data.ItemSlotOptions{Cooldown: math.NaN()})
 	})
 }

@@ -3,54 +3,53 @@ package navigation
 import (
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 type BreadcrumbsOptions struct {
-	Disabled bool
-}
-
-type BreadcrumbsResult struct {
-	Element ui.Element
-	// Clicked is the part clicked, or -1.
-	Clicked int
+	// OnClick hears the ID of a linked part.
+	OnClick func(id string)
 }
 
 // Breadcrumbs is a path whose parts, but the last, link.
-func Breadcrumbs(c *ui.Context, text string, parts []string, o BreadcrumbsOptions) BreadcrumbsResult {
-	k := pixel.K(c)
-	res := BreadcrumbsResult{Clicked: -1}
-	res.Element = ui.Row(c).Gap(k.D(3)).AlignItems(ui.Center).Role(ui.RoleGroup).Label(text).Children(func() {
-		for i, part := range parts {
-			if i == len(parts)-1 {
-				pixel.Text(c, part, pixel.TextOptions{})
-				break
-			}
-			shell, base, st := pixel.Shell(c, func() ui.Element {
-				return ui.ButtonBase(c).Role(ui.RoleLink).Label(part).Disabled(o.Disabled)
+func Breadcrumbs[V ui.ListValue[input.Option]](text string, parts V, o BreadcrumbsOptions) ui.Element {
+	k, all := pixel.K(), listed("Breadcrumbs", text, parts, optionID)
+	root := ui.Row().Style(style.Gap(k.D(3)), style.Align(style.Center)).Role(ui.RoleGroup).Label(text)
+	root.Children(func() {
+		each(all.Get, optionID, func(id string, it *ui.Memo[option]) {
+			label := ui.NewMemo(func() string { return it.Get().Label })
+			last := ui.NewMemo(func() bool { return place(all.Get(), id, optionID) == len(all.Get())-1 })
+			ui.Row().Style(style.Gap(k.D(3)), style.Align(style.Center)).Children(func() {
+				pixel.Show(last, func() { pixel.Text(label, pixel.TextOptions{}) }, func() { crumb(k, id, label, o.OnClick) })
 			})
-			if base.Clicked() {
-				res.Clicked = i
-			}
-			shell.Size(k.D(pixel.Measure(part)+2), k.D(pixel.LineHeight)).Draw(func(p *ui.Painter, r ui.Rect) {
-				g := k.Canvas(p, r)
-				ink := pixel.Accent
-				if st.Hover {
-					ink = pixel.AccentLit
-				}
-				g.Text(1, 0, part, ink, 1)
-				g.HLine(1, g.H-2, g.W-2, ink)
-				g.Finish(st)
-			})
-			ui.Box(c).Size(k.D(pointer.W), k.D(pointer.H)).Draw(func(p *ui.Painter, r ui.Rect) {
-				k.Canvas(p, r).Sprite(0, 0, pointer, 0, pixel.Faint, 1)
-			})
+		})
+	})
+	return root
+}
+
+// crumb is a linked part and the arrow after it.
+func crumb(k pixel.Kit, id string, label *ui.Memo[string], onClick func(string)) {
+	el := pixel.Shell(ui.ButtonBase().Role(ui.RoleLink).Label(label))
+	el.Style(style.Width(func() float32 { return k.D(pixel.Measure(label.Get()) + 2) }), style.Height(k.D(pixel.LineHeight)))
+	el.OnClick(func() {
+		slog.Debug("8bit: breadcrumb", "part", label.Peek())
+		if onClick != nil {
+			onClick(id)
 		}
 	})
-	if res.Clicked >= 0 {
-		slog.Debug("8bit: breadcrumb", "part", parts[res.Clicked])
-	}
-	return res
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		st, ink := g.State(el), pixel.Accent
+		if st.Hover {
+			ink = pixel.AccentLit
+		}
+		g.Text(1, 0, label.Peek(), ink, 1)
+		g.HLine(1, g.H-2, g.W-2, ink)
+		g.Finish(st)
+	}, func() { label.Get() })
+	arrow := ui.Box().Style(style.Width(k.D(pointer.W)), style.Height(k.D(pointer.H)))
+	pixel.Paint(k, arrow, func(g pixel.Canvas) { g.Sprite(0, 0, pointer, 0, pixel.Faint, 1) }, nil)
 }

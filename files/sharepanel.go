@@ -3,9 +3,12 @@ package files
 import (
 	"fmt"
 	"log/slog"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
@@ -23,58 +26,73 @@ const (
 
 type SharePanelOptions struct {
 	// Width is in dots; zero means 220.
-	Width    int
-	Disabled bool
+	Width int
+	// OnCopy hears that the link was copied.
+	OnCopy func()
 }
-
-type SharePanelResult struct {
-	Element         ui.Element
-	Copied, Changed bool
-}
-
-type shareKey struct{}
 
 // SharePanel shows a link to copy and its access.
-func SharePanel(c *ui.Context, text, link string, access *Access, o SharePanelOptions) SharePanelResult {
-	k := pixel.K(c)
-	if link == "" || *access < CanView || *access > CanEdit {
-		panic(fmt.Sprintf("files: SharePanel link of %d bytes, access %d", len(link), *access))
+func SharePanel[L ui.StringValue](text string, link L, access *ui.Signal[Access], o SharePanelOptions) ui.Element {
+	need("SharePanel", text, "link", link)
+	need("SharePanel", text, "access signal", access)
+	k, raw := pixel.K(), pixel.Str(link)
+	url := ui.NewMemo(func() string {
+		v, a := raw.Get(), access.Get()
+		if v == "" || a < CanView || a > CanEdit {
+			panic(fmt.Sprintf("files: SharePanel link of %d bytes, access %d", len(v), a))
+		}
+		return v
+	})
+	ui.Effect(func() { url.Get() })
+	url.Peek()
+	// Segmented chooses by ID: an access's number.
+	choice := ui.NewSignal(strconv.Itoa(int(access.Peek())))
+	ui.Watch(access.Get, func(a, _ Access) { choice.Set(strconv.Itoa(int(a))) })
+	var levels []input.Option
+	for i, l := range strings.Fields(k.Msg("access_levels")) {
+		levels = append(levels, input.Option{ID: strconv.Itoa(i), Label: l})
 	}
-	var res SharePanelResult
-	res.Element = ui.Column(c).Width(k.D(pixel.Or("SharePanel Width", o.Width, 220))).Gap(k.D(4)).Role(ui.RoleGroup).Label(text).Children(func() {
-		ui.Row(c).FillWidth().Gap(k.D(4)).AlignItems(ui.Center).Children(func() {
+	// The button says COPIED! for two seconds.
+	at := ui.NewSignal(time.Time{})
+	clock := pixel.At(func(time.Time) time.Time { return at.Get().Add(2 * time.Second) })
+	col := ui.Column().Style(s.Width(k.D(pixel.Or("SharePanel Width", o.Width, 220))), s.Gap(k.D(4))).Role(ui.RoleGroup).Label(text)
+	col.Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(k.D(4)), s.Align(s.Center)).Children(func() {
 			// The link is cut to fit; readers hear it whole.
-			field := ui.Box(c).Grow(1).Height(k.D(pixel.LineHeight + 4)).Role(ui.RoleText).Label(k.Msg("link")).Description(link)
-			lw, fits := pixel.WrapWidth(c, field)
-			shown := pixel.Wrap(link, max(0, lw-6), 1)[0]
-			field.Draw(func(p *ui.Painter, r ui.Rect) {
-				fits(r)
-				g := k.Canvas(p, r)
+			field := ui.Box().Style(s.Grow(1), s.Height(k.D(pixel.LineHeight+4))).Role(ui.RoleText).Label(k.Msg("link")).Description(url.Get)
+			pixel.Paint(k, field, func(g pixel.Canvas) {
+				shown := pixel.Wrap(url.Peek(), max(0, g.W-6), 1)[0]
 				g.Frame(0, 0, g.W, g.H, pixel.Sunken, pixel.Well)
 				g.Clip(2, 0, g.W-4, g.H, func() { g.Text(3, 2, shown, pixel.Ink, 1) })
-			})
-			e := ui.Box(c)
-			at := ui.Local(e, shareKey{}, func() time.Time { return time.Time{} })
-			// The button says COPIED! for two seconds.
-			label := k.Msg("copy")
-			if k.Since(c, *at, 4, 8) < 8 {
-				label = k.Msg("copied")
-			}
-			e.Children(func() {
-				if input.Button(c, label, input.ButtonOptions{Size: input.Small, Disabled: o.Disabled}).Clicked {
-					c.WriteClipboard(link)
-					*at, res.Copied = k.Now(), true
+			}, func() { url.Get() })
+			label := func() string {
+				now, from := clock.Get(), at.Get()
+				if !from.IsZero() && now.Sub(from) < 2*time.Second {
+					return k.Msg("copied")
 				}
-			})
+				return k.Msg("copy")
+			}
+			input.Button(label, func() {
+				c := ui.Current()
+				c.WriteClipboard(url.Peek())
+				at.Set(c.Now())
+				// A share link is a key; it never reaches logs.
+				slog.Debug("8bit: share panel", "label", text, "copied", true, "access", access.Peek())
+				if o.OnCopy != nil {
+					o.OnCopy()
+				}
+			}, input.ButtonOptions{Size: input.Small})
 		})
-		i := int(*access)
-		if input.Segmented(c, k.Msg("access"), strings.Fields(k.Msg("access_levels")), &i, input.SegmentedOptions{Disabled: o.Disabled}).Changed {
-			*access, res.Changed = Access(i), true
-		}
+		seg := input.Segmented(k.Msg("access"), levels, choice)
+		seg.OnChange(func() {
+			i := slices.IndexFunc(levels, func(l input.Option) bool { return l.ID == choice.Peek() })
+			if i < 0 {
+				return
+			}
+			access.Set(Access(i))
+			slog.Debug("8bit: share panel", "label", text, "copied", false, "access", Access(i))
+			col.SetChanged()
+		})
 	})
-	// A share link is a key; it never reaches logs.
-	if res.Copied || res.Changed {
-		slog.Debug("8bit: share panel", "label", text, "copied", res.Copied, "access", *access)
-	}
-	return res
+	return col
 }

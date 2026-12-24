@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // scene is a diagram drawn on dots.
@@ -46,7 +46,7 @@ type line struct {
 // walker draws Pele's SVG onto a plate.
 type walker struct {
 	pal   palette
-	slots *[pixel.Slots]ui.Color
+	slots *[pixel.Slots]s.Color
 	plate plate
 	title string
 	stack []frame
@@ -54,9 +54,9 @@ type walker struct {
 }
 
 // parse reads pele-go's SVG onto dots in the palette's slots.
-func parse(svg string, pal palette, slots *[pixel.Slots]ui.Color) (*scene, error) {
+func parse(svg string, pal palette, slots *[pixel.Slots]s.Color) (*scene, error) {
 	w := &walker{pal: pal, slots: slots}
-	root := style{fill: ui.RGB(0, 0, 0), fillA: 1, strokeA: 1, alpha: 1, width: 1, size: glyph, root: glyph,
+	root := style{fill: s.RGB(0, 0, 0), fillA: 1, strokeA: 1, alpha: 1, width: 1, size: glyph, root: glyph,
 		anchor: "start", t: identity}
 	dec := xml.NewDecoder(strings.NewReader(svg))
 	for {
@@ -183,7 +183,7 @@ const limit = 4096
 func dots(v float64) int { return int(math.Round(max(-2*limit, min(v, 2*limit)))) }
 
 // ink is the slot nearest c, dithered by its alpha.
-func (w *walker) ink(c ui.Color, alpha float32) ink {
+func (w *walker) ink(c s.Color, alpha float32) ink {
 	best, at := math.MaxInt, pixel.Ink
 	for s, have := range w.slots {
 		dr, dg, db := int(c.R)-int(have.R), int(c.G)-int(have.G), int(c.B)-int(have.B)

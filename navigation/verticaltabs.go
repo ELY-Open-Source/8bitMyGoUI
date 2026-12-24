@@ -2,18 +2,11 @@ package navigation
 
 import (
 	"github.com/egoist/mygo/ui"
+
+	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 )
 
-type VerticalTabsOptions struct {
-	Disabled bool
-}
-
-type VerticalTabsResult struct {
-	Element ui.Element
-	Changed bool
-}
-
 // VerticalTabs are tabs down the panel's left edge.
-func VerticalTabs(c *ui.Context, text string, labels []string, selected *int, o VerticalTabsOptions, panel func()) VerticalTabsResult {
-	return VerticalTabsResult(tabs(c, text, labels, selected, true, TabsOptions(o), panel))
+func VerticalTabs[V ui.ListValue[input.Option]](text string, labels V, selected *ui.Signal[string], panel func()) ui.Element {
+	return tabs("VerticalTabs", text, labels, selected, true, panel)
 }

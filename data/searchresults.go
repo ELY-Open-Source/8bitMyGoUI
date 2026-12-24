@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -12,34 +13,39 @@ import (
 
 // Hit is one search result.
 type Hit struct {
-	Title, Text string
+	ID, Title, Text string
 }
 
 type SearchResultsOptions struct {
 	// Height is the list's in dots; zero means 120.
-	Height   int
-	Disabled bool
+	Height int
+	// OnSubmit hears Enter, or a double click on a hit.
+	OnSubmit func(hit Hit)
 }
 
-type SearchResultsResult = ListResult
-
 // SearchResults counts hits and lists them with query matches marked.
-func SearchResults(c *ui.Context, label, query string, hits []Hit, selected *int, o SearchResultsOptions) SearchResultsResult {
-	k := pixel.K(c)
-	col := ui.Column(c).Gap(k.D(4))
-	var res ListResult
+func SearchResults[Q ui.StringValue, V ui.ListValue[Hit]](label string, query Q, hits V, selected *ui.Signal[string], o SearchResultsOptions) ui.Element {
+	need("SearchResults", label, "query", query)
+	need("SearchResults", label, "hits", hits)
+	need("SearchResults", label, "selected signal", selected)
+	k, all, q := pixel.K(), reader[Hit](hits), pixel.Str(query)
+	col := ui.Column().Style(s.Gap(k.D(4)))
 	col.Children(func() {
-		pixel.Text(c, fmt.Sprintf(k.Msg("found"), len(hits)), pixel.TextOptions{Slot: pixel.Faint})
-		res = List(c, label, len(hits), selected, ListOptions{Height: o.Height, Disabled: o.Disabled}, func(i int) string { return hits[i].Title + ", " + hits[i].Text }, func(i int) {
-			ui.Column(c).Children(func() {
-				text.Highlight(c, hits[i].Title, query, text.HighlightOptions{})
-				text.Highlight(c, hits[i].Text, query, text.HighlightOptions{Slot: pixel.Faint})
+		pixel.Text(func() string { return fmt.Sprintf(k.Msg("found"), len(all())) }, pixel.TextOptions{Slot: pixel.Faint})
+		submit := func(h Hit) {
+			slog.Debug("8bit: search result opened", "label", label)
+			if o.OnSubmit != nil {
+				o.OnSubmit(h)
+			}
+		}
+		l := List(label, hits, func(h Hit) string { return h.ID }, selected, ListOptions[Hit]{Height: o.Height, OnSubmit: submit},
+			func(h Hit) string { return h.Title + ", " + h.Text }, func(h Hit) {
+				ui.Column().Children(func() {
+					text.Highlight(h.Title, q, text.HighlightOptions{})
+					text.Highlight(h.Text, q, text.HighlightOptions{Slot: pixel.Faint})
+				})
 			})
-		})
+		l.OnChange(func() { col.SetChanged() })
 	})
-	if res.Submitted {
-		slog.Debug("8bit: search result opened", "label", label, "hit", *selected)
-	}
-	res.Element = col
-	return res
+	return col
 }

@@ -3,6 +3,7 @@ package data
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/egoist/mygo/ui"
 
@@ -11,87 +12,102 @@ import (
 
 type InventoryOptions struct {
 	// Columns is the grid's width; zero means 6.
-	Columns  int
-	Disabled bool
+	Columns int
+	// OnSwap hears two slots traded by a drag.
+	OnSwap func(from, to int)
 }
 
-type InventoryResult struct {
-	Element ui.Element
-	// Swapped reports two slots traded by a drag.
-	Changed, Swapped bool
-}
-
-type bagKey struct{}
-
-// bag tracks a drag; a dead one never swaps.
-type bag struct {
+// drag is a press carried over slots.
+type drag struct {
 	from, over int
-	held, dead bool
+	x, y       int
+	held       bool
 }
 
 // Inventory is a slot grid; arrows choose, drags swap.
-func Inventory(c *ui.Context, text string, items []Item, selected *int, o InventoryOptions) InventoryResult {
-	k := pixel.K(c)
+func Inventory(label string, items *ui.Signal[[]Item], selected *ui.Signal[int], o InventoryOptions) ui.Element {
+	need("Inventory", label, "items signal", items)
+	need("Inventory", label, "selected signal", selected)
+	k := pixel.K()
 	cols := pixel.Or("Inventory Columns", o.Columns, 6)
-	off := o.Disabled || pixel.Current(c).Inert
-	if *selected < 0 || *selected >= len(items) {
-		panic(fmt.Sprintf("data: Inventory slot %d of %d", *selected, len(items)))
+	check := func(i, n int) {
+		if i < 0 || i >= n {
+			panic(fmt.Sprintf("data: Inventory slot %d of %d", i, n))
+		}
 	}
-	old := *selected
-	shell, base, st, _ := pixel.Pad(c, text, cols, len(items), SlotSize, SlotSize, selected, o.Disabled)
-	b := ui.Local(base, bagKey{}, func() bag { return bag{} })
-	res := InventoryResult{Element: shell, Changed: *selected != old}
-	px, py, _ := base.PointerPosition()
-	at := func() int {
-		col, row := int(px/k.Dot())/SlotSize, int(py/k.Dot())/SlotSize
-		if px < 0 || py < 0 || col >= cols || row*cols+col >= len(items) {
+	check(selected.Peek(), len(items.Peek()))
+	// An emptied bag is no fault of the choice.
+	ui.Effect(func() {
+		if i, n := selected.Get(), len(items.Get()); n > 0 {
+			check(i, n)
+		}
+	})
+	d := ui.NewSignal(drag{})
+	el := pixel.Pad(label, func() pixel.Cells {
+		return pixel.Cells{Cols: cols, N: len(items.Get()), W: SlotSize, H: SlotSize}
+	}, selected, nil)
+	at := func(x, y float32) int {
+		col, row := int(x/k.Dot())/SlotSize, int(y/k.Dot())/SlotSize
+		if x < 0 || y < 0 || col >= cols || row*cols+col >= len(items.Peek()) {
 			return -1
 		}
 		return row*cols + col
 	}
-	n := len(items)
-	switch _, _, pressed := base.Dragged(); {
-	case pressed && (off || b.held && max(b.from, b.over) >= n):
-		b.held, b.dead = false, true
-	case pressed && b.dead:
-	case pressed && !b.held:
-		b.held, b.from, b.over = true, at(), at()
-	case pressed:
-		b.over = at()
-	case b.held:
-		if !off && min(b.from, b.over) >= 0 && max(b.from, b.over) < n && b.from != b.over {
-			items[b.from], items[b.over] = items[b.over], items[b.from]
-			res.Swapped = true
+	el.OnChange(func() { slog.Debug("8bit: inventory chose", "label", label, "slot", selected.Peek()) })
+	el.OnPointer(func(ev ui.PointerEvent) {
+		now := d.Peek()
+		switch {
+		case ev.Kind == ui.PointerPress && ev.Button == 0:
+			i := at(ev.X, ev.Y)
+			d.Set(drag{from: i, over: i, held: true})
+		case ev.Kind == ui.PointerMove && now.held:
+			now.over, now.x, now.y = at(ev.X, ev.Y), int(ev.X/k.Dot()), int(ev.Y/k.Dot())
+			d.Set(now)
+		case ev.Kind == ui.PointerRelease && ev.Button == 0 && now.held:
+			d.Set(drag{})
+			from, to, list := now.from, at(ev.X, ev.Y), items.Peek()
+			if min(from, to) < 0 || max(from, to) >= len(list) || from == to {
+				return
+			}
+			next := slices.Clone(list)
+			next[from], next[to] = next[to], next[from]
+			items.Set(next)
+			slog.Debug("8bit: inventory swap", "label", label, "from", from, "to", to)
+			el.SetChanged()
+			if o.OnSwap != nil {
+				o.OnSwap(from, to)
+			}
+		case ev.Kind == ui.PointerCancel:
+			d.Set(drag{})
 		}
-		b.held = false
-	default:
-		b.dead = false
-	}
-	base.Description(items[*selected].String())
-	drag := -1
-	if b.held && b.over != b.from {
-		drag = b.from
-	}
-	shown := append([]Item(nil), items...)
-	shell.Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	})
+	el.Description(func() string {
+		if i, list := selected.Get(), items.Get(); i >= 0 && i < len(list) {
+			return list[i].String()
+		}
+		return ""
+	})
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		shown, now := items.Peek(), d.Peek()
+		from := -1
+		if now.held && now.over != now.from && now.from < len(shown) {
+			from = now.from
+		}
 		for i, it := range shown {
-			if i == drag {
+			if i == from {
 				it = Item{}
 			}
-			DrawSlot(g, i%cols*SlotSize, i/cols*SlotSize, it, ItemSlotOptions{Selected: i == *selected})
+			DrawSlot(g, i%cols*SlotSize, i/cols*SlotSize, it, ItemSlotOptions{Selected: i == selected.Peek()})
 		}
 		// The dragged item rides with the pointer.
-		if drag >= 0 && shown[drag].Sprite != nil {
-			g.Sprite(int(px/k.Dot())-6, int(py/k.Dot())-6, shown[drag].Sprite, 0, pixel.Ink, 1)
+		if from >= 0 && shown[from].Sprite != nil {
+			g.Sprite(now.x-6, now.y-6, shown[from].Sprite, 0, pixel.Ink, 1)
 		}
-		g.Finish(st)
+		g.Finish(g.State(el))
+	}, func() {
+		items.Get()
+		selected.Get()
+		d.Get()
 	})
-	if res.Changed {
-		slog.Debug("8bit: inventory chose", "label", text, "slot", *selected)
-	}
-	if res.Swapped {
-		slog.Debug("8bit: inventory swap", "label", text, "from", b.from, "to", b.over)
-	}
-	return res
+	return el
 }

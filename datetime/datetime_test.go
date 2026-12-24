@@ -7,44 +7,30 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type clock struct{ t time.Time }
+// start is Sunday 11 October 2026, 09:30 UTC.
+var start = time.Date(2026, 10, 11, 9, 30, 0, 0, time.UTC)
 
-func (c *clock) now() time.Time { return c.t }
-
-// newClock reads Sunday 11 October 2026, 09:30 UTC.
-func newClock() *clock { return &clock{time.Date(2026, 10, 11, 9, 30, 0, 0, time.UTC)} }
-
-// view builds on a fake clock; inert veils every control.
-func view(w, h int, clk *clock, inert bool, build func(c *ui.Context)) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Now: clk.now, Inert: inert})
-		build(c)
-	}, w, h)
-}
-
-func find(t *testing.T, tt *ui.Tester, label string) ui.Rect {
+// view opens a window at now; inert veils every control.
+func view(t *testing.T, w, h float32, now time.Time, inert bool, build func()) *uitest.Window {
 	t.Helper()
-	r, ok := tt.Find(label)
-	if !ok {
-		t.Fatalf("no %q in %q", label, tt.Texts())
-	}
-	return r
+	return uitest.Open(t, w, h, uitest.Options{Now: now, Inert: inert}, build)
 }
 
-func click(t *testing.T, tt *ui.Tester, label string) {
+func find(t *testing.T, tt *uitest.Window, label string) ui.Rect {
 	t.Helper()
-	if err := tt.Click(label); err != nil {
-		t.Fatal(err)
-	}
+	return tt.Find(label)
 }
 
-func shows(tt *ui.Tester, label string) bool {
-	_, ok := tt.Find(label)
-	return ok
+func click(t *testing.T, tt *uitest.Window, label string) {
+	t.Helper()
+	tt.Click(label)
 }
+
+func shows(tt *uitest.Window, label string) bool { return tt.Shows(label) }
 
 // slot is the palette slot of pixel x, y.
 func slot(t *testing.T, img *image.RGBA, x, y int) pixel.Slot {
@@ -89,3 +75,9 @@ func count(t *testing.T, img *image.RGBA, r ui.Rect, s pixel.Slot) int {
 }
 
 func day(t time.Time) string { return t.Format("2006-01-02") }
+
+// heard counts the root's OnChange.
+func heard(el ui.Element, n *int) { el.OnChange(func() { *n++ }) }
+
+// pt is a point in the window.
+func pt(x, y float32) ui.Point { return ui.Point{X: x, Y: y} }

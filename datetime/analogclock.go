@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -15,20 +16,19 @@ type AnalogClockOptions struct {
 }
 
 // AnalogClock ticks each second; its hands are Bresenham lines.
-func AnalogClock(c *ui.Context, o AnalogClockOptions) ui.Element {
-	k := pixel.K(c)
+func AnalogClock(o AnalogClockOptions) ui.Element {
+	k := pixel.K()
 	size := pixel.Or("AnalogClock Size", o.Size, 48)
-	// Wake on the next whole second.
-	now := k.Now()
-	k.At(c, now.Truncate(time.Second).Add(time.Second))
-	h, m, s := now.Clock()
+	now := every(time.Second, nil)
 	// hand ends at turn (0–1 from twelve) and length r.
 	hand := func(cx, cy int, turn float64, r int) (int, int) {
 		a := turn * 2 * math.Pi
 		return cx + int(math.Round(float64(r)*math.Sin(a))), cy - int(math.Round(float64(r)*math.Cos(a)))
 	}
-	return ui.Box(c).Size(k.D(size), k.D(size)).Role(ui.RoleImage).Label(now.Format("15:04:05")).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := ui.Box().Role(ui.RoleImage).Label(func() string { return now.Get().Format("15:04:05") })
+	el.Style(style.Width(k.D(size)), style.Height(k.D(size)))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		h, m, s := now.Peek().Clock()
 		cx, cy, rad := size/2, size/2, size/2-1
 		g.Disc(cx, cy, rad, pixel.Face)
 		g.Circle(cx, cy, rad, pixel.Edge)
@@ -43,5 +43,6 @@ func AnalogClock(c *ui.Context, o AnalogClockOptions) ui.Element {
 		x, y = hand(cx, cy, float64(s)/60, rad-4)
 		g.Line(cx, cy, x, y, pixel.Accent)
 		g.Dot(cx, cy, pixel.Accent)
-	})
+	}, func() { now.Get() })
+	return el
 }

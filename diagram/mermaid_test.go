@@ -10,18 +10,17 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 const flow = "flowchart LR\n  accTitle: Order flow\n  Cart[Cart] --> Pay{Paid?}\n  Pay -- yes --> Ship([Ship order])\n" +
 	"  Pay -- no --> Cart\n  style Ship fill:#4f9a3f,stroke:#33283a,color:#fff"
 
-// show opens a window holding one Mermaid of *src.
-func show(src *string, o MermaidOptions, w int, s *pixel.Settings) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, *s)
-		Mermaid(c, *src, o)
-	}, w, 400)
+// show opens a window holding one Mermaid of src.
+func show(t *testing.T, src *ui.Signal[string], o MermaidOptions, w float32, set uitest.Options) *uitest.Window {
+	t.Helper()
+	tt := uitest.Open(t, w, 400, set, func() { Mermaid(src, o) })
 	tt.Advance(time.Second)
 	return tt
 }
@@ -36,7 +35,7 @@ func logged(t *testing.T) func(s string) int {
 	return func(s string) int { return strings.Count(buf.String(), s) }
 }
 
-func picture(t *testing.T, tt *ui.Tester, name string) ui.Rect {
+func shown(t *testing.T, tt *uitest.Window, name string) ui.Rect {
 	t.Helper()
 	info, ok := tt.AccessByRole(ui.RoleImage, name)
 	if !ok {
@@ -73,10 +72,9 @@ func scene4(t *testing.T, pal *pixel.Palette) *scene {
 }
 
 func TestMermaidDrawsItsDots(t *testing.T) {
-	src, set := flow, pixel.Settings{Palette: pixel.SpringDay}
-	tt := show(&src, MermaidOptions{}, 900, &set)
+	tt := show(t, ui.NewSignal(flow), MermaidOptions{}, 900, uitest.Options{})
 	sc := scene4(t, pixel.SpringDay)
-	box := picture(t, tt, "Order flow")
+	box := shown(t, tt, "Order flow")
 	if box.X != 0 || box.Y != 0 || box.W != float32(2*sc.w) || box.H != float32(2*sc.h) {
 		t.Fatalf("picture %+v, want %d by %d dots of 2 DIPs at the corner", box, sc.w, sc.h)
 	}
@@ -87,11 +85,10 @@ func TestMermaidDrawsItsDots(t *testing.T) {
 }
 
 func TestMermaidShrinksOnWholeDots(t *testing.T) {
-	src, set := flow, pixel.Settings{Palette: pixel.SpringDay}
 	sc := scene4(t, pixel.SpringDay)
 	for _, w := range []int{500, 300, 150} {
-		tt := show(&src, MermaidOptions{}, w, &set)
-		box := picture(t, tt, "Order flow")
+		tt := show(t, ui.NewSignal(flow), MermaidOptions{}, float32(w), uitest.Options{})
+		box := shown(t, tt, "Order flow")
 		if want := float32(w) * float32(sc.h) / float32(sc.w); box.W != float32(w) || box.H < want-0.5 || box.H > want+0.5 {
 			t.Fatalf("%d wide: picture %+v, want the scene's shape, %v tall", w, box, want)
 		}
@@ -159,40 +156,38 @@ func TestCellsRankSlotsByExactDistance(t *testing.T) {
 
 func TestMermaidRendersOncePerInput(t *testing.T) {
 	count := logged(t)
-	src, set := flow, pixel.Settings{Palette: pixel.SpringDay}
-	tt := show(&src, MermaidOptions{}, 900, &set)
+	tt := show(t, ui.NewSignal(flow), MermaidOptions{}, 900, uitest.Options{})
 	for range 5 {
 		tt.Frame()
 	}
 	if count("mermaid drew") != 1 || count("mermaid fit") != 1 {
 		t.Fatalf("six frames drew %d times and fit %d times", count("mermaid drew"), count("mermaid fit"))
 	}
-	tt.SetSize(300, 400)
+	tt.Resize(300, 400)
 	tt.Frame()
 	tt.Frame()
 	if count("mermaid drew") != 1 || count("mermaid fit") != 2 {
 		t.Errorf("a narrower window drew %d times and fit %d times, want 1 and 2", count("mermaid drew"), count("mermaid fit"))
 	}
-	set.Palette = pixel.SpringNight
-	tt.Frame()
+	uitest.Set(tt, tt.Palette, pixel.SpringNight)
 	tt.Frame()
 	if count("mermaid drew") != 2 {
 		t.Errorf("a new palette drew %d times, want 2", count("mermaid drew"))
 	}
 	night := scene4(t, pixel.SpringNight)
-	box := picture(t, tt, "Order flow")
+	box := shown(t, tt, "Order flow")
 	if got, want := tt.Image().RGBAAt(int(box.X)+1, int(box.Y)+1), pixel.SpringNight.C(pixel.Back); night.at(0, 0) != 0 || got.R != want.R || got.G != want.G {
 		t.Errorf("the corner draws %v at night, want the night's Back %v", got, want)
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Error("still asking for frames")
 	}
 }
 
 func TestMermaidShowsPelesError(t *testing.T) {
 	count := logged(t)
-	src, set := "flowchart LR\n  Cart -->", pixel.Settings{Palette: pixel.SpringDay}
-	tt := show(&src, MermaidOptions{}, 500, &set)
+	src := ui.NewSignal("flowchart LR\n  Cart -->")
+	tt := show(t, src, MermaidOptions{}, 500, uitest.Options{})
 	for range 3 {
 		tt.Frame()
 	}
@@ -212,29 +207,70 @@ func TestMermaidShowsPelesError(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleImage, "DIAGRAM"); ok {
 		t.Error("a failed diagram still draws")
 	}
-	src = "flowchart LR\n  Cart --> Pay"
-	tt.Frame()
+	uitest.Set(tt, src, "flowchart LR\n  Cart --> Pay")
 	tt.Advance(time.Second)
-	picture(t, tt, "DIAGRAM")
+	shown(t, tt, "DIAGRAM")
 	if tt.HasText("DIAGRAM FAILED") || count("mermaid drew") != 1 {
 		t.Errorf("after the fix: texts %q, drew %d", tt.Texts(), count("mermaid drew"))
 	}
-	src = "no such diagram"
-	tt.Frame()
+	uitest.Set(tt, src, "no such diagram")
 	if !tt.HasText("No diagram type detected for the given text.") {
 		t.Errorf("texts %q", tt.Texts())
 	}
 }
 
 func TestMermaidLabels(t *testing.T) {
-	src, set := flow, pixel.Settings{Palette: pixel.SpringDay}
-	picture(t, show(&src, MermaidOptions{Label: "Checkout"}, 500, &set), "Checkout")
-	src = "pie\n  \"Tea\" : 3\n  \"Coffee\" : 5"
-	picture(t, show(&src, MermaidOptions{}, 500, &set), "DIAGRAM")
-	set.Locale = pixel.Zh
-	picture(t, show(&src, MermaidOptions{}, 500, &set), "图表")
-	src = "not a diagram"
-	if tt := show(&src, MermaidOptions{}, 500, &set); !tt.HasText("图表出错") {
+	const pie = "pie\n  \"Tea\" : 3\n  \"Coffee\" : 5"
+	open := func(src string, o MermaidOptions, l pixel.Locale) *uitest.Window {
+		return show(t, ui.NewSignal(src), o, 500, uitest.Options{Locale: l})
+	}
+	shown(t, open(flow, MermaidOptions{Label: "Checkout"}, pixel.En), "Checkout")
+	shown(t, open(pie, MermaidOptions{}, pixel.En), "DIAGRAM")
+	shown(t, open(pie, MermaidOptions{}, pixel.Zh), "图表")
+	if tt := open("not a diagram", MermaidOptions{}, pixel.Zh); !tt.HasText("图表出错") {
 		t.Errorf("texts %q", tt.Texts())
+	}
+}
+
+// Name and box follow a source set from outside.
+func TestMermaidFollowsItsSource(t *testing.T) {
+	src := ui.NewSignal("flowchart LR\n  Cart --> Pay")
+	tt := show(t, src, MermaidOptions{}, 900, uitest.Options{})
+	before := shown(t, tt, "DIAGRAM")
+	uitest.Set(tt, src, flow)
+	sc := scene4(t, pixel.SpringDay)
+	box := shown(t, tt, "Order flow")
+	if box == before || box.W != float32(2*sc.w) || box.H != float32(2*sc.h) {
+		t.Fatalf("picture %+v after %+v, want %d by %d dots", box, before, sc.w, sc.h)
+	}
+	matches(t, tt.Image(), pixel.SpringDay, box, &sc.plate)
+}
+
+func TestMermaidPanicsOnNilSource(t *testing.T) {
+	uitest.MustPanic(t, "diagram: Mermaid requires non-nil source", func() {
+		Mermaid((func() string)(nil), MermaidOptions{})
+	})
+}
+
+// A pending source shows no picture and no error.
+func TestMermaidWaitsForItsSource(t *testing.T) {
+	count := logged(t)
+	var source *ui.AsyncSource[string]
+	tt := uitest.Open(t, 900, 400, uitest.Options{}, func() {
+		var a *ui.Async[string]
+		a, source = ui.NewAsyncSource[string]()
+		Mermaid(a, MermaidOptions{})
+	})
+	tt.Advance(time.Second)
+	if _, ok := tt.AccessByRole(ui.RoleImage, "DIAGRAM"); ok || tt.HasText("DIAGRAM FAILED") || count("mermaid") != 0 {
+		t.Fatalf("pending: texts %q, logged %d", tt.Texts(), count("mermaid"))
+	}
+	source.Resolve(flow)
+	tt.Frame()
+	tt.Advance(time.Second)
+	sc := scene4(t, pixel.SpringDay)
+	matches(t, tt.Image(), pixel.SpringDay, shown(t, tt, "Order flow"), &sc.plate)
+	if tt.HasText("DIAGRAM FAILED") || count("mermaid drew") != 1 {
+		t.Errorf("landed: texts %q, drew %d", tt.Texts(), count("mermaid drew"))
 	}
 }

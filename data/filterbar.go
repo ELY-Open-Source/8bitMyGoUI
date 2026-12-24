@@ -1,46 +1,44 @@
 package data
 
 import (
-	"fmt"
 	"log/slog"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type FilterBarOptions struct {
-	Disabled bool
-}
-
-type FilterBarResult struct {
-	Element ui.Element
-	Changed bool
-}
-
 // FilterBar toggles filter chips; CLEAR turns them all off.
-func FilterBar(c *ui.Context, text string, labels []string, on []bool, o FilterBarOptions) FilterBarResult {
-	k := pixel.K(c)
-	if len(on) != len(labels) {
-		panic(fmt.Sprintf("data: FilterBar has %d labels, %d flags", len(labels), len(on)))
+func FilterBar[V ui.ListValue[input.Option]](label string, filters V, on *ui.Signal[[]string]) ui.Element {
+	need("FilterBar", label, "filters", filters)
+	need("FilterBar", label, "on signal", on)
+	k := pixel.K()
+	row := ui.Row().Style(s.Gap(k.D(4)), s.Align(s.Center)).Role(ui.RoleGroup).Label(label)
+	set := func(ids []string) {
+		on.Set(ids)
+		slog.Debug("8bit: filters", "label", label, "on", len(ids))
+		row.SetChanged()
 	}
-	row := ui.Row(c).Gap(k.D(4)).AlignItems(ui.Center).Role(ui.RoleGroup).Label(text)
-	res := FilterBarResult{Element: row}
 	row.Children(func() {
-		for i, l := range labels {
-			if input.Toggle(c, l, &on[i], input.ToggleOptions{Size: input.Small, Disabled: o.Disabled}).Changed {
-				res.Changed = true
-			}
-		}
-		if input.Button(c, k.Msg("clear"), input.ButtonOptions{Size: input.Small, Variant: input.Ghost, Disabled: o.Disabled || !slices.Contains(on, true)}).Clicked {
-			clear(on)
-			res.Changed = true
-		}
+		pixel.For(filters, func(f input.Option) string { return f.ID }, func(f input.Option) {
+			has := func() bool { return slices.Contains(on.Get(), f.ID) }
+			chip := ui.NewSignal(ui.Untrack(has))
+			ui.Watch(has, func(now, _ bool) { chip.Set(now) })
+			el := input.Toggle(f.Label, chip, input.ToggleOptions{Size: input.Small})
+			el.OnChange(func() {
+				next := slices.DeleteFunc(slices.Clone(on.Peek()), func(id string) bool { return id == f.ID })
+				if chip.Peek() {
+					next = append(next, f.ID)
+				}
+				set(next)
+			})
+		})
+		none := func() bool { return len(on.Get()) == 0 }
+		clr := input.Button(k.Msg("clear"), func() { set(nil) }, input.ButtonOptions{Size: input.Small, Variant: pixel.Fixed(input.Ghost)}).Disabled(none)
+		pixel.Park(clr, none)
 	})
-	if res.Changed {
-		slog.Debug("8bit: filters", "label", text, "on", on)
-	}
-	return res
+	return row
 }

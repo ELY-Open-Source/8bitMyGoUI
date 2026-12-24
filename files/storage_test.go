@@ -1,9 +1,12 @@
 package files_test
 
 import (
+	"bytes"
 	"image"
 	"image/color"
 	"math"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -12,16 +15,16 @@ import (
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/files"
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 func TestMemoryCardChoosesAndDeletes(t *testing.T) {
-	saves := []files.Save{{Title: "QUEST", Icon: icon.Sword}, {Title: "RACE", Icon: icon.Star, Slot: pixel.Magic}}
-	block, deleted := 0, -1
-	tt := view(400, 400, newWorld(), func(c *ui.Context) {
-		if r := files.MemoryCard(c, "Card", saves, &block, files.MemoryCardOptions{}); r.Deleted >= 0 {
-			deleted = r.Deleted
-		}
+	saves := []files.Save{{ID: "q", Title: "QUEST", Icon: icon.Sword}, {ID: "r", Title: "RACE", Icon: icon.Star, Slot: pixel.Magic}}
+	block, deleted, changed := ui.NewSignal(0), "", 0
+	tt := view(t, 400, 400, newWorld(), func() {
+		files.MemoryCard("Card", saves, block, files.MemoryCardOptions{OnDelete: func(id string) { deleted = id }}).
+			OnChange(func() { changed++ })
 	})
 	x, y, _, _ := dots(find(t, tt, "Card"))
 	// The sword keeps its colors; Slot inks the star.
@@ -31,29 +34,33 @@ func TestMemoryCardChoosesAndDeletes(t *testing.T) {
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
 	click(t, tt, "DELETE RACE")
-	if block != 1 || deleted != 1 {
-		t.Fatalf("Right, DELETE chose %d, deleted %d", block, deleted)
+	if block.Peek() != 1 || deleted != "r" || changed != 1 {
+		t.Fatalf("Right, DELETE chose %d, deleted %q, changed %d", block.Peek(), deleted, changed)
 	}
 	// A free block has nothing to delete.
-	deleted = -1
+	deleted = ""
 	tt.Key(ui.Shift, ui.KeyTab)
 	tt.Key(0, ui.KeyDown)
 	click(t, tt, "DELETE FREE")
-	if block != 6 || deleted != -1 || !tt.HasText("2/15 BLOCKS") {
-		t.Fatalf("on a free block DELETE gave %d at %d", deleted, block)
+	if block.Peek() != 6 || deleted != "" || !tt.HasText("2/15 BLOCKS") {
+		t.Fatalf("on a free block DELETE gave %q at %d", deleted, block.Peek())
+	}
+	uitest.Set(tt, block, 0)
+	if _, ok := tt.Tester.Find("DELETE QUEST"); !ok || changed != 2 {
+		t.Fatalf("an outside Set: changed %d, texts %q", changed, tt.Texts())
 	}
 	mustPanic(t, "sixteen saves", func() {
-		b, full := 0, make([]files.Save, 16)
+		b, full := ui.NewSignal(0), make([]files.Save, 16)
 		for i := range full {
 			full[i] = files.Save{Title: "S", Icon: icon.Star}
 		}
-		view(400, 400, newWorld(), func(c *ui.Context) { files.MemoryCard(c, "C", full, &b, files.MemoryCardOptions{}) })
+		view(t, 400, 400, newWorld(), func() { files.MemoryCard("C", full, b, files.MemoryCardOptions{}) })
 	})
 }
 
 func TestDiskUsageSharesTheBar(t *testing.T) {
-	tt := view(500, 400, newWorld(), func(c *ui.Context) {
-		files.DiskUsage(c, "Disk", []files.Use{{Name: "GAMES", Bytes: 1 << 30}, {Name: "MUSIC", Bytes: 1 << 30, Slot: pixel.Magic}}, 4<<30, files.DiskUsageOptions{Width: 204})
+	tt := view(t, 500, 400, newWorld(), func() {
+		files.DiskUsage("Disk", []files.Use{{ID: "g", Name: "GAMES", Bytes: 1 << 30}, {ID: "m", Name: "MUSIC", Bytes: 1 << 30, Slot: pixel.Magic}}, pixel.Fixed[int64](4<<30), files.DiskUsageOptions{Width: 204})
 	})
 	x, y, w, _ := dots(find(t, tt, "Disk"))
 	img := tt.Image()
@@ -65,54 +72,53 @@ func TestDiskUsageSharesTheBar(t *testing.T) {
 		find(t, tt, s)
 	}
 	mustPanic(t, "more than the disk", func() {
-		view(500, 400, newWorld(), func(c *ui.Context) {
-			files.DiskUsage(c, "D", []files.Use{{Name: "A", Bytes: 3}, {Name: "B", Bytes: 2}}, 4, files.DiskUsageOptions{})
+		view(t, 500, 400, newWorld(), func() {
+			files.DiskUsage("D", []files.Use{{ID: "a", Name: "A", Bytes: 3}, {ID: "b", Name: "B", Bytes: 2}}, pixel.Fixed[int64](4), files.DiskUsageOptions{})
 		})
 	})
 }
 
 func TestUploadQueueCancelsAndFinishes(t *testing.T) {
-	ups := []files.Upload{{Name: "A.ZIP", Kind: files.Archive, Sent: 5, Size: 10}, {Name: "B.PNG", Kind: files.Image, Sent: 10, Size: 10}, {Name: "C.GO", Kind: files.Code, Sent: 1, Size: 10, Failed: true}}
-	canceled := -1
-	tt := view(600, 400, newWorld(), func(c *ui.Context) {
-		if r := files.UploadQueue(c, "Up", ups, files.UploadQueueOptions{}); r.Canceled >= 0 {
-			canceled = r.Canceled
-		}
+	ups := []files.Upload{{ID: "a", Name: "A.ZIP", Kind: files.Archive, Sent: 5, Size: 10}, {ID: "b", Name: "B.PNG", Kind: files.Image, Sent: 10, Size: 10}, {ID: "c", Name: "C.GO", Kind: files.Code, Sent: 1, Size: 10, Failed: true}}
+	canceled := ""
+	tt := view(t, 600, 400, newWorld(), func() {
+		files.UploadQueue("Up", ups, files.UploadQueueOptions{OnCancel: func(id string) { canceled = id }})
 	})
 	click(t, tt, "CANCEL C.GO")
-	if canceled != 2 {
-		t.Fatalf("CANCEL C.GO gave %d", canceled)
+	if canceled != "c" {
+		t.Fatalf("CANCEL C.GO gave %q", canceled)
 	}
 	// Done has no cancel; failed says so.
-	if _, ok := tt.Find("CANCEL B.PNG"); ok || !tt.HasText("DONE") || !tt.HasText("FAILED") {
+	if _, ok := tt.Tester.Find("CANCEL B.PNG"); ok || !tt.HasText("DONE") || !tt.HasText("FAILED") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
 	mustPanic(t, "more sent than the size", func() {
-		view(600, 400, newWorld(), func(c *ui.Context) {
-			files.UploadQueue(c, "U", []files.Upload{{Name: "A", Sent: 11, Size: 10}}, files.UploadQueueOptions{})
+		view(t, 600, 400, newWorld(), func() {
+			files.UploadQueue("U", []files.Upload{{Name: "A", Sent: 11, Size: 10}}, files.UploadQueueOptions{})
 		})
 	})
 }
 
 func TestTrashEmptiesOnlyWhenFull(t *testing.T) {
-	n, emptied := 3, 0
-	tt := view(400, 200, newWorld(), func(c *ui.Context) {
-		if files.Trash(c, "Bin", n, files.TrashOptions{}).Emptied {
+	n, emptied := ui.NewSignal(3), 0
+	tt := view(t, 400, 200, newWorld(), func() {
+		files.Trash("Bin", n.Get, func() {
 			emptied++
-			n = 0
-		}
+			n.Set(0)
+		})
 	})
 	x, y, _, h := dots(find(t, tt, "Bin"))
 	// The bin sits mid-row; paper adds Lit dots while full.
 	y += (h - 32) / 2
 	full := count(tt.Image(), x, y, 32, 32, pixel.Lit)
 	click(t, tt, "EMPTY")
+	// Off now, so Tester.Click does nothing.
 	click(t, tt, "EMPTY")
 	if bare := count(tt.Image(), x, y, 32, 32, pixel.Lit); emptied != 1 || !tt.HasText("NO ITEMS") || full != bare+8 {
 		t.Fatalf("emptied %d times; Lit %d full, %d bare; texts %q", emptied, full, bare, tt.Texts())
 	}
 	mustPanic(t, "-1 in the bin", func() {
-		view(400, 200, newWorld(), func(c *ui.Context) { files.Trash(c, "B", -1, files.TrashOptions{}) })
+		view(t, 400, 200, newWorld(), func() { files.Trash("B", pixel.Fixed(-1), func() {}) })
 	})
 }
 
@@ -122,22 +128,20 @@ func TestFilePreviewShowsPictureTextOrNothing(t *testing.T) {
 		img.Pix[i] = 255
 	}
 	img.SetRGBA(0, 0, color.RGBA{A: 255})
-	pv := files.Preview{Picture: img}
-	tt := view(600, 400, newWorld(), func(c *ui.Context) {
-		files.FilePreview(c, "A.PNG", pv, files.FilePreviewOptions{W: 100, H: 60})
+	pv := ui.NewSignal(files.Preview{Picture: img})
+	tt := view(t, 600, 400, newWorld(), func() {
+		files.FilePreview("A.PNG", pv.Get, files.FilePreviewOptions{W: 100, H: 60})
 	})
 	// 40×20 fits 100×60 twice over, by whole steps.
 	if r := find(t, tt, "PREVIEW"); r.W != 2*80 || r.H != 2*40 {
 		t.Fatalf("the picture is %v, want 80×40 dots", r)
 	}
-	pv = files.Preview{Text: "LINE ONE"}
-	tt.Frame()
+	uitest.Set(tt, pv, files.Preview{Text: "LINE ONE"})
 	// The text scrolls in the pane's full height.
 	if !tt.HasText("LINE ONE") || find(t, tt, "PREVIEW").H != 2*60 {
 		t.Fatalf("the text pane %v: %q", find(t, tt, "PREVIEW"), tt.Texts())
 	}
-	pv = files.Preview{}
-	tt.Frame()
+	uitest.Set(tt, pv, files.Preview{})
 	if !tt.HasText("NO PREVIEW") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
@@ -145,8 +149,8 @@ func TestFilePreviewShowsPictureTextOrNothing(t *testing.T) {
 
 func TestFileDetailsReadsEveryField(t *testing.T) {
 	f := files.File{Name: "BOSS.PNG", Kind: files.Image, Size: 1_234_567, Modified: time.Date(2026, 4, 1, 23, 59, 0, 0, time.UTC)}
-	tt := view(600, 400, newWorld(), func(c *ui.Context) {
-		files.FileDetails(c, f, files.FileDetailsOptions{})
+	tt := view(t, 600, 400, newWorld(), func() {
+		files.FileDetails(pixel.Fixed(f), files.FileDetailsOptions{})
 	})
 	// No creation date reads as a lone dash.
 	for _, s := range []string{"1.2 MB (1,234,567 B)", "-", "2026-04-01 23:59"} {
@@ -160,25 +164,30 @@ func TestFileDetailsReadsEveryField(t *testing.T) {
 
 func TestSharePanelCopiesAndKeepsTheLinkOutOfTheLog(t *testing.T) {
 	wd := newWorld()
-	access := files.CanView
+	access, changed, copied := ui.NewSignal(files.CanView), 0, 0
 	const link = "https://x.example/s/SECRET"
-	tt := view(600, 300, wd, func(c *ui.Context) {
-		files.SharePanel(c, "Share", link, &access, files.SharePanelOptions{})
+	tt := view(t, 600, 300, wd, func() {
+		files.SharePanel("Share", link, access, files.SharePanelOptions{OnCopy: func() { copied++ }}).OnChange(func() { changed++ })
 	})
 	log := logged(func() {
 		click(t, tt, "COPY")
 		click(t, tt, "EDIT")
 	})
-	if tt.Clipboard() != link || access != files.CanEdit || !tt.HasText("COPIED!") || strings.Contains(log, "SECRET") {
-		t.Fatalf("clipboard %q, access %d; log:\n%s", tt.Clipboard(), access, log)
+	if tt.Clipboard() != link || access.Peek() != files.CanEdit || changed != 1 || copied != 1 || !tt.HasText("COPIED!") || strings.Contains(log, "SECRET") {
+		t.Fatalf("clipboard %q, access %d; log:\n%s", tt.Clipboard(), access.Peek(), log)
 	}
-	later(tt, wd, 3*time.Second)
-	if !tt.HasText("COPY") {
+	later(tt, 3*time.Second)
+	if !tt.HasText("COPY") || tt.HasText("COPIED!") {
 		t.Fatalf("COPIED! stayed: %q", tt.Texts())
 	}
+	before := tt.Image()
+	uitest.Set(tt, access, files.CanView)
+	if changed != 1 || bytes.Equal(before.Pix, tt.Image().Pix) {
+		t.Fatalf("an outside Set: changed %d or the frame stayed", changed)
+	}
 	mustPanic(t, "an access past EDIT", func() {
-		a := files.Access(3)
-		view(600, 300, newWorld(), func(c *ui.Context) { files.SharePanel(c, "S", link, &a, files.SharePanelOptions{}) })
+		a := ui.NewSignal(files.Access(3))
+		view(t, 600, 300, newWorld(), func() { files.SharePanel("S", link, a, files.SharePanelOptions{}) })
 	})
 }
 
@@ -186,26 +195,26 @@ func TestSyncStatusTurnsWhileSyncing(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
 		wd := newWorld()
 		wd.reduce = reduce
-		tt := view(300, 100, wd, func(c *ui.Context) {
-			files.SyncStatus(c, files.Syncing, files.SyncStatusOptions{})
+		tt := view(t, 300, 100, wd, func() {
+			files.SyncStatus(pixel.Fixed(files.Syncing), files.SyncStatusOptions{})
 		})
 		x, y, _, _ := dots(find(t, tt, "SYNCING"))
 		before := badge(tt, x+7, y+8)
-		later(tt, wd, 250*time.Millisecond)
+		later(tt, 250*time.Millisecond)
 		// Work under way keeps turning, even under Reduce Motion.
 		if badge(tt, x+7, y+8) == before {
 			t.Errorf("reduce %v: the arrows held still", reduce)
 		}
 	}
-	tt := view(300, 100, newWorld(), func(c *ui.Context) {
-		files.SyncStatus(c, files.SyncFailed, files.SyncStatusOptions{})
+	tt := view(t, 300, 100, newWorld(), func() {
+		files.SyncStatus(pixel.Fixed(files.SyncFailed), files.SyncStatusOptions{})
 	})
 	x, y, w, h := dots(find(t, tt, "SYNC FAILED"))
 	if count(tt.Image(), x+16, y, w-16, h, pixel.Bad) == 0 {
 		t.Fatal("SYNC FAILED is not written in Bad")
 	}
 	mustPanic(t, "a fourth state", func() {
-		view(300, 100, newWorld(), func(c *ui.Context) { files.SyncStatus(c, 3, files.SyncStatusOptions{}) })
+		view(t, 300, 100, newWorld(), func() { files.SyncStatus(pixel.Fixed[files.SyncState](3), files.SyncStatusOptions{}) })
 	})
 }
 
@@ -215,8 +224,8 @@ func TestQuotaMeterFillsGemsByHalves(t *testing.T) {
 		slot  pixel.Slot
 		fills int
 	}{{3, pixel.Info, 9}, {9, pixel.Warn, 28}, {12, pixel.Bad, 38}, {math.MaxInt64, pixel.Bad, 38}} {
-		tt := view(400, 200, newWorld(), func(c *ui.Context) {
-			files.QuotaMeter(c, "Space", tc.used, 10, files.QuotaMeterOptions{Gems: 2})
+		tt := view(t, 400, 200, newWorld(), func() {
+			files.QuotaMeter("Space", pixel.Fixed(tc.used), pixel.Fixed[int64](10), files.QuotaMeterOptions{Gems: 2})
 		})
 		x, y, _, _ := dots(find(t, tt, "Space"))
 		// A gem inks nineteen dots, its left half nine.
@@ -225,16 +234,18 @@ func TestQuotaMeterFillsGemsByHalves(t *testing.T) {
 		}
 	}
 	mustPanic(t, "41 gems", func() {
-		view(400, 200, newWorld(), func(c *ui.Context) { files.QuotaMeter(c, "S", 1, 2, files.QuotaMeterOptions{Gems: 41}) })
+		view(t, 400, 200, newWorld(), func() {
+			files.QuotaMeter("S", pixel.Fixed[int64](1), pixel.Fixed[int64](2), files.QuotaMeterOptions{Gems: 41})
+		})
 	})
 }
 
 func TestFileIconsDiffer(t *testing.T) {
 	kinds := []files.Kind{files.Folder, files.Text, files.Image, files.Audio, files.Code, files.Archive}
-	tt := view(400, 200, newWorld(), func(c *ui.Context) {
-		ui.Row(c).Children(func() {
+	tt := view(t, 400, 200, newWorld(), func() {
+		ui.Row().Children(func() {
 			for _, k := range kinds {
-				files.FileIcon(c, k, files.FileIconOptions{Scale: 2})
+				files.FileIcon(k, files.FileIconOptions{Scale: 2})
 			}
 		})
 	})
@@ -257,15 +268,15 @@ func TestFileIconsDiffer(t *testing.T) {
 		t.Fatalf("%d kinds look alike", len(kinds)-len(seen))
 	}
 	mustPanic(t, "scale 5", func() {
-		view(400, 200, newWorld(), func(c *ui.Context) { files.FileIcon(c, files.Text, files.FileIconOptions{Scale: 5}) })
+		view(t, 400, 200, newWorld(), func() { files.FileIcon(files.Text, files.FileIconOptions{Scale: 5}) })
 	})
 	mustPanic(t, "a kind past the six", func() {
-		view(400, 200, newWorld(), func(c *ui.Context) { files.FileIcon(c, 6, files.FileIconOptions{}) })
+		view(t, 400, 200, newWorld(), func() { files.FileIcon(6, files.FileIconOptions{}) })
 	})
 }
 
 // badge is the slots of the 7×7 mark there.
-func badge(tt *ui.Tester, x, y int) string {
+func badge(tt *uitest.Window, x, y int) string {
 	var b strings.Builder
 	for j := y; j < y+7; j++ {
 		for i := x; i < x+7; i++ {
@@ -276,9 +287,9 @@ func badge(tt *ui.Tester, x, y int) string {
 }
 
 func TestUploadQueueRowsFitTheirWidth(t *testing.T) {
-	ups := []files.Upload{{Name: "A.ZIP", Kind: files.Archive, Sent: 5, Size: 10}}
-	tt := view(600, 300, newWorld(), func(c *ui.Context) {
-		files.UploadQueue(c, "Up", ups, files.UploadQueueOptions{})
+	ups := []files.Upload{{ID: "a", Name: "A.ZIP", Kind: files.Archive, Sent: 5, Size: 10}}
+	tt := view(t, 600, 300, newWorld(), func() {
+		files.UploadQueue("Up", ups, files.UploadQueueOptions{})
 	})
 	q, b := find(t, tt, "Up"), find(t, tt, "CANCEL A.ZIP")
 	// The ✕ keeps its 16 dots inside the 240-dot queue.
@@ -288,12 +299,12 @@ func TestUploadQueueRowsFitTheirWidth(t *testing.T) {
 }
 
 func TestMemoryCardFitsAFullCard(t *testing.T) {
-	full, b := make([]files.Save, 15), 0
+	full, b := make([]files.Save, 15), ui.NewSignal(0)
 	for i := range full {
-		full[i] = files.Save{Title: "HERO QUEST", Icon: icon.Star}
+		full[i] = files.Save{ID: strconv.Itoa(i), Title: "HERO QUEST", Icon: icon.Star}
 	}
-	tt := view(500, 400, newWorld(), func(c *ui.Context) {
-		files.MemoryCard(c, "Card", full, &b, files.MemoryCardOptions{})
+	tt := view(t, 500, 400, newWorld(), func() {
+		files.MemoryCard("Card", full, b, files.MemoryCardOptions{})
 	})
 	card := find(t, tt, "Card")
 	// Every line stays within the grid's 130 dots.
@@ -305,21 +316,26 @@ func TestMemoryCardFitsAFullCard(t *testing.T) {
 }
 
 func TestUploadQueueFocusFollowsItsRow(t *testing.T) {
-	ups := []files.Upload{{Name: "A.ZIP", Sent: 1, Size: 9}, {Name: "B.ZIP", Sent: 1, Size: 9}, {Name: "C.ZIP", Sent: 1, Size: 9}}
+	ups := ui.NewSignalFunc([]files.Upload{{ID: "a", Name: "A.ZIP", Sent: 1, Size: 9}, {ID: "b", Name: "B.ZIP", Sent: 1, Size: 9}, {ID: "c", Name: "C.ZIP", Sent: 1, Size: 9}}, nil)
 	gone := ""
-	tt := view(600, 400, newWorld(), func(c *ui.Context) {
-		if r := files.UploadQueue(c, "Up", ups, files.UploadQueueOptions{}); r.Canceled >= 0 {
-			gone = ups[r.Canceled].Name
-		}
+	tt := view(t, 600, 400, newWorld(), func() {
+		files.UploadQueue("Up", ups, files.UploadQueueOptions{OnCancel: func(id string) { gone = id }})
 	})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyTab)
 	// A leaves; the focus stays on B's ✕, not C's.
-	ups = ups[1:]
-	tt.Frame()
+	uitest.Set(tt, ups, ups.Peek()[1:])
 	tt.Key(0, ui.KeyEnter)
-	if gone != "B.ZIP" {
+	if gone != "b" {
 		t.Fatalf("Enter after A left canceled %q", gone)
+	}
+	// Progress keeps the row, so the focus stays.
+	moved := slices.Clone(ups.Peek())
+	moved[0].Sent, gone = 5, ""
+	uitest.Set(tt, ups, moved)
+	tt.Key(0, ui.KeyEnter)
+	if gone != "b" {
+		t.Fatalf("Enter after progress canceled %q", gone)
 	}
 	for name, bad := range map[string][]files.Upload{
 		"a bar of no dots": {{Name: "A", Sent: 1, Size: 2}},
@@ -330,7 +346,7 @@ func TestUploadQueueFocusFollowsItsRow(t *testing.T) {
 			w = 0
 		}
 		mustPanic(t, name, func() {
-			view(600, 400, newWorld(), func(c *ui.Context) { files.UploadQueue(c, "U", bad, files.UploadQueueOptions{Width: w}) })
+			view(t, 600, 400, newWorld(), func() { files.UploadQueue("U", bad, files.UploadQueueOptions{Width: w}) })
 		})
 	}
 }

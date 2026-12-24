@@ -2,110 +2,142 @@ package data
 
 import (
 	"log/slog"
+	"slices"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type GridViewOptions struct {
+type GridViewOptions[T any] struct {
 	// CellWidth and CellHeight are each item's dots; zeros mean 48.
 	CellWidth, CellHeight int
 	// Height is the view's in dots; zero means 140.
-	Height   int
-	Disabled bool
-}
-
-type GridViewResult struct {
-	Element ui.Element
-	// Submitted is Enter or a double click on an item.
-	Changed, Submitted bool
-}
-
-type gridKey struct{}
-
-// grid holds the rows' place and clicks met during layout.
-type grid struct {
-	rows            ui.ListState
-	clicked, double bool
+	Height int
+	// OnSubmit hears Enter, or a double click on an item.
+	OnSubmit func(item T)
 }
 
 // GridView is a virtual grid framing its chosen item.
-func GridView(c *ui.Context, text string, n int, selected *int, o GridViewOptions, item func(i int)) GridViewResult {
-	k := pixel.K(c)
-	off := o.Disabled || pixel.Current(c).Inert
+func GridView[T any, K comparable, V ui.ListValue[T]](label string, items V, key func(T) K, selected *ui.Signal[K], o GridViewOptions[T], item func(T)) ui.Element {
+	need("GridView", label, "items", items)
+	needKey("GridView", label, key)
+	need("GridView", label, "selected signal", selected)
+	need("GridView", label, "item", item)
+	k, all := pixel.K(), reader[T](items)
 	cw, ch := pixel.Or("GridView CellWidth", o.CellWidth, 48), pixel.Or("GridView CellHeight", o.CellHeight, 48)
-	box := ui.Box(c).FillWidth().Role(ui.RoleGroup).Label(text)
-	if !off {
-		box.Focusable()
-	}
-	pixel.Park(c, box, off)
-	s := ui.Local(box, gridKey{}, func() grid { return grid{} })
-	res := GridViewResult{Element: box, Changed: s.clicked, Submitted: s.double}
-	s.clicked, s.double = false, false
-	cols := 1
-	box.Children(func() {
-		holder := ui.Box(c).FillWidth()
-		w, check := pixel.WrapWidth(c, holder)
-		cols = max(1, w/cw)
-		holder.Draw(func(p *ui.Painter, r ui.Rect) { check(r) }).Children(func() {
-			ui.List(c, &s.rows, (n+cols-1)/cols, pixel.Lazy(c, func(r int) {
-				ui.Row(c).Children(func() {
-					for i := r * cols; i < min(n, (r+1)*cols); i++ {
-						cell := ui.Box(c).Size(k.D(cw), k.D(ch))
-						if !off && cell.Clicked() {
-							*selected, s.clicked = i, true
-							box.Focus()
-							c.Invalidate()
-						}
-						if !off && cell.DoubleClicked() {
-							s.double = true
-						}
-						on := i == *selected
-						cell.Draw(func(p *ui.Painter, r ui.Rect) {
-							if on {
-								g := k.Canvas(p, r)
-								g.Rect(0, 0, g.W, 2, pixel.Accent)
-								g.Rect(0, g.H-2, g.W, 2, pixel.Accent)
-								g.Rect(0, 0, 2, g.H, pixel.Accent)
-								g.Rect(g.W-2, 0, 2, g.H, pixel.Accent)
-							}
-						}).Children(func() { item(i) })
-					}
-				})
-			})).Width(k.D(cols * cw)).Height(k.D(pixel.Or("GridView Height", o.Height, 140)))
-		})
-		veil(c, off)
+	high := pixel.Or("GridView Height", o.Height, 140)
+	checked := ui.NewMemoFunc(func() []T {
+		list, seen := all(), map[K]bool{}
+		for _, it := range list {
+			unique("GridView", label, seen, key(it))
+		}
+		return list
+	}, nil)
+	at := ui.NewMemo(func() int {
+		v := selected.Get()
+		return slices.IndexFunc(checked.Get(), func(it T) bool { return key(it) == v })
 	})
-	old := *selected
-	for _, m := range []struct {
-		key ui.Key
-		to  int
-	}{
-		{ui.KeyLeft, old - 1}, {ui.KeyRight, old + 1}, {ui.KeyUp, old - cols}, {ui.KeyDown, old + cols},
-		{ui.KeyHome, 0}, {ui.KeyEnd, n - 1},
-	} {
-		// The grid stays enabled, so off is checked here.
-		if !off && pixel.Shortcut(box, 0, m.key) && m.to >= 0 && m.to < n {
-			*selected = m.to
+	box := ui.Box().Focusable().Role(ui.RoleGroup).Label(label).Style(s.Width(s.Fill))
+	width := box.Size()
+	cols := ui.NewMemo(func() int { return max(1, (int(width.Get().Width/k.Dot())-2*rim)/cw) })
+	var l *ui.ListElement[int, int]
+	choose := func(i int) {
+		list := ui.Untrack(checked.Get)
+		if i < 0 || i >= len(list) || i == ui.Untrack(at.Get) {
+			return
+		}
+		selected.Set(key(list[i]))
+		l.ScrollTo(i/ui.Untrack(cols.Get), 0)
+		slog.Debug("8bit: grid view", "label", label, "item", i, "submitted", false)
+		box.SetChanged()
+	}
+	submit := func() {
+		list, i := ui.Untrack(checked.Get), ui.Untrack(at.Get)
+		if i < 0 {
+			return
+		}
+		slog.Debug("8bit: grid view", "label", label, "item", i, "submitted", true)
+		if o.OnSubmit != nil {
+			o.OnSubmit(list[i])
 		}
 	}
-	if *selected != old {
-		res.Changed = true
-		s.rows.ScrollIntoView(*selected / cols)
-	}
-	if !off && pixel.Shortcut(box, 0, ui.KeyEnter) {
-		res.Submitted = true
-	}
-	if off {
-		box.Description(k.Msg("disabled"))
-	} else if *selected >= 0 {
-		box.Description(strconv.Itoa(*selected+1) + "/" + strconv.Itoa(n))
-	}
-	well(c, box, pixel.State{Focus: box.FocusRing(false).FocusVisible(), Disabled: o.Disabled})
-	if res.Changed || res.Submitted {
-		slog.Debug("8bit: grid view", "label", text, "selected", *selected, "submitted", res.Submitted)
-	}
-	return res
+	box.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 {
+			return false
+		}
+		old, n, per := ui.Untrack(at.Get), len(ui.Untrack(checked.Get)), ui.Untrack(cols.Get)
+		switch ev.Key {
+		case ui.KeyLeft:
+			choose(old - 1)
+		case ui.KeyRight:
+			choose(old + 1)
+		case ui.KeyUp:
+			choose(old - per)
+		case ui.KeyDown:
+			choose(old + per)
+		case ui.KeyHome:
+			choose(0)
+		case ui.KeyEnd:
+			choose(n - 1)
+		case ui.KeyEnter:
+			submit()
+		default:
+			return false
+		}
+		return true
+	})
+	box.Children(func() {
+		// Rows are places, so their numbers are their keys.
+		rows := ui.NewMemoFunc(func() []int {
+			per := cols.Get()
+			out := make([]int, (len(checked.Get())+per-1)/per)
+			for i := range out {
+				out[i] = i
+			}
+			return out
+		}, nil)
+		l = pixel.List(rows, func(r int) int { return r }, func(r int, _ ui.ListRow) {
+			row := ui.Row()
+			row.Children(func() {
+				cells := ui.NewMemoFunc(func() []T {
+					list, per := checked.Get(), cols.Get()
+					return list[min(r*per, len(list)):min((r+1)*per, len(list))]
+				}, nil)
+				pixel.For(cells, key, func(it T) {
+					on := ui.NewMemo(func() bool { return selected.Get() == key(it) })
+					index := func() int {
+						return slices.IndexFunc(ui.Untrack(checked.Get), func(x T) bool { return key(x) == key(it) })
+					}
+					cell := ui.Box().Style(s.Width(k.D(cw)), s.Height(k.D(ch)))
+					cell.OnClick(func() { choose(index()) })
+					cell.OnPointer(func(ev ui.PointerEvent) {
+						if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2 {
+							choose(index())
+							submit()
+						}
+					})
+					pixel.Paint(k, cell, func(g pixel.Canvas) {
+						if on.Peek() {
+							g.Rect(0, 0, g.W, 2, pixel.Accent)
+							g.Rect(0, g.H-2, g.W, 2, pixel.Accent)
+							g.Rect(0, 0, 2, g.H, pixel.Accent)
+							g.Rect(g.W-2, 0, 2, g.H, pixel.Accent)
+						}
+					}, func() { on.Get() })
+					cell.Children(func() { item(it) })
+				})
+			})
+		})
+		l.Style(s.Width(func() float32 { return k.D(cols.Get() * cw) }), s.Height(k.D(high)))
+	})
+	box.Description(func() string {
+		if i := at.Get(); i >= 0 {
+			return strconv.Itoa(i+1) + "/" + strconv.Itoa(len(checked.Get()))
+		}
+		return ""
+	})
+	return well(box, high)
 }

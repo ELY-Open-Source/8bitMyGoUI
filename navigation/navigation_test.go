@@ -10,47 +10,24 @@ import (
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/navigation"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type clock struct{ t time.Time }
-
-func (c *clock) now() time.Time { return c.t }
-
-func newClock() *clock { return &clock{time.Unix(3_000_000, 0)} }
-
-// view builds on a fake clock; reduce stops motion.
-func view(w, h int, clk *clock, reduce bool, build func(c *ui.Context)) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Now: clk.now})
-		build(c)
-	}, w, h)
-	if reduce {
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	}
-	return tt
-}
-
-func find(t *testing.T, tt *ui.Tester, label string) ui.Rect {
+// open is a test window that fails on MyGo's reports.
+func open(t *testing.T, w, h float32, build func()) *uitest.Window {
 	t.Helper()
-	r, ok := tt.Find(label)
-	if !ok {
-		t.Fatalf("no %q in %q", label, tt.Texts())
-	}
-	return r
+	return uitest.Open(t, w, h, uitest.Options{}, build)
 }
 
-func click(t *testing.T, tt *ui.Tester, label string) {
-	t.Helper()
-	if err := tt.Click(label); err != nil {
-		t.Fatal(err)
+// opts gives each name itself as ID.
+func opts(names ...string) []input.Option {
+	out := make([]input.Option, len(names))
+	for i, n := range names {
+		out[i] = input.Option{ID: n, Label: n}
 	}
-}
-
-func shows(tt *ui.Tester, label string) bool {
-	_, ok := tt.Find(label)
-	return ok
+	return out
 }
 
 // slots are the palette slots of a box's dots.
@@ -86,25 +63,21 @@ func count(s []pixel.Slot, want pixel.Slot) int {
 
 func TestTabsChooseAndShowTheirPanel(t *testing.T) {
 	for _, side := range []bool{false, true} {
-		tab, changes := 0, 0
-		tt := view(500, 300, newClock(), false, func(c *ui.Context) {
-			names := []string{"Items", "Magic", "Status"}
-			panel := func() { pixel.Text(c, "panel "+names[tab], pixel.TextOptions{}) }
-			changed := false
+		tab, changes := ui.NewSignal("Items"), 0
+		names := opts("Items", "Magic", "Status")
+		tt := open(t, 500, 300, func() {
+			panel := func() { pixel.Text(func() string { return "panel " + tab.Get() }, pixel.TextOptions{}) }
 			if side {
-				changed = navigation.VerticalTabs(c, "Menu", names, &tab, navigation.VerticalTabsOptions{}, panel).Changed
+				navigation.VerticalTabs("Menu", names, tab, panel).OnChange(func() { changes++ })
 			} else {
-				changed = navigation.Tabs(c, "Menu", names, &tab, navigation.TabsOptions{}, panel).Changed
-			}
-			if changed {
-				changes++
+				navigation.Tabs("Menu", names, tab, panel).OnChange(func() { changes++ })
 			}
 		})
-		click(t, tt, "Magic")
-		find(t, tt, "panel Magic")
+		tt.Click("Magic")
+		tt.Find("panel Magic")
 		// The panel's edge breaks open under the chosen tab only.
 		edge := func(l string) pixel.Slot {
-			r := find(t, tt, l)
+			r := tt.Find(l)
 			if side {
 				return slots(t, tt.Image(), ui.Rect{X: r.X + r.W, Y: r.Y + r.H/2, W: 2, H: 2})[0]
 			}
@@ -114,104 +87,99 @@ func TestTabsChooseAndShowTheirPanel(t *testing.T) {
 			t.Fatalf("side %v: the chosen tab does not join the panel", side)
 		}
 		tt.Key(0, ui.KeyRight)
-		if tab != 2 || changes != 2 || !shows(tt, "panel Status") {
-			t.Fatalf("side %v: click and Right gave tab %d after %d changes", side, tab, changes)
+		if tab.Peek() != "Status" || changes != 2 || !tt.Shows("panel Status") {
+			t.Fatalf("side %v: click and Right gave tab %s after %d changes", side, tab.Peek(), changes)
 		}
 	}
 }
 
 func TestSidebarChoosesAcrossSections(t *testing.T) {
-	sel := 0
-	tt := view(400, 300, newClock(), false, func(c *ui.Context) {
-		navigation.Sidebar(c, "Places", []navigation.SidebarSection{
-			{Title: "WORLD", Items: []navigation.SidebarItem{{Icon: icon.Home, Label: "Town"}, {Icon: icon.Map, Label: "Field"}}},
-			{Title: "MAIL", Items: []navigation.SidebarItem{{Icon: icon.Mail, Label: "Inbox", Badge: "3"}}},
-		}, &sel, navigation.SidebarOptions{})
+	sel := ui.NewSignal("town")
+	tt := open(t, 400, 300, func() {
+		navigation.Sidebar("Places", []navigation.SidebarSection{
+			{ID: "world", Title: "WORLD", Items: []navigation.SidebarItem{{ID: "town", Icon: icon.Home, Label: "Town"}, {ID: "field", Icon: icon.Map, Label: "Field"}}},
+			{ID: "mail", Title: "MAIL", Items: []navigation.SidebarItem{{ID: "inbox", Icon: icon.Mail, Label: "Inbox", Badge: "3"}}},
+		}, sel, navigation.SidebarOptions{})
 	})
-	click(t, tt, "Field")
+	tt.Click("Field")
 	tt.Key(0, ui.KeyDown)
-	if sel != 2 {
-		t.Fatalf("click and Down chose %d, want the next section's item", sel)
+	if sel.Peek() != "inbox" {
+		t.Fatalf("click and Down chose %s, want the next section's item", sel.Peek())
 	}
-	if count(slots(t, tt.Image(), find(t, tt, "Inbox")), pixel.Bad) == 0 {
+	if count(slots(t, tt.Image(), tt.Find("Inbox")), pixel.Bad) == 0 {
 		t.Fatal("the badge does not show")
 	}
 }
 
 func TestBreadcrumbsLinkAllButTheLast(t *testing.T) {
-	clicked := -2
-	tt := view(400, 100, newClock(), false, func(c *ui.Context) {
-		if r := navigation.Breadcrumbs(c, "Path", []string{"World", "Cave", "B2"}, navigation.BreadcrumbsOptions{}); r.Clicked >= 0 {
-			clicked = r.Clicked
-		}
+	clicked := ""
+	tt := open(t, 400, 100, func() {
+		navigation.Breadcrumbs("Path", opts("World", "Cave", "B2"), navigation.BreadcrumbsOptions{OnClick: func(id string) { clicked = id }})
 	})
-	click(t, tt, "B2")
+	tt.Click("B2")
 	n := 0
 	for _, s := range tt.Texts() {
 		if s == "B2" {
 			n++
 		}
 	}
-	if clicked != -2 || n != 1 {
+	if clicked != "" || n != 1 {
 		t.Fatalf("the last part linked, or shows %d times", n)
 	}
-	click(t, tt, "Cave")
-	if clicked != 1 {
-		t.Fatalf("Cave reported %d", clicked)
+	tt.Click("Cave")
+	if clicked != "Cave" {
+		t.Fatalf("Cave reported %q", clicked)
 	}
 }
 
 func TestPaginationAndDots(t *testing.T) {
-	page, dot := 5, 1
-	tt := view(600, 200, newClock(), false, func(c *ui.Context) {
-		navigation.Pagination(c, "Pages", &page, 9, navigation.PaginationOptions{})
-		navigation.PageDots(c, "Slides", &dot, 4, navigation.PageDotsOptions{})
+	page, dot := ui.NewSignal(5), ui.NewSignal(1)
+	tt := open(t, 600, 200, func() {
+		navigation.Pagination("Pages", page, 9)
+		navigation.PageDots("Slides", dot, 4)
 	})
 	for _, l := range []string{"1", "4", "5", "6", "9"} {
-		find(t, tt, l)
+		tt.Find(l)
 	}
-	if shows(tt, "3") || shows(tt, "7") {
+	if tt.Shows("3") || tt.Shows("7") {
 		t.Fatal("pages far from the current one show")
 	}
-	click(t, tt, "6")
+	tt.Click("6")
 	tt.Key(0, ui.KeySpace)
-	if page != 6 || !tt.Focused("6") {
-		t.Fatalf("the focus left the clicked page: page %d", page)
+	if page.Peek() != 6 || !tt.Focused("6") {
+		t.Fatalf("the focus left the clicked page: page %d", page.Peek())
 	}
-	click(t, tt, "NEXT")
-	if page != 7 {
-		t.Fatalf("6 then NEXT gave %d", page)
+	tt.Click("NEXT")
+	if page.Peek() != 7 {
+		t.Fatalf("6 then NEXT gave %d", page.Peek())
 	}
-	page = 1
-	tt.Frame()
-	click(t, tt, "PREVIOUS")
-	if page != 1 {
+	uitest.Set(tt, page, 1)
+	tt.Click("PREVIOUS")
+	if page.Peek() != 1 {
 		t.Fatal("PREVIOUS moved past page 1")
 	}
 	// The click lands on the third of four dots.
-	click(t, tt, "Slides")
+	tt.Click("Slides")
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyEnter)
-	if dot != 4 {
-		t.Fatalf("a click and Right gave dot %d", dot)
+	if dot.Peek() != 4 {
+		t.Fatalf("a click and Right gave dot %d", dot.Peek())
 	}
-	r := find(t, tt, "Slides")
-	tt.ClickAt(r.X+4, r.Y+r.H/2)
-	if dot != 1 {
-		t.Fatalf("a click on the first dot gave %d", dot)
+	r := tt.Find("Slides")
+	tt.ClickAt(ui.Point{X: r.X + 4, Y: r.Y + r.H/2})
+	if dot.Peek() != 1 {
+		t.Fatalf("a click on the first dot gave %d", dot.Peek())
 	}
 }
 
 func TestStepsWaveUnlessReduced(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
-		clk := newClock()
-		tt := view(400, 100, clk, reduce, func(c *ui.Context) {
-			navigation.Steps(c, []string{"Gate", "Cave", "Peak"}, 1, navigation.StepsOptions{})
+		tt := uitest.Open(t, 400, 100, uitest.Options{Reduce: reduce}, func() {
+			navigation.Steps([]string{"Gate", "Cave", "Peak"}, pixel.Fixed(1), navigation.StepsOptions{})
 		})
-		r := find(t, tt, "Gate, Cave, Peak")
+		r := tt.Find("Gate, Cave, Peak")
 		before := slots(t, tt.Image(), r)
-		clk.t = clk.t.Add(300 * time.Millisecond)
-		tt.Frame()
+		tt.Advance(300 * time.Millisecond)
 		if waved := !slices.Equal(before, slots(t, tt.Image(), r)); waved == reduce {
 			t.Errorf("reduce %v: the flag waved %v", reduce, waved)
 		}
@@ -219,15 +187,15 @@ func TestStepsWaveUnlessReduced(t *testing.T) {
 }
 
 func TestToolbarIsOneTabStop(t *testing.T) {
-	tt := view(400, 100, newClock(), false, func(c *ui.Context) {
-		input.Button(c, "before", input.ButtonOptions{})
-		navigation.Toolbar(c, "Tools", navigation.ToolbarOptions{}, func() {
-			input.IconButton(c, icon.Edit, "Pen", input.IconButtonOptions{})
-			input.IconButton(c, icon.Trash, "Erase", input.IconButtonOptions{})
+	tt := open(t, 400, 100, func() {
+		input.Button("before", func() {}, input.ButtonOptions{})
+		navigation.Toolbar("Tools", navigation.ToolbarOptions{}, func() {
+			input.IconButton(pixel.Fixed(icon.Edit), "Pen", func() {}, input.IconButtonOptions{})
+			input.IconButton(pixel.Fixed(icon.Trash), "Erase", func() {}, input.IconButtonOptions{})
 		})
-		input.Button(c, "after", input.ButtonOptions{})
+		input.Button("after", func() {}, input.ButtonOptions{})
 	})
-	click(t, tt, "before")
+	tt.Click("before")
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
 	if !tt.Focused("Erase") {
@@ -242,33 +210,34 @@ func TestToolbarIsOneTabStop(t *testing.T) {
 func TestBackForwardWalksHistory(t *testing.T) {
 	r := ui.NewRouter("/a")
 	r.Push("/b")
-	tt := view(300, 100, newClock(), false, func(c *ui.Context) {
-		navigation.BackForward(c, r, navigation.BackForwardOptions{})
+	moved := 0
+	tt := open(t, 300, 100, func() {
+		navigation.BackForward(r, navigation.BackForwardOptions{OnMove: func() { moved++ }})
 	})
-	click(t, tt, "FORWARD")
-	click(t, tt, "BACK")
-	if r.Path() != "/a" {
-		t.Fatalf("BACK went to %q", r.Path())
+	tt.Click("FORWARD")
+	tt.Click("BACK")
+	if r.Path() != "/a" || moved != 1 {
+		t.Fatalf("BACK went to %q after %d moves", r.Path(), moved)
 	}
-	click(t, tt, "BACK")
-	click(t, tt, "FORWARD")
+	tt.Click("BACK")
+	tt.Click("FORWARD")
 	if r.Path() != "/b" {
 		t.Fatalf("FORWARD went to %q", r.Path())
 	}
 }
 
 func TestTableOfContentsMarksTheCurrent(t *testing.T) {
-	cur := 0
-	tt := view(400, 200, newClock(), false, func(c *ui.Context) {
-		navigation.TableOfContents(c, "Manual", []navigation.TocItem{{Title: "Controls"}, {Title: "Jumping", Level: 1}, {Title: "Bosses"}}, &cur, navigation.TableOfContentsOptions{})
+	cur := ui.NewSignal("controls")
+	tt := open(t, 400, 200, func() {
+		navigation.TableOfContents("Manual", []navigation.TocItem{{ID: "controls", Title: "Controls"}, {ID: "jumping", Title: "Jumping", Level: 1}, {ID: "bosses", Title: "Bosses"}}, cur, navigation.TableOfContentsOptions{})
 	})
-	click(t, tt, "Jumping")
+	tt.Click("Jumping")
 	tt.Key(0, ui.KeyDown)
-	if cur != 2 {
-		t.Fatalf("click and Down gave %d", cur)
+	if cur.Peek() != "bosses" {
+		t.Fatalf("click and Down gave %s", cur.Peek())
 	}
 	// The marker sits left of the title's indent.
-	b := find(t, tt, "Bosses")
+	b := tt.Find("Bosses")
 	if count(slots(t, tt.Image(), ui.Rect{X: b.X, Y: b.Y, W: 12, H: b.H}), pixel.Accent) == 0 {
 		t.Fatal("no ▶ at the current section")
 	}

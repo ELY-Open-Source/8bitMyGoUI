@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -12,6 +13,8 @@ import (
 
 // File is an entry in a folder.
 type File struct {
+	// ID is unique in its list; it keys the file.
+	ID   string
 	Name string
 	Kind Kind
 	// Size is in bytes.
@@ -35,13 +38,6 @@ func size(n int64) string {
 	return fmt.Sprintf("%.0f %cB", v, "KMGTP"[i])
 }
 
-// pick panics unless *i is -1 or points into n.
-func pick(name string, i *int, n int) {
-	if *i < -1 || *i >= n {
-		panic(fmt.Sprintf("files: %s choice %d of %d", name, *i, n))
-	}
-}
-
 // check panics on a nameless file, bad kind or size.
 func check(name string, f File) {
 	look(f.Kind)
@@ -50,11 +46,56 @@ func check(name string, f File) {
 	}
 }
 
+// need panics on a nil a component requires.
+func need(name, label, what string, v any) {
+	if pixel.IsNil(v) {
+		panic(fmt.Sprintf("files: %s %q requires non-nil %s", name, label, what))
+	}
+}
+
+// reader reads items of any list value, following them.
+func reader[T any, V ui.ListValue[T]](items V) func() []T {
+	switch x := any(items).(type) {
+	case []T:
+		return func() []T { return x }
+	case func() []T:
+		return x
+	}
+	return any(items).(interface{ Get() []T }).Get
+}
+
+// checked is items that passed check, again as they change.
+func checked[T any](read func() []T, check func([]T)) *ui.Memo[[]T] {
+	m := ui.NewMemoFunc(func() []T {
+		list := read()
+		check(list)
+		return list
+	}, nil)
+	ui.Effect(func() { m.Get() })
+	m.Peek()
+	return m
+}
+
+// byID follows one item, keeping it as it leaves.
+func byID[T comparable](list *ui.Memo[[]T], key func(T) string, id string) *ui.Memo[T] {
+	var last T
+	return ui.NewMemo(func() T {
+		for _, it := range list.Get() {
+			if key(it) == id {
+				last = it
+			}
+		}
+		return last
+	})
+}
+
 // row sets a file's icon, name and a note.
-func row(c *ui.Context, k pixel.Kit, f File, note func()) {
-	ui.Row(c).FillWidth().Gap(k.D(4)).AlignItems(ui.Center).Children(func() {
-		FileIcon(c, f.Kind, FileIconOptions{})
-		pixel.Text(c, f.Name, pixel.TextOptions{Wrap: true, MaxLines: 1}).Grow(1)
+func row(k pixel.Kit, f File, note func()) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(k.D(4)), s.Align(s.Center)).Children(func() {
+		FileIcon(f.Kind, FileIconOptions{})
+		pixel.Text(f.Name, pixel.TextOptions{Wrap: true, MaxLines: 1}).Style(s.Grow(1))
 		note()
 	})
 }
+
+func fileID(f File) string { return f.ID }

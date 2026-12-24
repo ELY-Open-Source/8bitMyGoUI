@@ -8,109 +8,98 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/navigation"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-var navItems = []navigation.NavItem{{Icon: icon.Home, Label: "Home"}, {Icon: icon.Map, Label: "Map"}, {Icon: icon.Settings, Label: "Options"}}
+var navItems = []navigation.NavItem{{ID: "home", Icon: icon.Home, Label: "Home"}, {ID: "map", Icon: icon.Map, Label: "Map"}, {ID: "options", Icon: icon.Settings, Label: "Options"}}
 
 func TestNavRailNamesTheHoveredItem(t *testing.T) {
-	sel := 0
-	tt := view(400, 200, newClock(), false, func(c *ui.Context) {
-		navigation.NavRail(c, "Rail", navItems, &sel, navigation.NavRailOptions{})
-	})
-	m := find(t, tt, "Map")
+	sel := ui.NewSignal("home")
+	tt := open(t, 400, 200, func() { navigation.NavRail("Rail", navItems, sel) })
+	m := tt.Find("Map")
 	label := ui.Rect{X: m.X + m.W + 8, Y: m.Y, W: 60, H: m.H}
 	before := slots(t, tt.Image(), label)
-	tt.Move(m.X+m.W/2, m.Y+m.H/2)
+	tt.MoveTo(ui.Point{X: m.X + m.W/2, Y: m.Y + m.H/2})
 	if slices.Equal(before, slots(t, tt.Image(), label)) {
 		t.Fatal("hovering showed no name")
 	}
-	click(t, tt, "Map")
+	tt.Click("Map")
 	tt.Key(0, ui.KeyDown)
-	if sel != 2 {
-		t.Fatalf("click and Down gave %d", sel)
+	if sel.Peek() != "options" {
+		t.Fatalf("click and Down gave %s", sel.Peek())
 	}
 }
 
 func TestBottomNavChooses(t *testing.T) {
-	sel, changes := 0, 0
-	tt := view(400, 200, newClock(), false, func(c *ui.Context) {
-		if navigation.BottomNav(c, "Bottom", navItems, &sel, navigation.BottomNavOptions{}).Changed {
-			changes++
-		}
+	sel, changes := ui.NewSignal("home"), 0
+	tt := open(t, 400, 200, func() {
+		navigation.BottomNav("Bottom", navItems, sel).OnChange(func() { changes++ })
 	})
-	click(t, tt, "Options")
+	tt.Click("Options")
 	tt.Key(0, ui.KeyLeft)
-	if sel != 1 || changes != 2 {
-		t.Fatalf("click and Left gave %d after %d changes", sel, changes)
+	if sel.Peek() != "map" || changes != 2 {
+		t.Fatalf("click and Left gave %s after %d changes", sel.Peek(), changes)
 	}
 }
 
 func TestLevelSelectMovesAndEnters(t *testing.T) {
-	sel, chosen := 0, 0
-	stages := []navigation.Stage{{Name: "1-1", Cleared: true, Stars: 3}, {Name: "1-2", Cleared: true, Stars: 1}, {Name: "1-3"}, {Name: "1-4", Locked: true}}
-	tt := view(400, 200, newClock(), false, func(c *ui.Context) {
-		if navigation.LevelSelect(c, "Stages", stages, &sel, navigation.LevelSelectOptions{Columns: 2}).Chosen {
-			chosen++
-		}
+	sel, chosen := ui.NewSignal("1-1"), 0
+	stages := []navigation.Stage{{ID: "1-1", Name: "1-1", Cleared: true, Stars: 3}, {ID: "1-2", Name: "1-2", Cleared: true, Stars: 1}, {ID: "1-3", Name: "1-3"}, {ID: "1-4", Name: "1-4", Locked: true}}
+	tt := open(t, 400, 200, func() {
+		navigation.LevelSelect("Stages", stages, sel, navigation.LevelSelectOptions{Columns: 2, OnChoose: func(string) { chosen++ }})
 	})
-	click(t, tt, "Stages")
+	tt.Click("Stages")
 	tt.Key(0, ui.KeyHome)
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyEnter)
-	if sel != 3 || chosen != 0 {
-		t.Fatalf("moved to %d; a locked stage was chosen %d times", sel, chosen)
+	if sel.Peek() != "1-4" || chosen != 0 {
+		t.Fatalf("moved to %s; a locked stage was chosen %d times", sel.Peek(), chosen)
 	}
 	tt.Key(0, ui.KeyLeft)
 	tt.Key(0, ui.KeyEnter)
-	if sel != 2 || chosen != 1 {
-		t.Fatalf("Enter on an open stage: %d, chosen %d", sel, chosen)
+	if sel.Peek() != "1-3" || chosen != 1 {
+		t.Fatalf("Enter on an open stage: %s, chosen %d", sel.Peek(), chosen)
 	}
-	if count(slots(t, tt.Image(), find(t, tt, "Stages")), pixel.Warn) == 0 {
+	if count(slots(t, tt.Image(), tt.Find("Stages")), pixel.Warn) == 0 {
 		t.Fatal("cleared stages show no stars")
 	}
 }
 
 func TestWorldMapWalksAndEnters(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
-		clk := newClock()
-		at, entered := 0, 0
-		nodes := []navigation.MapNode{{Name: "Home", X: 30, Y: 70}, {Name: "Woods", X: 110, Y: 70}, {Name: "Cave", X: 110, Y: 20, Locked: true}}
-		tt := view(600, 400, clk, reduce, func(c *ui.Context) {
-			if navigation.WorldMap(c, "World", nodes, [][2]int{{0, 1}, {1, 2}}, &at, navigation.WorldMapOptions{}).Entered {
-				entered++
-			}
+		at, entered := ui.NewSignal("home"), 0
+		nodes := []navigation.MapNode{{ID: "home", Name: "Home", X: 30, Y: 70}, {ID: "woods", Name: "Woods", X: 110, Y: 70}, {ID: "cave", Name: "Cave", X: 110, Y: 20, Locked: true}}
+		tt := uitest.Open(t, 600, 400, uitest.Options{Reduce: reduce}, func() {
+			navigation.WorldMap("World", nodes, [][2]string{{"home", "woods"}, {"woods", "cave"}}, at, navigation.WorldMapOptions{OnEnter: func(string) { entered++ }})
 		})
-		click(t, tt, "World")
+		tt.Click("World")
 		tt.Key(0, ui.KeyRight)
-		mid := slots(t, tt.Image(), find(t, tt, "World"))
-		clk.t = clk.t.Add(time.Second)
-		tt.Frame()
-		walked := !slices.Equal(mid, slots(t, tt.Image(), find(t, tt, "World")))
+		mid := slots(t, tt.Image(), tt.Find("World"))
+		tt.Advance(time.Second)
+		walked := !slices.Equal(mid, slots(t, tt.Image(), tt.Find("World")))
 		tt.Key(0, ui.KeyUp)
 		tt.Key(0, ui.KeyEnter)
-		if at != 1 || entered != 1 || walked == reduce {
-			t.Fatalf("reduce %v: at %d, entered %d, walked %v", reduce, at, entered, walked)
+		if at.Peek() != "woods" || entered != 1 || walked == reduce {
+			t.Fatalf("reduce %v: at %s, entered %d, walked %v", reduce, at.Peek(), entered, walked)
 		}
 	}
 }
 
 func TestDocumentTabsClose(t *testing.T) {
-	sel, closed := 0, -1
-	tt := view(500, 100, newClock(), false, func(c *ui.Context) {
-		if r := navigation.DocumentTabs(c, "Files", []string{"map.txt", "save.dat"}, &sel, navigation.DocumentTabsOptions{}); r.Closed >= 0 {
-			closed = r.Closed
-		}
+	sel, closed := ui.NewSignal("map.txt"), ""
+	tt := open(t, 500, 100, func() {
+		navigation.DocumentTabs("Files", opts("map.txt", "save.dat"), sel, navigation.DocumentTabsOptions{OnClose: func(id string) { closed = id }})
 	})
-	click(t, tt, "CLOSE save.dat")
-	if closed != 1 || sel != 0 {
-		t.Fatalf("× closed %d and chose %d", closed, sel)
+	tt.Click("CLOSE save.dat")
+	if closed != "save.dat" || sel.Peek() != "map.txt" {
+		t.Fatalf("× closed %q and chose %s", closed, sel.Peek())
 	}
-	click(t, tt, "map.txt")
+	tt.Click("map.txt")
 	tt.Key(0, ui.KeyDelete)
-	if closed != 0 {
-		t.Fatalf("Delete closed %d", closed)
+	if closed != "map.txt" {
+		t.Fatalf("Delete closed %q", closed)
 	}
 }

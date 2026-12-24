@@ -29,10 +29,10 @@ var glass = []string{
 }
 
 // Hourglass drains in steps, then flips.
-func Hourglass(c *ui.Context, text string, o HourglassOptions) ui.Element {
-	k := pixel.K(c)
-	return ui.Box(c).Role(ui.RoleProgress).Label(text).Size(k.D(14), k.D(14)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+func Hourglass(text string, o HourglassOptions) ui.Element {
+	k := pixel.K()
+	el := ui.Box().Role(ui.RoleProgress).Label(text).Style(size(k, 14, 14))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
 		f := g.Busy(4) % 8
 		// Frame 6 lies on its side, mid-flip; 7 rests.
 		side := f == 6
@@ -63,5 +63,6 @@ func Hourglass(c *ui.Context, text string, o HourglassOptions) ui.Element {
 				dot(5, y, pixel.Warn)
 			}
 		}
-	})
+	}, nil)
+	return el
 }

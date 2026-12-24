@@ -3,6 +3,7 @@ package files
 import (
 	"image"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/display"
@@ -21,43 +22,46 @@ type FilePreviewOptions struct {
 	W, H int
 }
 
-type previewKey struct{}
-
 // FilePreview shows a picture, else text, in a sunken pane.
-func FilePreview(c *ui.Context, name string, pv Preview, o FilePreviewOptions) ui.Element {
-	k := pixel.K(c)
+func FilePreview(name string, pv func() Preview, o FilePreviewOptions) ui.Element {
+	need("FilePreview", name, "preview", pv)
+	k := pixel.K()
 	w, h := pixel.Or("FilePreview W", o.W, 160), pixel.Or("FilePreview H", o.H, 120)
-	return ui.Column(c).Gap(k.D(2)).AlignItems(ui.Start).Role(ui.RoleGroup).Label(name).Children(func() {
+	scroll := ui.NewScrollState()
+	col := ui.Column().Style(s.Gap(k.D(2)), s.Align(s.Start)).Role(ui.RoleGroup).Label(name)
+	col.Children(func() {
 		// The group says the name; the title only shows it.
-		ui.Box(c).Size(k.D(pixel.Measure(name)), k.D(pixel.LineHeight)).Draw(func(p *ui.Painter, r ui.Rect) {
-			k.Canvas(p, r).Text(0, 0, name, pixel.Faint, 1)
-		})
-		layout.Panel(c, layout.PanelOptions{Style: pixel.Sunken, Fill: pixel.Well, Padding: 2}, func() {
-			pane := ui.Column(c).Size(k.D(w), k.D(h)).AlignItems(ui.Center).Justify(ui.Center)
+		title := ui.Box().Style(s.Width(k.D(pixel.Measure(name))), s.Height(k.D(pixel.LineHeight)))
+		pixel.Paint(k, title, func(g pixel.Canvas) { g.Text(0, 0, name, pixel.Faint, 1) }, nil)
+		layout.Panel(layout.PanelOptions{Style: pixel.Sunken, Fill: pixel.Well, Padding: 2}, func() {
+			pane := ui.Column().Style(s.Width(k.D(w)), s.Height(k.D(h)), s.Align(s.Center), s.Justify(s.Center))
 			pane.Children(func() {
-				switch {
-				case pv.Picture != nil:
-					pw, ph := fit(pv.Picture.Bounds(), w, h)
-					display.Picture(c, pv.Picture, display.PictureOptions{W: pw, H: ph, Label: k.Msg("preview")})
-				case pv.Text != "":
-					s := ui.Local(pane, previewKey{}, func() ui.ScrollState { return ui.ScrollState{} })
-					layout.ScrollArea(c, s, layout.ScrollAreaOptions{Label: k.Msg("preview")}, func() {
-						pixel.Text(c, pv.Text, pixel.TextOptions{Wrap: true})
-					}).Element.Size(k.D(w), k.D(h))
-				default:
-					pixel.Text(c, k.Msg("no_preview"), pixel.TextOptions{Slot: pixel.Faint})
-				}
+				pixel.Dynamic(func() {
+					v := pv()
+					switch {
+					case v.Picture != nil:
+						pw, ph := fit(v.Picture.Bounds(), w, h)
+						display.Picture(func() image.Image { return v.Picture }, display.PictureOptions{W: pw, H: ph, Label: k.Msg("preview")})
+					case v.Text != "":
+						layout.ScrollArea(scroll, layout.ScrollAreaOptions{Label: k.Msg("preview")}, func() {
+							pixel.Text(v.Text, pixel.TextOptions{Wrap: true})
+						}).Style(s.Width(k.D(w)), s.Height(k.D(h)))
+					default:
+						pixel.Text(k.Msg("no_preview"), pixel.TextOptions{Slot: pixel.Faint})
+					}
+				})
 			})
 		})
 	})
+	return col
 }
 
 // fit scales b into w×h: whole steps up, any down.
 func fit(b image.Rectangle, w, h int) (int, int) {
 	bw, bh := max(1, b.Dx()), max(1, b.Dy())
-	s := min(float64(w)/float64(bw), float64(h)/float64(bh))
-	if s >= 1 {
-		s = float64(int(s))
+	sc := min(float64(w)/float64(bw), float64(h)/float64(bh))
+	if sc >= 1 {
+		sc = float64(int(sc))
 	}
-	return max(1, int(float64(bw)*s)), max(1, int(float64(bh)*s))
+	return max(1, int(float64(bw)*sc)), max(1, int(float64(bh)*sc))
 }

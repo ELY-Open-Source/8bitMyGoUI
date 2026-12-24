@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/data"
@@ -15,6 +16,8 @@ import (
 
 // Entry is a file packed in an archive.
 type Entry struct {
+	// ID is unique in the archive; it keys the row.
+	ID   string
 	Path string
 	// Size and Packed are bytes before and after packing.
 	Size, Packed int64
@@ -22,67 +25,79 @@ type Entry struct {
 
 type ArchiveViewerOptions struct {
 	// Height is the rows' in dots; zero means 120.
-	Height   int
-	Disabled bool
-}
-
-type ArchiveViewerResult struct {
-	Element ui.Element
-	// Sorted reports a header click this frame.
-	Changed, Sorted bool
-}
-
-type archiveKey struct{}
-
-// archiveView is the sort and the row chosen in it.
-type archiveView struct {
-	sort data.Sort
-	row  int
+	Height int
+	// OnSort hears a header click.
+	OnSort func()
 }
 
 // ArchiveViewer lists entries and sizes; headers sort them.
-func ArchiveViewer(c *ui.Context, text string, entries []Entry, selected *int, o ArchiveViewerOptions) ArchiveViewerResult {
-	k := pixel.K(c)
-	pick("ArchiveViewer", selected, len(entries))
-	var total, packed int64
-	for _, e := range entries {
-		// Checked against what is left, so sums cannot overflow.
-		if e.Path == "" || e.Size < 0 || e.Packed < 0 || e.Size > math.MaxInt64-total || e.Packed > math.MaxInt64-packed {
-			panic(fmt.Sprintf("files: ArchiveViewer entry %q of %d, %d bytes", e.Path, e.Size, e.Packed))
+func ArchiveViewer[V ui.ListValue[Entry]](text string, entries V, selected *ui.Signal[string], o ArchiveViewerOptions) ui.Element {
+	need("ArchiveViewer", text, "entries", entries)
+	need("ArchiveViewer", text, "selected signal", selected)
+	k := pixel.K()
+	list := checked(reader[Entry](entries), func(all []Entry) {
+		var total, packed int64
+		for _, e := range all {
+			// Checked against what is left, so sums cannot overflow.
+			if e.Path == "" || e.Size < 0 || e.Packed < 0 || e.Size > math.MaxInt64-total || e.Packed > math.MaxInt64-packed {
+				panic(fmt.Sprintf("files: ArchiveViewer entry %q of %d, %d bytes", e.Path, e.Size, e.Packed))
+			}
+			total, packed = total+e.Size, packed+e.Packed
 		}
-		total, packed = total+e.Size, packed+e.Packed
-	}
-	col := ui.Column(c).Gap(k.D(3))
-	st := ui.Local(col, archiveKey{}, func() archiveView { return archiveView{} })
-	// The view sorts; the caller's index stays on its entry.
-	order := make([]int, len(entries))
-	for i := range order {
-		order[i] = i
-	}
-	slices.SortStableFunc(order, func(a, b int) int {
-		ea, eb := entries[a], entries[b]
-		n := [3]int{cmp.Compare(ea.Path, eb.Path), cmp.Compare(ea.Size, eb.Size), cmp.Compare(ea.Packed, eb.Packed)}[st.sort.Column]
-		if st.sort.Desc {
-			return -n
-		}
-		return n
 	})
-	st.row = slices.Index(order, *selected)
-	var res ArchiveViewerResult
-	cols := []data.Column{{Title: k.Msg("name"), Width: 112}, {Title: k.Msg("size"), Width: 56}, {Title: k.Msg("packed"), Width: 64}}
-	res.Element = col.Children(func() {
-		t := data.Table(c, text, cols, len(entries), &st.sort, &st.row, data.TableOptions{Height: o.Height, Disabled: o.Disabled}, func(r, col int) string {
-			e := entries[order[r]]
-			return [3]string{e.Path, size(e.Size), size(e.Packed)}[col]
+	sort := ui.NewSignal(data.Sort{Column: "name"})
+	// The view sorts; the caller's choice stays on its entry.
+	sorted := ui.NewMemoFunc(func() []Entry {
+		out, by := slices.Clone(list.Get()), sort.Get()
+		slices.SortStableFunc(out, func(a, b Entry) int {
+			var n int
+			switch by.Column {
+			case "name":
+				n = cmp.Compare(a.Path, b.Path)
+			case "size":
+				n = cmp.Compare(a.Size, b.Size)
+			case "packed":
+				n = cmp.Compare(a.Packed, b.Packed)
+			}
+			if by.Desc {
+				return -n
+			}
+			return n
 		})
-		if t.Changed && st.row >= 0 {
-			*selected, res.Changed = order[st.row], true
-		}
-		res.Sorted = t.Sorted
-		pixel.Text(c, fmt.Sprintf(k.Msg("archive_total"), len(entries), size(total), size(packed)), pixel.TextOptions{Slot: pixel.Faint})
-	})
-	if res.Changed {
-		slog.Debug("8bit: archive viewer", "label", text, "entry", *selected)
+		return out
+	}, nil)
+	cols := []data.Column{
+		{ID: "name", Title: k.Msg("name"), Width: 112},
+		{ID: "size", Title: k.Msg("size"), Width: 56},
+		{ID: "packed", Title: k.Msg("packed"), Width: 64},
 	}
-	return res
+	col := ui.Column().Style(s.Gap(k.D(3)))
+	col.Children(func() {
+		opts := data.TableOptions[Entry]{Height: o.Height, OnSort: func(data.Sort) {
+			if o.OnSort != nil {
+				o.OnSort()
+			}
+		}}
+		t := data.Table(text, cols, sorted, func(e Entry) string { return e.ID }, sort, selected, opts, func(e Entry, column string) string {
+			switch column {
+			case "name":
+				return e.Path
+			case "size":
+				return size(e.Size)
+			}
+			return size(e.Packed)
+		})
+		t.OnChange(func() {
+			slog.Debug("8bit: archive viewer", "label", text, "entry", selected.Peek())
+			col.SetChanged()
+		})
+		pixel.Text(func() string {
+			var total, packed int64
+			for _, e := range list.Get() {
+				total, packed = total+e.Size, packed+e.Packed
+			}
+			return fmt.Sprintf(k.Msg("archive_total"), len(list.Get()), size(total), size(packed))
+		}, pixel.TextOptions{Slot: pixel.Faint})
+	})
+	return col
 }

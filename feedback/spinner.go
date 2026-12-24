@@ -15,15 +15,15 @@ type SpinnerOptions struct {
 var ring = [8][2]int{{5, 1}, {8, 2}, {9, 5}, {8, 8}, {5, 9}, {2, 8}, {1, 5}, {2, 2}}
 
 // Spinner turns through eight frames, even under Reduce Motion.
-func Spinner(c *ui.Context, text string, o SpinnerOptions) ui.Element {
-	k := pixel.K(c)
+func Spinner(text string, o SpinnerOptions) ui.Element {
+	k := pixel.K()
 	s := pixel.Or("Spinner Scale", o.Scale, 1)
 	if s > 4 {
 		panic("feedback: Spinner Scale past 4")
 	}
-	return ui.Box(c).Role(ui.RoleProgress).Label(text).Size(k.D(12*s), k.D(12*s)).Draw(func(p *ui.Painter, r ui.Rect) {
-		beads(k.Canvas(p, r), 0, 0, s)
-	})
+	el := ui.Box().Role(ui.RoleProgress).Label(text).Style(size(k, 12*s, 12*s))
+	pixel.Paint(k, el, func(g pixel.Canvas) { beads(g, 0, 0, s) }, nil)
+	return el
 }
 
 // beads draws the spinner ring at x, y, scaled s.

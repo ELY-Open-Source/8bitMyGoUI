@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/display"
@@ -40,37 +41,42 @@ func (k Kind) look() (pixel.Slot, *pixel.Sprite) {
 
 type AlertOptions struct {
 	Kind Kind
-	// Closable adds a × that reports Closed.
+	// Closable adds a × that calls OnClose.
 	Closable bool
-	Disabled bool
+	OnClose  func()
 }
 
-type AlertResult struct {
-	Element ui.Element
-	Closed  bool
+// closeButton is the × of a message.
+func closeButton(k pixel.Kit, onClick func()) {
+	input.IconButton(pixel.Fixed(icon.Close), k.Msg("close"), onClick, input.IconButtonOptions{Variant: pixel.Fixed(input.Ghost), Size: input.Small})
 }
 
 // Alert is a framed callout: icon, title and text.
-func Alert(c *ui.Context, title, message string, o AlertOptions) AlertResult {
-	k := pixel.K(c)
+func Alert[T, M ui.StringValue](title T, message M, o AlertOptions) ui.Element {
+	need("Alert", "title", title)
+	head := pixel.Str(title)
+	need(who("Alert", head.Peek()), "message", message)
+	body := pixel.Str(message)
 	slot, sp := o.Kind.look()
-	res := AlertResult{}
-	res.Element = ui.Row(c).Gap(k.D(6)).Padding(k.D(6), k.D(8), k.D(6), k.D(10)).AlignItems(ui.Start).Role(ui.RoleStatus).Label(title).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	k := pixel.K()
+	el := ui.Row().Role(ui.RoleStatus).Label(head).Style(style.Gap(k.D(6)), style.Padding(k.D(6), k.D(8), k.D(6), k.D(10)), style.Align(style.Start))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
 		g.Frame(0, 0, g.W, g.H, pixel.Window, pixel.Face)
 		g.Rect(3, 3, 3, g.H-6, slot)
-	}).Children(func() {
-		display.Icon(c, sp, display.IconOptions{Slot: slot})
-		ui.Column(c).Grow(1).Gap(k.D(2)).Children(func() {
-			pixel.Text(c, title, pixel.TextOptions{Slot: slot})
-			text.Paragraph(c, message, text.ParagraphOptions{})
+	}, nil)
+	return el.Children(func() {
+		display.Icon(sp, display.IconOptions{Slot: slot})
+		ui.Column().Style(style.Grow(1), style.Gap(k.D(2))).Children(func() {
+			pixel.Text(head, pixel.TextOptions{Slot: slot})
+			text.Paragraph(body, text.ParagraphOptions{})
 		})
 		if o.Closable {
-			res.Closed = input.IconButton(c, icon.Close, k.Msg("close"), input.IconButtonOptions{Variant: input.Ghost, Size: input.Small, Disabled: o.Disabled}).Clicked
+			closeButton(k, func() {
+				slog.Debug("8bit: alert closed", "title", head.Peek())
+				if o.OnClose != nil {
+					o.OnClose()
+				}
+			})
 		}
 	})
-	if res.Closed {
-		slog.Debug("8bit: alert closed", "title", title)
-	}
-	return res
 }

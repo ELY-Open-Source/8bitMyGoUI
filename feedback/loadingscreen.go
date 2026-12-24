@@ -16,12 +16,12 @@ type LoadingScreenOptions struct {
 }
 
 // LoadingScreen shows NOW LOADING, stepping dots and a tip.
-func LoadingScreen(c *ui.Context, o LoadingScreenOptions) ui.Element {
-	k := pixel.K(c)
+func LoadingScreen(o LoadingScreenOptions) ui.Element {
+	k := pixel.K()
 	w := pixel.Or("LoadingScreen Width", o.Width, 240)
 	title := k.Msg("loading")
-	return ui.Box(c).Role(ui.RoleStatus).Label(title).Size(k.D(w), k.D(2*pixel.LineHeight+8+2*pixel.LineHeight)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := ui.Box().Role(ui.RoleStatus).Label(title).Style(size(k, w, 2*pixel.LineHeight+8+2*pixel.LineHeight))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
 		n := g.Busy(4)
 		line := title + strings.Repeat(".", n%4)
 		x := (w - pixel.Measure(title+"...")*2) / 2
@@ -34,5 +34,6 @@ func LoadingScreen(c *ui.Context, o LoadingScreenOptions) ui.Element {
 		for i, l := range pixel.Wrap(tip, w, 2) {
 			g.Text((w-pixel.Measure(l))/2, 2*pixel.LineHeight+8+i*pixel.LineHeight, l, pixel.Faint, 1)
 		}
-	})
+	}, nil)
+	return el
 }

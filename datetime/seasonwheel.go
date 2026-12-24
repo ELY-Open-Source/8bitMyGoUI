@@ -4,20 +4,12 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
-
-type SeasonWheelOptions struct {
-	Disabled bool
-}
-
-type SeasonWheelResult struct {
-	Element ui.Element
-	Changed bool
-}
 
 // wheel is the season wheel's width in dots.
 const wheel = 64
@@ -26,33 +18,52 @@ const wheel = 64
 var seasonArt = [4]*pixel.Sprite{icon.Flower, icon.Sun, icon.Leaf, icon.Snowflake}
 
 // SeasonWheel chooses one of four seasons on a wheel.
-func SeasonWheel(c *ui.Context, text string, season *pixel.Season, o SeasonWheelOptions) SeasonWheelResult {
-	k := pixel.K(c)
-	if *season > pixel.Winter {
-		panic(fmt.Sprintf("datetime: unknown Season %d", *season))
-	}
-	old := *season
-	shell, base, st := pixel.Shell(c, func() ui.Element {
-		return ui.Box(c).Focusable().Role(ui.RoleRadioGroup).Label(text).Disabled(o.Disabled)
+func SeasonWheel(text string, season *ui.Signal[pixel.Season]) ui.Element {
+	needs("SeasonWheel", text, "season signal", season)
+	k := pixel.K()
+	valid := ui.NewMemo(func() pixel.Season {
+		s := season.Get()
+		if s > pixel.Winter {
+			panic(fmt.Sprintf("datetime: unknown Season %d", s))
+		}
+		return s
 	})
-	if pixel.Shortcut(base, 0, ui.KeyRight) || pixel.Shortcut(base, 0, ui.KeyDown) {
-		*season = (*season + 1) % 4
-	}
-	if pixel.Shortcut(base, 0, ui.KeyLeft) || pixel.Shortcut(base, 0, ui.KeyUp) {
-		*season = (*season + 3) % 4
-	}
-	// Enter and Space are taken, so clicks come from pointers.
-	pixel.Shortcut(base, 0, ui.KeyEnter)
-	pixel.Shortcut(base, 0, ui.KeySpace)
-	if base.Clicked() {
-		x, y, _ := base.PointerPosition()
-		*season = pixel.Season(quarter(int(x/k.Dot())-wheel/2, int(y/k.Dot())-wheel/2))
-	}
+	valid.Peek()
 	names := []string{k.Msg("spring"), k.Msg("summer"), k.Msg("autumn"), k.Msg("winter")}
-	base.Description(names[*season])
-	at := int(*season)
-	shell.Size(k.D(wheel), k.D(wheel)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := pixel.Shell(ui.Box().Focusable().Role(ui.RoleRadioGroup).Label(text))
+	set := func(s pixel.Season) {
+		if s == season.Peek() {
+			return
+		}
+		season.Set(s)
+		slog.Debug("8bit: season wheel", "label", text, "season", names[s])
+		el.SetChanged()
+	}
+	el.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 {
+			return false
+		}
+		switch ev.Key {
+		case ui.KeyRight, ui.KeyDown:
+			set((season.Peek() + 1) % 4)
+		case ui.KeyLeft, ui.KeyUp:
+			set((season.Peek() + 3) % 4)
+		case ui.KeyEnter, ui.KeySpace:
+		default:
+			return false
+		}
+		return true
+	})
+	el.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind != ui.PointerRelease || ev.Button != 0 || ev.X < 0 || ev.Y < 0 || ev.X >= k.D(wheel) || ev.Y >= k.D(wheel) {
+			return
+		}
+		set(pixel.Season(quarter(int(ev.X/k.Dot())-wheel/2, int(ev.Y/k.Dot())-wheel/2)))
+	})
+	el.Description(func() string { return names[valid.Get()] })
+	el.Style(style.Width(k.D(wheel)), style.Height(k.D(wheel)))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		st, at := g.State(el), int(valid.Peek())
 		mid, rad := wheel/2, wheel/2-1
 		g.Disc(mid, mid, rad, pixel.Face)
 		// The chosen quarter lights dot by dot inside the rim.
@@ -82,12 +93,8 @@ func SeasonWheel(c *ui.Context, text string, season *pixel.Season, o SeasonWheel
 			g.Sprite(x, y, sp, 0, ink, 1)
 		}
 		g.Finish(st)
-	})
-	res := SeasonWheelResult{Element: shell, Changed: *season != old}
-	if res.Changed {
-		slog.Debug("8bit: season wheel", "label", text, "season", names[*season])
-	}
-	return res
+	}, func() { valid.Get() })
+	return el
 }
 
 // quarter is an offset's quarter, clockwise from the top right.

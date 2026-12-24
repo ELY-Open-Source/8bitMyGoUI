@@ -13,6 +13,7 @@ import (
 
 // Event is a timed entry of a day.
 type Event struct {
+	ID     string
 	Start  time.Time
 	Length time.Duration
 	Title  string
@@ -49,9 +50,45 @@ func onDay(t, d time.Time) time.Time {
 	return time.Date(y, m, day, h, mi, s, t.Nanosecond(), t.Location())
 }
 
-// today is now; the view rebuilds as the day turns.
-func today(c *ui.Context, k pixel.Kit) time.Time {
-	n := k.Now()
-	k.At(c, time.Date(n.Year(), n.Month(), n.Day()+1, 0, 0, 0, 0, n.Location()))
-	return n
+// today is now, moving as the day turns.
+func today() ui.Reader[time.Time] {
+	return pixel.At(func(n time.Time) time.Time {
+		return time.Date(n.Year(), n.Month(), n.Day()+1, 0, 0, 0, 0, n.Location())
+	})
+}
+
+// every is now, moving each multiple of d while on.
+func every(d time.Duration, on func() bool) ui.Reader[time.Time] {
+	return pixel.At(func(now time.Time) time.Time {
+		if on != nil && !on() {
+			return now
+		}
+		return now.Truncate(d).Add(d)
+	})
+}
+
+// elapsed is time since *t; a step back moves *t.
+func elapsed(now time.Time, t *time.Time) time.Duration {
+	if now.Before(*t) {
+		*t = now
+	}
+	return now.Sub(*t)
+}
+
+// needs panics on a nil signal, func or list.
+func needs(name, label, part string, v any) {
+	if pixel.IsNil(v) {
+		panic(fmt.Sprintf("datetime: %s %q requires non-nil %s", name, label, part))
+	}
+}
+
+// listed reads any list of items.
+func listed[T any, V ui.ListValue[T]](items V) func() []T {
+	switch x := any(items).(type) {
+	case []T:
+		return func() []T { return x }
+	case func() []T:
+		return x
+	}
+	return any(items).(interface{ Get() []T }).Get
 }

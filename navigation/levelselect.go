@@ -19,6 +19,7 @@ var star5 = pixel.MustSprite(`
 `)
 
 type Stage struct {
+	ID   string
 	Name string
 	// Locked stages cannot be entered.
 	Locked bool
@@ -27,35 +28,51 @@ type Stage struct {
 	Stars   int
 }
 
+func stageID(s Stage) string { return s.ID }
+
 type LevelSelectOptions struct {
 	// Columns is the grid's width; zero means 5.
-	Columns  int
-	Disabled bool
-}
-
-type LevelSelectResult struct {
-	Element ui.Element
-	// Chosen is Enter or a click on an open stage.
-	Changed, Chosen bool
+	Columns int
+	// OnChoose hears Enter or a click on an open stage.
+	OnChoose func(id string)
 }
 
 // LevelSelect is a grid of locked, open or starred stages.
-func LevelSelect(c *ui.Context, text string, stages []Stage, selected *int, o LevelSelectOptions) LevelSelectResult {
-	k := pixel.K(c)
+func LevelSelect[V ui.ListValue[Stage]](text string, stages V, selected *ui.Signal[string], o LevelSelectOptions) ui.Element {
+	needs("LevelSelect", text, selected != nil, "non-nil selected signal")
+	k, all := pixel.K(), listed("LevelSelect", text, stages, stageID)
+	if x, ok := any(stages).([]Stage); ok {
+		needs("LevelSelect", text, len(x) > 0, "non-empty stages")
+	}
 	cols := pixel.Or("LevelSelect Columns", o.Columns, 5)
-	old := *selected
-	shell, base, st, picked := pixel.Pad(c, text, cols, len(stages), 30, 30, selected, o.Disabled)
-	res := LevelSelectResult{Element: shell, Changed: *selected != old, Chosen: picked >= 0 && !stages[picked].Locked}
-	base.Description(stages[*selected].Name)
-	shell.Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		for i, s := range stages {
+	at := func() int { return place(all.Get(), selected.Get(), stageID) }
+	cur := ui.NewSignal(place(all.Peek(), selected.Peek(), stageID))
+	ui.Watch(at, func(i, _ int) { cur.Set(i) })
+	el := pixel.Pad(text, func() pixel.Cells { return pixel.Cells{Cols: cols, N: len(all.Get()), W: 30, H: 30} }, cur, func(i int) {
+		s := all.Peek()[i]
+		if s.Locked {
+			return
+		}
+		slog.Debug("8bit: stage chosen", "label", text, "stage", s.Name)
+		if o.OnChoose != nil {
+			o.OnChoose(s.ID)
+		}
+	})
+	// Added first, it sets selected before the caller's OnChange.
+	el.OnChange(func() { selected.Set(all.Peek()[cur.Peek()].ID) })
+	ui.Effect(func() {
+		if i := at(); i >= 0 {
+			el.Description(all.Get()[i].Name)
+		}
+	})
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		for i, s := range all.Peek() {
 			x, y := i%cols*30, i/cols*30
 			fill := pixel.Face
 			if s.Locked {
 				fill = pixel.Shade
 			}
-			if i == *selected {
+			if i == cur.Peek() {
 				g.Cursor(x, y, 30, 30)
 			}
 			g.Frame(x+2, y+2, 26, 26, pixel.Raised, fill)
@@ -75,10 +92,10 @@ func LevelSelect(c *ui.Context, text string, stages []Stage, selected *int, o Le
 				}
 			}
 		}
-		g.Finish(st)
+		g.Finish(g.State(el))
+	}, func() {
+		all.Get()
+		cur.Get()
 	})
-	if res.Chosen {
-		slog.Debug("8bit: stage chosen", "label", text, "stage", stages[*selected].Name)
-	}
-	return res
+	return el
 }

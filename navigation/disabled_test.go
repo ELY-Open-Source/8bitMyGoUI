@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -12,74 +13,73 @@ import (
 
 // Each control, disabled after taking focus, ignores every input.
 func TestDisabledNavigationTakesNoInput(t *testing.T) {
-	type state struct{ n, events int }
-	items := []navigation.MenuItem{{Label: "A"}, {Label: "B"}}
+	type state struct {
+		n      *ui.Signal[int]
+		s      *ui.Signal[string]
+		events int
+	}
+	items := []navigation.MenuItem{{ID: "A", Label: "A"}, {ID: "B", Label: "B"}}
 	cases := []struct {
 		name, label string
-		build       func(c *ui.Context, v *state, off bool)
+		build       func(v *state) ui.Element
 	}{
-		{"Tabs", "Two", func(c *ui.Context, v *state, off bool) {
-			navigation.Tabs(c, "T", []string{"One", "Two", "Six"}, &v.n, navigation.TabsOptions{Disabled: off}, func() {})
+		{"Tabs", "Two", func(v *state) ui.Element {
+			return navigation.Tabs("T", opts("One", "Two", "Six"), v.s, func() {})
 		}},
-		{"Sidebar", "Two", func(c *ui.Context, v *state, off bool) {
-			navigation.Sidebar(c, "S", []navigation.SidebarSection{{Items: []navigation.SidebarItem{{Label: "One"}, {Label: "Two"}, {Label: "Six"}}}}, &v.n, navigation.SidebarOptions{Disabled: off})
+		{"Sidebar", "Two", func(v *state) ui.Element {
+			return navigation.Sidebar("S", []navigation.SidebarSection{{ID: "s", Items: []navigation.SidebarItem{{ID: "One", Label: "One"}, {ID: "Two", Label: "Two"}, {ID: "Six", Label: "Six"}}}}, v.s, navigation.SidebarOptions{})
 		}},
-		{"PageDots", "Dots", func(c *ui.Context, v *state, off bool) {
-			v.n = max(v.n, 1)
-			navigation.PageDots(c, "Dots", &v.n, 5, navigation.PageDotsOptions{Disabled: off})
+		{"PageDots", "Dots", func(v *state) ui.Element { return navigation.PageDots("Dots", v.n, 5) }},
+		{"CommandMenu", "Cmd", func(v *state) ui.Element {
+			return navigation.CommandMenu("Cmd", items, navigation.CommandMenuOptions{OnChoose: func(string) { v.events++ }, OnCancel: func() { v.events++ }})
 		}},
-		{"CommandMenu", "Cmd", func(c *ui.Context, v *state, off bool) {
-			if r := navigation.CommandMenu(c, "Cmd", items, navigation.CommandMenuOptions{Disabled: off}); r.Chosen >= 0 || r.Canceled {
-				v.events++
-			}
+		{"DropdownMenu", "Drop", func(v *state) ui.Element {
+			return navigation.DropdownMenu("Drop", items, navigation.DropdownMenuOptions{OnChoose: func(string) { v.events++ }})
 		}},
-		{"DropdownMenu", "Drop", func(c *ui.Context, v *state, off bool) {
-			if navigation.DropdownMenu(c, "Drop", items, navigation.DropdownMenuOptions{Disabled: off}).Chosen >= 0 {
-				v.events++
-			}
+		{"LevelSelect", "Stages", func(v *state) ui.Element {
+			return navigation.LevelSelect("Stages", []navigation.Stage{{ID: "One", Name: "1"}, {ID: "Two", Name: "2"}, {ID: "Six", Name: "3"}}, v.s, navigation.LevelSelectOptions{OnChoose: func(string) { v.events++ }})
 		}},
-		{"LevelSelect", "Stages", func(c *ui.Context, v *state, off bool) {
-			if navigation.LevelSelect(c, "Stages", []navigation.Stage{{Name: "1"}, {Name: "2"}, {Name: "3"}}, &v.n, navigation.LevelSelectOptions{Disabled: off}).Chosen {
-				v.events++
-			}
+		{"WorldMap", "World", func(v *state) ui.Element {
+			nodes := []navigation.MapNode{{ID: "One", Name: "A", X: 20, Y: 20}, {ID: "Two", Name: "B", X: 80, Y: 20}}
+			return navigation.WorldMap("World", nodes, [][2]string{{"One", "Two"}}, v.s, navigation.WorldMapOptions{OnEnter: func(string) { v.events++ }})
 		}},
-		{"WorldMap", "World", func(c *ui.Context, v *state, off bool) {
-			nodes := []navigation.MapNode{{Name: "A", X: 20, Y: 20}, {Name: "B", X: 80, Y: 20}}
-			if navigation.WorldMap(c, "World", nodes, [][2]int{{0, 1}}, &v.n, navigation.WorldMapOptions{Disabled: off}).Entered {
-				v.events++
-			}
+		{"DocumentTabs", "Two", func(v *state) ui.Element {
+			return navigation.DocumentTabs("D", opts("One", "Two"), v.s, navigation.DocumentTabsOptions{OnClose: func(string) { v.events++ }})
 		}},
-		{"DocumentTabs", "Two", func(c *ui.Context, v *state, off bool) {
-			if navigation.DocumentTabs(c, "D", []string{"One", "Two"}, &v.n, navigation.DocumentTabsOptions{Disabled: off}).Closed >= 0 {
-				v.events++
-			}
-		}},
-		{"NavRail", "Map", func(c *ui.Context, v *state, off bool) {
-			navigation.NavRail(c, "R", []navigation.NavItem{{Icon: icon.Home, Label: "Home"}, {Icon: icon.Map, Label: "Map"}, {Icon: icon.Gem, Label: "Gem"}}, &v.n, navigation.NavRailOptions{Disabled: off})
+		{"NavRail", "Map", func(v *state) ui.Element {
+			return navigation.NavRail("R", []navigation.NavItem{{ID: "One", Icon: icon.Home, Label: "Home"}, {ID: "Two", Icon: icon.Map, Label: "Map"}, {ID: "Six", Icon: icon.Gem, Label: "Gem"}}, v.s)
 		}},
 	}
+	ran := 0
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var v state
-			off := false
-			tt := view(500, 400, newClock(), false, func(c *ui.Context) {
-				tc.build(c, &v, off)
-				ui.Box(c).Size(4, 4).Label("elsewhere")
+			ran++
+			v := state{n: ui.NewSignal(1), s: ui.NewSignal("One")}
+			off := ui.NewSignal(false)
+			tt := open(t, 500, 400, func() {
+				tc.build(&v).Disabled(off)
+				ui.Box().Style(style.Width(4), style.Height(4)).Label("elsewhere")
 			})
-			click(t, tt, tc.label)
-			off = true
+			tt.Click(tc.label)
+			off.Set(true)
 			tt.Frame()
 			if tt.Focused(tc.label) && !tt.Focused("elsewhere") {
 				t.Fatal("a disabled control kept the focus")
 			}
-			before := fmt.Sprint(v)
+			snap := func() string { return fmt.Sprint(v.n.Peek(), v.s.Peek(), v.events) }
+			before := snap()
 			for _, k := range []ui.Key{ui.KeyDown, ui.KeyRight, ui.KeyUp, ui.KeyLeft, ui.KeyEnd, ui.KeyEnter, ui.KeySpace, ui.KeyEscape, ui.KeyDelete} {
 				tt.Key(0, k)
 			}
-			click(t, tt, tc.label)
-			if now := fmt.Sprint(v); now != before {
+			if err := tt.Tester.Click(tc.label); err != nil {
+				t.Fatal(err)
+			}
+			if now := snap(); now != before {
 				t.Fatalf("disabled control changed: %s to %s", before, now)
 			}
 		})
+	}
+	if ran == 0 {
+		t.Fatal("no cases ran")
 	}
 }

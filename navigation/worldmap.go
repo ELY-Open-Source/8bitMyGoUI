@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -33,84 +33,114 @@ var hero = pixel.MustSprite(`
 `)
 
 type MapNode struct {
+	ID   string
 	Name string
 	// X and Y place it on the map, in dots.
 	X, Y   int
 	Locked bool
 }
 
+func nodeID(n MapNode) string { return n.ID }
+
 type WorldMapOptions struct {
 	// Width and Height are dots; zeros mean 240 by 140.
 	Width, Height int
-	Disabled      bool
-}
-
-type WorldMapResult struct {
-	Element ui.Element
-	// Entered reports Enter, or a click, at the hero's node.
-	Changed, Entered bool
-}
-
-type walkKey struct{}
-
-// walk is the node the hero left and when.
-type walk struct {
-	from int
-	at   time.Time
+	// OnEnter hears Enter, or a click, at the hero's node.
+	OnEnter func(id string)
 }
 
 // WorldMap joins nodes with dotted paths; arrows walk the hero.
-func WorldMap(c *ui.Context, text string, nodes []MapNode, paths [][2]int, at *int, o WorldMapOptions) WorldMapResult {
-	k := pixel.K(c)
-	if *at < 0 || *at >= len(nodes) {
-		panic(fmt.Sprintf("navigation: node %d of %d", *at, len(nodes)))
-	}
-	w, h := pixel.Or("WorldMap Width", o.Width, 240), pixel.Or("WorldMap Height", o.Height, 140)
-	shell, base, st := pixel.Shell(c, func() ui.Element {
-		return ui.Box(c).Focusable().Role(ui.RoleGroup).Label(text).Description(nodes[*at].Name).Disabled(o.Disabled)
+func WorldMap[V ui.ListValue[MapNode]](text string, nodes V, paths [][2]string, at *ui.Signal[string], o WorldMapOptions) ui.Element {
+	needs("WorldMap", text, at != nil, "non-nil at signal")
+	k, all := pixel.K(), listed("WorldMap", text, nodes, nodeID)
+	// here is the hero's node; links are paths as places.
+	here := ui.NewMemo(func() int {
+		list := all.Get()
+		i := place(list, at.Get(), nodeID)
+		if i < 0 {
+			panic(fmt.Sprintf("navigation: node %d of %d", i, len(list)))
+		}
+		return i
 	})
-	wk := ui.Local(base, walkKey{}, func() walk { return walk{from: *at} })
-	res := WorldMapResult{Element: shell}
+	links := ui.NewMemoFunc(func() [][2]int {
+		list := all.Get()
+		out := make([][2]int, len(paths))
+		for i, e := range paths {
+			a, b := place(list, e[0], nodeID), place(list, e[1], nodeID)
+			needs("WorldMap", text, a >= 0 && b >= 0, "paths between its nodes")
+			out[i] = [2]int{a, b}
+		}
+		return out
+	}, nil)
+	w, h := pixel.Or("WorldMap Width", o.Width, 240), pixel.Or("WorldMap Height", o.Height, 140)
+	el := pixel.Shell(ui.Box().Focusable().Role(ui.RoleGroup).Label(text))
+	el.Style(style.Width(k.D(w)), style.Height(k.D(h)))
+	ui.Effect(func() {
+		links.Get()
+		el.Description(all.Get()[here.Get()].Name)
+	})
+	from, walks := at.Peek(), ui.NewSignal(0)
+	// Six steps carry the hero; Reduce Motion lands it.
+	walk := pixel.Cued(el, walks.Get, 12, 6)
 	walkTo := func(j int) {
-		if j != *at && !nodes[j].Locked {
-			wk.from, wk.at, *at, res.Changed = *at, k.Now(), j, true
+		list := all.Peek()
+		if j == here.Peek() || list[j].Locked {
+			return
+		}
+		from = at.Peek()
+		walks.Set(walks.Peek() + 1)
+		at.Set(list[j].ID)
+		slog.Debug("8bit: world map", "label", text, "node", list[j].Name)
+		el.SetChanged()
+	}
+	enter := func() {
+		slog.Debug("8bit: world map enter", "label", text, "node", all.Peek()[here.Peek()].Name)
+		if o.OnEnter != nil {
+			o.OnEnter(at.Peek())
 		}
 	}
-	for _, m := range []struct {
-		key    ui.Key
-		dx, dy int
-	}{{ui.KeyLeft, -1, 0}, {ui.KeyRight, 1, 0}, {ui.KeyUp, 0, -1}, {ui.KeyDown, 0, 1}} {
-		if pixel.Shortcut(base, 0, m.key) {
-			if j := toward(nodes, paths, *at, m.dx, m.dy); j >= 0 {
-				walkTo(j)
-			}
+	el.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 {
+			return false
 		}
-	}
-	enter, space := pixel.Shortcut(base, 0, ui.KeyEnter), pixel.Shortcut(base, 0, ui.KeySpace)
-	res.Entered = enter || space
-	// Enter and Space are taken, so clicks come from pointers.
-	if base.Clicked() {
-		px, py, _ := base.PointerPosition()
-		if j := nearest(nodes, int(px/k.Dot()), int(py/k.Dot())); j == *at {
-			res.Entered = true
-		} else if j >= 0 && linked(paths, *at, j) {
+		dx, dy := 0, 0
+		switch ev.Key {
+		case ui.KeyLeft:
+			dx = -1
+		case ui.KeyRight:
+			dx = 1
+		case ui.KeyUp:
+			dy = -1
+		case ui.KeyDown:
+			dy = 1
+		case ui.KeyEnter, ui.KeySpace:
+			enter()
+			return true
+		default:
+			return false
+		}
+		if j := toward(all.Peek(), links.Peek(), here.Peek(), dx, dy); j >= 0 {
 			walkTo(j)
 		}
-	}
-	// Six steps carry the hero; Reduce Motion lands it.
-	step := 6
-	if !k.Reduce() {
-		step = k.Since(c, wk.at, 12, 6)
-	}
-	a, b := nodes[wk.from], nodes[*at]
-	hx, hy := a.X+(b.X-a.X)*step/6, a.Y+(b.Y-a.Y)*step/6
-	shell.Size(k.D(w), k.D(h)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		g.Dither(0, 0, g.W, g.H, pixel.Face, pixel.Good, 2)
-		for _, e := range paths {
-			trail(g, nodes[e[0]], nodes[e[1]])
+		return true
+	})
+	el.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind != ui.PointerRelease || ev.Button != 0 || ev.X < 0 || ev.Y < 0 || ev.X >= k.D(w) || ev.Y >= k.D(h) {
+			return
 		}
-		for i, n := range nodes {
+		if j := nearest(all.Peek(), int(ev.X/k.Dot()), int(ev.Y/k.Dot())); j == here.Peek() {
+			enter()
+		} else if j >= 0 && linked(links.Peek(), here.Peek(), j) {
+			walkTo(j)
+		}
+	})
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		list, now := all.Peek(), here.Peek()
+		g.Dither(0, 0, g.W, g.H, pixel.Face, pixel.Good, 2)
+		for _, e := range links.Peek() {
+			trail(g, list[e[0]], list[e[1]])
+		}
+		for i, n := range list {
 			fill := pixel.Accent
 			if n.Locked {
 				fill = pixel.Shade
@@ -118,21 +148,25 @@ func WorldMap(c *ui.Context, text string, nodes []MapNode, paths [][2]int, at *i
 			g.Disc(n.X, n.Y, 4, pixel.Edge)
 			g.Disc(n.X, n.Y, 3, fill)
 			ink := pixel.Faint
-			if i == *at {
+			if i == now {
 				ink = pixel.Ink
 			}
 			g.Text(n.X-pixel.Measure(n.Name)/2, n.Y+6, n.Name, ink, 1)
 		}
+		step, b := g.Shot(walk), list[now]
+		a := b
+		if i := place(list, from, nodeID); i >= 0 {
+			a = list[i]
+		}
+		hx, hy := a.X+(b.X-a.X)*step/6, a.Y+(b.Y-a.Y)*step/6
 		g.Sprite(hx-4, hy-12, hero, g.Step(4)%2, pixel.Ink, 1)
-		g.Finish(st)
+		g.Finish(g.State(el))
+	}, func() {
+		all.Get()
+		here.Get()
+		links.Get()
 	})
-	switch {
-	case res.Changed:
-		slog.Debug("8bit: world map", "label", text, "node", nodes[*at].Name)
-	case res.Entered:
-		slog.Debug("8bit: world map enter", "label", text, "node", nodes[*at].Name)
-	}
-	return res
+	return el
 }
 
 // toward is the linked node lying most along dx, dy.

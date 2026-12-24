@@ -2,16 +2,18 @@ package data
 
 import (
 	"log/slog"
-	"strconv"
+	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 type TreeNode struct {
-	Label string
+	// ID is unique in the whole tree.
+	ID, Label string
 	// Value follows the label in Slot, as a key's value.
 	Value    string
 	Slot     pixel.Slot
@@ -20,134 +22,143 @@ type TreeNode struct {
 
 type TreeOptions struct {
 	// Width is in dots; zero means 160.
-	Width    int
-	Disabled bool
+	Width int
+	// OnToggle hears a branch the user opens or closes.
+	OnToggle func(id string, open bool)
 }
 
-type TreeResult struct {
-	Element          ui.Element
-	Changed, Toggled bool
-}
-
-type treeKey struct{}
-
-// Tree of ▸▾ items; *selected is a path, "0/2".
-func Tree(c *ui.Context, text string, roots []TreeNode, selected *string, o TreeOptions) TreeResult {
-	k := pixel.K(c)
-	nodes := map[string]TreeNode{}
-	var index func(ns []TreeNode, at string)
-	index = func(ns []TreeNode, at string) {
-		for i, n := range ns {
-			p := at + strconv.Itoa(i)
-			nodes[p] = n
-			index(n.Children, p+"/")
-		}
+// Tree of ▸▾ items; selected holds a node's ID.
+func Tree[V ui.ListValue[TreeNode]](label string, roots V, selected *ui.Signal[string], o TreeOptions) ui.Element {
+	need("Tree", label, "roots", roots)
+	need("Tree", label, "selected signal", selected)
+	k, all := pixel.K(), reader[TreeNode](roots)
+	// way maps each node's ID to it and its ancestors.
+	type found struct {
+		node TreeNode
+		way  []string
 	}
-	index(roots, "")
-	children := func(p string) []string {
-		var out []string
-		for i := range nodes[p].Children {
-			out = append(out, p+"/"+strconv.Itoa(i))
+	nodes := ui.NewMemoFunc(func() map[string]found {
+		out, seen := map[string]found{}, map[string]bool{}
+		var walk func(ns []TreeNode, way []string)
+		walk = func(ns []TreeNode, way []string) {
+			for _, n := range ns {
+				unique("Tree", label, seen, n.ID)
+				out[n.ID] = found{n, way}
+				walk(n.Children, append(slices.Clip(way), n.ID))
+			}
 		}
+		walk(all(), nil)
 		return out
-	}
-	var tops []string
-	for i := range roots {
-		tops = append(tops, strconv.Itoa(i))
-	}
-	shell, base, st := pixel.Shell(c, func() ui.Element {
-		return ui.Box(c).Focusable().Role(ui.RoleTree).Label(text).Disabled(o.Disabled)
-	})
-	opened := ui.Local(base, treeKey{}, func() map[string]bool { return map[string]bool{} })
+	}, nil)
+	opened := ui.NewSet(ui.Untrack(nodes.Get)[selected.Peek()].way...)
 	// A choice set inside closed branches opens its way.
-	if _, ok := nodes[*selected]; ok {
-		for i, r := range *selected {
-			if r == '/' {
-				(*opened)[(*selected)[:i]] = true
+	reveal := func(id string) {
+		for _, up := range ui.Untrack(nodes.Get)[id].way {
+			opened.Add(up)
+		}
+	}
+	ui.Watch(selected.Get, func(id, _ string) { reveal(id) })
+	shown := ui.NewMemo(func() int {
+		var count func(ns []TreeNode) int
+		count = func(ns []TreeNode) int {
+			n := len(ns)
+			for _, it := range ns {
+				if len(it.Children) > 0 && opened.Has(it.ID) {
+					n += count(it.Children)
+				}
 			}
+			return n
+		}
+		return count(all())
+	})
+	var t *ui.TreeElement[TreeNode, string]
+	toggled := func(id string) {
+		open := opened.PeekHas(id)
+		slog.Debug("8bit: tree", "label", label, "toggled", true, "open", open)
+		if o.OnToggle != nil {
+			o.OnToggle(id, open)
 		}
 	}
-	rows := flatten(tops, children, *opened)
-	if len(rows) == 0 {
-		return TreeResult{Element: shell}
-	}
-	// An unknown choice stays, unlit, until a key or click.
-	at := -1
-	for i, r := range rows {
-		if r.key == *selected {
-			at = i
+	toggle := func(id string) {
+		if len(nodes.Peek()[id].node.Children) > 0 {
+			opened.Toggle(id)
+			toggled(id)
 		}
 	}
-	old := *selected
-	res := TreeResult{Element: shell}
-	if pixel.Shortcut(base, 0, ui.KeyDown) {
-		at = min(at+1, len(rows)-1)
-	}
-	if pixel.Shortcut(base, 0, ui.KeyUp) {
-		at = max(at-1, 0)
-	}
-	right, left := pixel.Shortcut(base, 0, ui.KeyRight), pixel.Shortcut(base, 0, ui.KeyLeft)
-	if (right || left) && at >= 0 {
-		at, res.Toggled = steer(rows, at, *opened, right)
-	}
-	enter, space := pixel.Shortcut(base, 0, ui.KeyEnter), pixel.Shortcut(base, 0, ui.KeySpace)
-	toggle := func(i int) {
-		if key := rows[i].key; rows[i].branch {
-			(*opened)[key], res.Toggled = !(*opened)[key], true
+	t = ui.TreeBase(all, func(n TreeNode) string { return n.ID }, func(n TreeNode) []TreeNode {
+		if len(n.Children) == 0 {
+			return nil
 		}
-	}
-	if (enter || space) && at >= 0 {
-		toggle(at)
-	}
-	// Enter and Space are taken, so clicks come from pointers.
-	if base.Clicked() {
-		x, y, _ := base.PointerPosition()
-		if i := int(y/k.Dot()) / pixel.LineHeight; i >= 0 && i < len(rows) {
-			at = i
-			if int(x/k.Dot()) < rows[i].depth*10+12 {
-				toggle(i)
-			}
-		}
-	}
-	if res.Toggled {
-		rows = flatten(tops, children, *opened)
-		at = min(at, len(rows)-1)
-	}
-	if at >= 0 {
-		*selected = rows[at].key
-	}
-	res.Changed = *selected != old
-	base.Description(strings.TrimSpace(nodes[*selected].Label + " " + nodes[*selected].Value))
-	shown := rows
-	shell.Size(k.D(pixel.Or("Tree Width", o.Width, 160)), k.D(len(shown)*pixel.LineHeight)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		for i, rw := range shown {
-			y, x, ink := i*pixel.LineHeight, rw.depth*10, pixel.Ink
-			if i == at {
-				g.Rect(0, y, g.W, pixel.LineHeight, pixel.Accent)
+		return n.Children
+	}, pixelRow(func(n TreeNode, r ui.TreeRow) {
+		on := ui.NewMemo(r.Selected)
+		open := ui.NewMemo(r.Expanded)
+		depth, branch := r.Depth(), len(n.Children) > 0
+		r.Element().Label(strings.TrimSpace(n.Label + " " + n.Value))
+		row := ui.Row().Style(s.Width(s.Fill), s.Height(k.D(pixel.LineHeight)))
+		pixel.Paint(k, row, func(g pixel.Canvas) {
+			x, ink := depth*10, pixel.Ink
+			if on.Peek() {
+				g.Rect(0, 0, g.W, g.H, pixel.Accent)
 				ink = pixel.AccentInk
 			}
-			if rw.branch {
-				if (*opened)[rw.key] {
-					g.Sprite(x+3, y+6, down, 0, ink, 1)
+			if branch {
+				if open.Peek() {
+					g.Sprite(x+3, 6, down, 0, ink, 1)
 				} else {
-					g.Sprite(x+4, y+5, pointer, 0, ink, 1)
+					g.Sprite(x+4, 5, pointer, 0, ink, 1)
 				}
 			}
-			n := nodes[rw.key]
-			g.Text(x+12, y, n.Label, ink, 1)
+			g.Text(x+12, 0, n.Label, ink, 1)
 			// On the chosen row the value takes its ink.
 			if vs := n.Slot; n.Value != "" {
-				if i == at {
+				if on.Peek() {
 					vs = ink
 				}
-				g.Text(x+18+pixel.Measure(n.Label), y, n.Value, vs, 1)
+				g.Text(x+18+pixel.Measure(n.Label), 0, n.Value, vs, 1)
 			}
+		}, func() {
+			on.Get()
+			open.Get()
+		})
+		if branch {
+			row.Children(func() {
+				arrow := ui.Box().Style(s.Width(k.D(depth*10+12)), s.Height(k.D(pixel.LineHeight))).Role(ui.RoleNone)
+				arrow.OnClick(func() {
+					if selected.Peek() != n.ID {
+						selected.Set(n.ID)
+						t.SetChanged()
+					}
+					toggle(n.ID)
+				})
+			})
 		}
-		g.Finish(st)
+	}))
+	t.Expanded(opened).Select(selected).SelectionColor(s.Transparent)
+	el := pixel.Shell(t.Element).Label(label)
+	el.Style(s.Width(k.D(pixel.Or("Tree Width", o.Width, 160))), s.Height(func() float32 { return k.D(shown.Get() * pixel.LineHeight) }), s.NoShrink(true))
+	t.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Key == ui.KeyLeft || ev.Key == ui.KeyRight {
+			// MyGo opens and closes; report it after.
+			id := selected.Peek()
+			was := opened.PeekHas(id)
+			ui.Current().Post(func() {
+				if opened.PeekHas(id) != was {
+					toggled(id)
+				}
+			})
+		}
+		if ev.Mods != 0 || ev.Key != ui.KeyEnter && ev.Key != ui.KeySpace {
+			return false
+		}
+		toggle(selected.Peek())
+		return true
 	})
-	if res.Changed || res.Toggled {
-		slog.Debug("8bit: tree", "label", text, "path", *selected, "toggled", res.Toggled)
-	}
-	return res
+	el.OnChange(func() { slog.Debug("8bit: tree", "label", label, "toggled", false) })
+	k.Follow(el, nil)
+	el.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		g := k.Canvas(p, r)
+		g.Finish(g.State(el))
+	})
+	return el
 }

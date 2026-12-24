@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strconv"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -12,67 +13,58 @@ import (
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type PaginationOptions struct {
-	Disabled bool
-}
-
-type PaginationResult struct {
-	Element ui.Element
-	Changed bool
-}
-
 // Pagination steps through pages; the current one is sunken.
-func Pagination(c *ui.Context, text string, page *int, total int, o PaginationOptions) PaginationResult {
-	k := pixel.K(c)
-	check(*page, total)
-	res := PaginationResult{}
+func Pagination(text string, page *ui.Signal[int], total int) ui.Element {
+	needs("Pagination", text, page != nil, "non-nil page signal")
+	k := pixel.K()
+	check(page.Peek(), total)
+	root := ui.Row().Style(style.Gap(k.D(2)), style.Align(style.Center)).FocusGroup(ui.Horizontal).Role(ui.RoleGroup).Label(text)
+	ui.Effect(func() { check(page.Get(), total) })
 	set := func(p int) {
-		if p != *page {
-			*page, res.Changed = p, true
+		if p != page.Peek() {
+			page.Set(p)
+			slog.Debug("8bit: page", "label", text, "page", p)
+			root.SetChanged()
 		}
 	}
-	small := input.IconButtonOptions{Size: input.Small, Disabled: o.Disabled || *page == 1}
-	res.Element = ui.Row(c).Gap(k.D(2)).AlignItems(ui.Center).FocusGroup(ui.Horizontal).Role(ui.RoleGroup).Label(text).Children(func() {
+	arrow := func(art *pixel.Sprite, name string, d int, end func() bool) {
+		el := input.IconButton(pixel.Fixed(art), name, func() { set(page.Peek() + d) }, input.IconButtonOptions{Size: input.Small})
+		el.Disabled(ui.NewMemo(end))
+		pixel.Park(el, end)
+	}
+	root.Children(func() {
+		arrow(icon.ChevronLeft, k.Msg("prev"), -1, func() bool { return page.Get() == 1 })
 		// Keys keep each button's focus as the pages shift.
-		ui.Box(c).Key("prev").Children(func() {
-			if input.IconButton(c, icon.ChevronLeft, k.Msg("prev"), small).Clicked {
-				set(*page - 1)
+		pixel.For(func() []int { return pages(page.Get(), total) }, func(p int) int { return p }, func(p int) {
+			if p < 0 {
+				pixel.Text("…", pixel.TextOptions{Slot: pixel.Faint})
+				return
 			}
-		})
-		for i, p := range pages(*page, total) {
-			if p == 0 {
-				ui.Box(c).Key(-i).Children(func() { pixel.Text(c, "…", pixel.TextOptions{Slot: pixel.Faint}) })
-				continue
-			}
-			ui.Box(c).Key(p).Children(func() {
-				on := p == *page
-				if input.Toggle(c, strconv.Itoa(p), &on, input.ToggleOptions{Size: input.Small, Disabled: o.Disabled}).Changed {
-					set(p)
-				}
+			on := ui.NewSignal(p == page.Peek())
+			ui.Watch(func() bool { return page.Get() == p }, func(now, _ bool) { on.Set(now) })
+			input.Toggle(strconv.Itoa(p), on, input.ToggleOptions{Size: input.Small}).OnChange(func() {
+				on.Set(true)
+				set(p)
 			})
-		}
-		ui.Box(c).Key("next").Children(func() {
-			small.Disabled = o.Disabled || *page == total
-			if input.IconButton(c, icon.ChevronRight, k.Msg("next"), small).Clicked {
-				set(*page + 1)
-			}
 		})
+		arrow(icon.ChevronRight, k.Msg("next"), 1, func() bool { return page.Get() == total })
 	})
-	if res.Changed {
-		slog.Debug("8bit: page", "label", text, "page", *page)
-	}
-	return res
+	return root
 }
 
-// pages lists 1, the pages round p, and n.
+// pages lists 1, those round p, n; gaps negative.
 func pages(p, n int) []int {
 	var out []int
 	for i := 1; i <= n; i++ {
 		switch {
 		case i == 1 || i == n || i >= p-1 && i <= p+1:
 			out = append(out, i)
-		case len(out) > 0 && out[len(out)-1] != 0:
-			out = append(out, 0)
+		case len(out) > 0 && out[len(out)-1] > 0:
+			gap := -2
+			if out[len(out)-1] == 1 {
+				gap = -1
+			}
+			out = append(out, gap)
 		}
 	}
 	return out

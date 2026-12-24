@@ -1,75 +1,70 @@
 package navigation
 
 import (
-	"log/slog"
-
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 type NavItem struct {
+	ID    string
 	Icon  *pixel.Sprite
 	Label string
 }
 
-type NavRailOptions struct {
-	Disabled bool
-}
-
-type NavRailResult struct {
-	Element ui.Element
-	Changed bool
-}
+func navID(it NavItem) string { return it.ID }
 
 // NavRail is an icon rail, named on hover or focus.
-func NavRail(c *ui.Context, text string, items []NavItem, selected *int, o NavRailOptions) NavRailResult {
-	k := pixel.K(c)
-	res := NavRailResult{}
-	// The bases turn before they learn they are off.
-	v := *selected
-	res.Element = ui.RadioGroup(c, func() {
-		for i, it := range items {
-			shell, _, st := pixel.Shell(c, func() ui.Element {
-				return ui.RadioBase(c, &v, i).Label(it.Label).Disabled(o.Disabled)
-			})
-			shell.Size(k.D(22), k.D(22)).Draw(func(p *ui.Painter, r ui.Rect) {
-				g := k.Canvas(p, r)
-				ink := pixel.Ink
+func NavRail[V ui.ListValue[NavItem]](text string, items V, selected *ui.Signal[string]) ui.Element {
+	needs("NavRail", text, selected != nil, "non-nil selected signal")
+	k, all := pixel.K(), listed("NavRail", text, items, navID)
+	var root ui.Element
+	root = ui.RadioGroup(func() {
+		each(all.Get, navID, func(id string, it *ui.Memo[NavItem]) {
+			el := choice("nav rail", text, id, selected, &root, func() string { return it.Get().Label })
+			on := ui.NewMemo(func() bool { return selected.Get() == id })
+			el.Style(style.Width(k.D(22)), style.Height(k.D(22)))
+			pixel.Paint(k, el, func(g pixel.Canvas) {
+				st, ink := g.State(el), pixel.Ink
 				switch {
-				case i == *selected:
+				case on.Peek():
 					g.Frame(0, 0, g.W, g.H, pixel.Notched, pixel.Accent)
 					ink = pixel.AccentInk
 				case st.Hover:
 					g.Frame(0, 0, g.W, g.H, pixel.Notched, pixel.Lit)
 				}
-				g.Sprite(5, 5, it.Icon, 0, ink, 1)
+				if art := it.Peek().Icon; art != nil {
+					g.Sprite(5, 5, art, 0, ink, 1)
+				}
 				g.Finish(st)
+			}, func() {
+				on.Get()
+				it.Get()
 			})
-			if st.Hover || st.Focus {
-				tip(c, k, shell.Bounds(), it.Label)
-			}
-		}
-	}).AlignSelf(ui.Start).Gap(k.D(2)).Padding(k.D(3)).Label(text).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+			over := ui.NewSignal(false)
+			el.OnHover(over.Set)
+			named := ui.NewMemo(func() bool { return over.Get() || el.FocusVisible() })
+			pixel.Show(named, func() { tip(k, el, it) })
+		})
+	})
+	root.Label(text).Style(style.AlignSelf(style.Start), style.Gap(k.D(2)), style.Padding(k.D(3)))
+	pixel.Paint(k, root, func(g pixel.Canvas) {
 		g.Rect(0, 0, g.W, g.H, pixel.Face)
 		g.VLine(g.W-1, 0, g.H, pixel.Edge)
-	})
-	if res.Changed = keep(c, v, selected, o.Disabled); res.Changed {
-		slog.Debug("8bit: nav rail", "label", text, "selected", *selected)
-	}
-	return res
+	}, nil)
+	return root
 }
 
 // tip names an item to its right, letting presses by.
-func tip(c *ui.Context, k pixel.Kit, at ui.Rect, s string) {
-	ui.Overlay(c, func() {
-		w := pixel.Measure(s) + 8
-		ui.Box(c).Absolute().Left(at.X+at.W+k.D(4)).Top(at.Y+(at.H-k.D(pixel.LineHeight+2))/2).
-			Size(k.D(w), k.D(pixel.LineHeight+2)).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+func tip(k pixel.Kit, el ui.Element, it *ui.Memo[NavItem]) {
+	pixel.Overlay(func() {
+		at := el.Bounds()
+		box := ui.Box().PassThrough(true).Style(style.Position(style.Absolute), style.Left(at.X+at.W+k.D(4)), style.Top(at.Y+(at.H-k.D(pixel.LineHeight+2))/2),
+			style.Width(func() float32 { return k.D(pixel.Measure(it.Get().Label) + 8) }), style.Height(k.D(pixel.LineHeight+2)))
+		pixel.Paint(k, box, func(g pixel.Canvas) {
 			g.Frame(0, 0, g.W, g.H, pixel.Notched, pixel.Ink)
-			g.Text(4, 1, s, pixel.Back, 1)
-		})
+			g.Text(4, 1, it.Peek().Label, pixel.Back, 1)
+		}, func() { it.Get() })
 	})
 }

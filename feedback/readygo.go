@@ -10,53 +10,47 @@ import (
 )
 
 type ReadyGoOptions struct {
-	// Cue starts the count each time it changes.
-	Cue int
-}
-
-type ReadyGoResult struct {
-	Element ui.Element
-	// Done comes once, as GO! shows.
-	Done bool
-}
-
-type goKey struct{}
-
-// ready is a count's cue, start, and Done flag.
-type ready struct {
-	n    int
-	at   time.Time
-	said bool
+	// Cue follows and starts the count as it changes.
+	Cue func() int
+	// OnDone runs once, as GO! shows.
+	OnDone func()
 }
 
 // ReadyGo counts 3, 2, 1, GO! in big digits.
-func ReadyGo(c *ui.Context, o ReadyGoOptions) ReadyGoResult {
-	k := pixel.K(c)
-	e := ui.Box(c)
-	s := ui.Local(e, goKey{}, func() ready { return ready{n: o.Cue} })
-	if s.n != o.Cue {
-		*s = ready{n: o.Cue, at: k.Now()}
-	}
-	res := ReadyGoResult{Element: e}
-	sec := k.Since(c, s.at, 10, 40) / 10
-	// Done comes once, even when time jumps past GO!.
-	if sec >= 3 && !s.said && !s.at.IsZero() {
-		s.said, res.Done = true, true
-		slog.Debug("8bit: ready go")
-	}
-	if sec >= 4 {
-		return res
-	}
-	word := [...]string{"3", "2", "1", k.Msg("go")}[sec]
-	e.Role(ui.RoleStatus).Label(word).Size(k.D(120), k.D(4*pixel.LineHeight)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		ink := pixel.Warn
-		if sec == 3 {
-			ink = pixel.Good
-		}
-		w := pixel.Measure(word) * 4
-		g.Text((g.W-w)/2+2, 2, word, pixel.Shade, 4)
-		g.Text((g.W-w)/2, 0, word, ink, 4)
+func ReadyGo(o ReadyGoOptions) ui.Element {
+	k := pixel.K()
+	cue := pixel.Flag(o.Cue)
+	// said is whether this count's Done came.
+	said := false
+	at := cued(cue.Get, func(now, was int) bool {
+		said = false
+		return changed(now, was)
 	})
-	return res
+	step := run(func() time.Time { return at.Get() }, 10, 40)
+	ui.Watch(step.Get, func(n, _ int) {
+		// Done comes once, even when time jumps past GO!.
+		if n >= 30 && !at.Peek().IsZero() && !said {
+			said = true
+			slog.Debug("8bit: ready go")
+			if o.OnDone != nil {
+				o.OnDone()
+			}
+		}
+	})
+	sec := ui.NewMemo(func() int { return step.Get() / 10 })
+	word := ui.NewMemo(func() string { return [...]string{"3", "2", "1", k.Msg("go"), ""}[sec.Get()] })
+	return ui.Box().Children(func() {
+		pixel.Show(func() bool { return sec.Get() < 4 }, func() {
+			el := ui.Box().Role(ui.RoleStatus).Label(word).Style(size(k, 120, 4*pixel.LineHeight))
+			pixel.Paint(k, el, func(g pixel.Canvas) {
+				s, ink := word.Peek(), pixel.Warn
+				if sec.Peek() == 3 {
+					ink = pixel.Good
+				}
+				w := pixel.Measure(s) * 4
+				g.Text((g.W-w)/2+2, 2, s, pixel.Shade, 4)
+				g.Text((g.W-w)/2, 0, s, ink, 4)
+			}, func() { word.Get() })
+		})
+	})
 }

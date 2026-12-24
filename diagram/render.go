@@ -7,7 +7,7 @@ import (
 	pele "github.com/Broderick-Westrope/pele-go"
 	_ "github.com/Broderick-Westrope/pele-go/all"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // glyph is the pixel font's size; Pele's unit, a dot.
@@ -21,7 +21,7 @@ func (measurer) Width(text string, size float64, _ pele.Style) float64 {
 }
 
 // render draws Mermaid source onto dots in the palette's slots.
-func render(source string, pal palette, slots *[pixel.Slots]ui.Color) (*scene, error) {
+func render(source string, pal palette, slots *[pixel.Slots]s.Color) (*scene, error) {
 	off := false
 	r, err := pele.Render(context.Background(), source, pele.Options{Measurer: measurer{}, FontSize: pele.Ptr(float64(glyph)),
 		Links: &off, Images: &off})

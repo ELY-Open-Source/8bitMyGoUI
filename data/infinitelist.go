@@ -3,6 +3,7 @@ package data
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/feedback"
@@ -13,57 +14,67 @@ type InfiniteListOptions struct {
 	// Height is in dots; zero means 120.
 	Height int
 	// Done hides the LOADING row: there is no more.
-	Done bool
+	Done func() bool
 }
 
-type InfiniteListResult struct {
-	Element ui.Element
-	// More asks for rows past the n there are.
-	More bool
-}
-
-type moreKey struct{}
-
-// asking remembers the length last asked past.
-type asking struct {
-	at   int
+// moreRow is an item, or the LOADING row after n.
+type moreRow[T any] struct {
+	item T
 	more bool
-	list ui.ListState
+	n    int
+}
+
+type moreKey[K comparable] struct {
+	key  K
+	more bool
+	n    int
 }
 
 // InfiniteList asks for more when its LOADING row shows.
-func InfiniteList(c *ui.Context, text string, n int, o InfiniteListOptions, row func(i int)) InfiniteListResult {
-	k := pixel.K(c)
-	box := ui.Box(c)
-	s := ui.Local(box, moreKey{}, func() asking { return asking{at: -1} })
-	res := InfiniteListResult{Element: box, More: s.more}
-	s.more = false
-	rows := n + 1
-	if o.Done {
-		rows = n
+func InfiniteList[T any, K comparable, V ui.ListValue[T]](label string, items V, key func(T) K, onMore func(), o InfiniteListOptions, row func(T)) ui.Element {
+	need("InfiniteList", label, "items", items)
+	needKey("InfiniteList", label, key)
+	need("InfiniteList", label, "onMore", onMore)
+	need("InfiniteList", label, "row", row)
+	k, c, all, done := pixel.K(), ui.Current(), reader[T](items), pixel.Flag(o.Done)
+	high := pixel.Or("InfiniteList Height", o.Height, 120)
+	rows := ui.NewMemoFunc(func() []moreRow[T] {
+		list, seen := all(), map[K]bool{}
+		out := make([]moreRow[T], 0, len(list)+1)
+		for _, it := range list {
+			unique("InfiniteList", label, seen, key(it))
+			out = append(out, moreRow[T]{item: it})
+		}
+		if !done.Get() {
+			out = append(out, moreRow[T]{more: true, n: len(list)})
+		}
+		return out
+	}, nil)
+	id := func(r moreRow[T]) moreKey[K] {
+		if r.more {
+			return moreKey[K]{more: true, n: r.n}
+		}
+		return moreKey[K]{key: key(r.item)}
 	}
-	var e ui.Element
-	box.Children(func() {
-		e = ui.List(c, &s.list, rows, pixel.Lazy(c, func(i int) {
-			if i < n {
-				row(i)
-				return
+	asked := -1
+	l := pixel.List(rows, id, func(r moreRow[T], _ ui.ListRow) {
+		if !r.more {
+			ui.Box().Style(s.Padding(0, k.D(3))).Children(func() { row(r.item) })
+			return
+		}
+		// Built as it nears the view: ask once per length.
+		c.Post(func() {
+			if asked != r.n {
+				asked = r.n
+				slog.Debug("8bit: list wants more", "label", label, "rows", r.n)
+				onMore()
 			}
-			// Built as it nears the view: ask once per length.
-			if s.at != n {
-				s.at, s.more = n, true
-				c.Invalidate()
-			}
-			ui.Row(c).Gap(k.D(4)).Padding(k.D(2), k.D(6)).AlignItems(ui.Center).Children(func() {
-				feedback.DotsLoader(c, k.Msg("loading"), feedback.DotsLoaderOptions{})
-				pixel.Text(c, k.Msg("loading"), pixel.TextOptions{Slot: pixel.Faint})
-			})
-		})).Padding(0, k.D(3)).Height(k.D(pixel.Or("InfiniteList Height", o.Height, 120))).Label(text)
-		veil(c, pixel.Current(c).Inert)
+		})
+		ui.Row().Style(s.Gap(k.D(4)), s.Padding(k.D(2), k.D(9)), s.Align(s.Center)).Children(func() {
+			feedback.DotsLoader(k.Msg("loading"), feedback.DotsLoaderOptions{})
+			pixel.Text(k.Msg("loading"), pixel.TextOptions{Slot: pixel.Faint})
+		})
 	})
-	well(c, box, pixel.State{Focus: e.FocusRing(false).FocusVisible()})
-	if res.More {
-		slog.Debug("8bit: list wants more", "label", text, "rows", n)
-	}
-	return res
+	l.Focusable().Label(label)
+	return well(l.Element, high)
 }

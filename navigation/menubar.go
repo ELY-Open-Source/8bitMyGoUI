@@ -3,6 +3,7 @@ package navigation
 import (
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
@@ -10,101 +11,91 @@ import (
 )
 
 type Menu struct {
+	ID    string
 	Title string
 	Items []MenuItem
 }
 
+func barID(m Menu) string { return m.ID }
+
 type MenuBarOptions struct {
-	Disabled bool
-}
-
-type MenuBarResult struct {
-	Element ui.Element
-	// Menu and Item are this frame's choice, else -1.
-	Menu, Item int
-}
-
-type barKey struct{}
-
-// bar is the open menu, its state and the pointer.
-type bar struct {
-	open int
-	m    menu
-	ptr  [2]float32
+	// OnChoose hears the menu's ID and the item's.
+	OnChoose func(menu, item string)
 }
 
 // MenuBar is a bar of menus; arrows go across, down.
-func MenuBar(c *ui.Context, text string, menus []Menu, o MenuBarOptions) MenuBarResult {
-	k := pixel.K(c)
-	off := o.Disabled || pixel.Current(c).Inert
-	row := ui.Row(c).Gap(k.D(2)).Padding(k.D(2), k.D(4)).AlignItems(ui.Center).FocusGroup(ui.Horizontal).Role(ui.RoleToolbar).Label(text)
-	b := ui.Local(row, barKey{}, func() bar { return bar{open: -1} })
-	res := MenuBarResult{Element: row, Menu: -1, Item: -1}
-	open := func(i int) {
-		b.open = i
-		b.m.show(menus[i].Items)
-	}
-	// The title keeps the focus and parks it while off.
-	if off && b.open >= 0 {
-		b.open = -1
-	}
-	if b.open >= 0 && !b.m.open {
-		b.open = -1
-	}
-	n := len(menus)
-	// Left and Right hand an open menu to its neighbor.
-	if b.open >= 0 {
-		left, right := pixel.Shortcut(row, 0, ui.KeyLeft), pixel.Shortcut(row, 0, ui.KeyRight)
-		switch {
-		case left:
-			open((b.open + n - 1) % n)
-		case right:
-			open((b.open + 1) % n)
-		}
-	}
-	// Only a moving pointer hands the bar to another title.
-	px, py, over := row.PointerPosition()
-	moved := over && [2]float32{px, py} != b.ptr
-	b.ptr = [2]float32{px, py}
-	var anchor ui.Element
-	row.Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+func MenuBar[V ui.ListValue[Menu]](text string, menus V, o MenuBarOptions) ui.Element {
+	k, in, all := pixel.K(), pixel.Keep(), listed("MenuBar", text, menus, barID)
+	root := ui.Row().Style(style.Gap(k.D(2)), style.Padding(k.D(2), k.D(4)), style.Align(style.Center)).
+		FocusGroup(ui.Horizontal).Role(ui.RoleToolbar).Label(text)
+	pixel.Paint(k, root, func(g pixel.Canvas) {
 		g.Rect(0, 0, g.W, g.H, pixel.Face)
 		g.HLine(0, g.H-1, g.W, pixel.Edge)
-	}).Children(func() {
-		for i, mn := range menus {
-			t := input.Button(c, mn.Title, input.ButtonOptions{Variant: input.Ghost, Size: input.Small, Disabled: o.Disabled})
-			if _, _, on := t.Element.PointerPosition(); on && moved && b.open >= 0 && i != b.open {
-				open(i)
-			}
-			if i == b.open {
-				anchor = t.Element
-			}
-			switch {
-			case t.Clicked && b.open == i:
-				b.open = -1
-			case t.Clicked:
-				open(i)
-				anchor = t.Element
-			case b.open < 0 && !off && t.Element.FocusWithin() && pixel.Shortcut(row, 0, ui.KeyDown):
-				open(i)
-				anchor = t.Element
+	}, nil)
+	opens := map[string]*ui.Signal[bool]{}
+	// shown is the ID of the open menu, if any.
+	shown := func() (string, bool) {
+		for id, open := range opens {
+			if open.Peek() {
+				return id, true
 			}
 		}
+		return "", false
+	}
+	turn := func(to string) {
+		if from, ok := shown(); ok && from != to {
+			opens[from].Set(false)
+			opens[to].Set(true)
+		}
+	}
+	// Left and Right hand an open menu to its neighbor.
+	across := func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 || ev.Key != ui.KeyLeft && ev.Key != ui.KeyRight {
+			return false
+		}
+		list := all.Peek()
+		from, _ := shown()
+		if i, n := place(list, from, barID), len(list); i >= 0 {
+			d := 1
+			if ev.Key == ui.KeyLeft {
+				d = n - 1
+			}
+			turn(list[(i+d)%n].ID)
+		}
+		return true
+	}
+	root.Children(func() {
+		pixel.For(func() []string {
+			var ids []string
+			for _, m := range all.Get() {
+				ids = append(ids, m.ID)
+			}
+			return ids
+		}, func(id string) string { return id }, func(id string) {
+			open := ui.NewSignal(false)
+			opens[id] = open
+			ui.OnCleanup(func() { delete(opens, id) })
+			menu := func() Menu {
+				list := all.Get()
+				if i := place(list, id, barID); i >= 0 {
+					return list[i]
+				}
+				return Menu{}
+			}
+			title := ui.NewMemo(func() string { return menu().Title })
+			el := input.Button(title, func() {}, input.ButtonOptions{Variant: pixel.Fixed(input.Ghost), Size: input.Small})
+			// MenuBase's click replaces the empty one.
+			m := el.MenuBase(open)
+			// Only a moving pointer hands the bar to another title.
+			el.OnPointerMove(func(_, _ float32) { turn(id) })
+			shutOver(k, el, open, false)
+			popup(k, in, m, open, func() []MenuItem { return menu().Items }, func(it MenuItem) {
+				slog.Debug("8bit: menu bar", "menu", title.Peek(), "item", it.Label)
+				if o.OnChoose != nil {
+					o.OnChoose(id, it.ID)
+				}
+			}, across)
+		})
 	})
-	if b.open >= 0 && anchor.Valid() {
-		items := menus[b.open].Items
-		res.Item = b.m.keys(row.Shortcut, items)
-		if _, clicked := b.m.list(c, anchor, items); clicked >= 0 {
-			res.Item = clicked
-		}
-		if res.Item >= 0 {
-			res.Menu = b.open
-			b.open = -1
-		}
-	}
-	if res.Item >= 0 {
-		slog.Debug("8bit: menu bar", "menu", menus[res.Menu].Title, "item", menus[res.Menu].Items[res.Item].Label)
-	}
-	return res
+	return root
 }

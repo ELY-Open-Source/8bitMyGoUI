@@ -1,14 +1,16 @@
 package navigation
 
 import (
-	"log/slog"
+	"reflect"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 type SidebarItem struct {
+	ID    string
 	Icon  *pixel.Sprite
 	Label string
 	// Badge is a short count or word at the right.
@@ -16,49 +18,67 @@ type SidebarItem struct {
 }
 
 type SidebarSection struct {
+	ID    string
 	Title string
 	Items []SidebarItem
 }
 
+func sectionID(s SidebarSection) string { return s.ID }
+func sideID(it SidebarItem) string      { return it.ID }
+
 type SidebarOptions struct {
 	// Width is in dots; zero means 140.
-	Width    int
-	Disabled bool
-}
-
-type SidebarResult struct {
-	Element ui.Element
-	Changed bool
+	Width int
 }
 
 // Sidebar lists sections of items; Up and Down choose.
-func Sidebar(c *ui.Context, text string, sections []SidebarSection, selected *int, o SidebarOptions) SidebarResult {
-	k := pixel.K(c)
+func Sidebar[V ui.ListValue[SidebarSection]](text string, sections V, selected *ui.Signal[string], o SidebarOptions) ui.Element {
+	needs("Sidebar", text, selected != nil, "non-nil selected signal")
+	k := pixel.K()
 	w := pixel.Or("Sidebar Width", o.Width, 140)
-	res := SidebarResult{}
-	// The bases turn before they learn they are off.
-	n, v := 0, *selected
-	res.Element = ui.RadioGroup(c, func() {
-		for _, sec := range sections {
-			if sec.Title != "" {
-				pixel.Text(c, sec.Title, pixel.TextOptions{Slot: pixel.Faint})
-			}
-			for _, it := range sec.Items {
-				i := n
-				n++
-				shell, _, st := pixel.Shell(c, func() ui.Element {
-					return ui.RadioBase(c, &v, i).Label(it.Label).Disabled(o.Disabled)
-				})
-				shell.Size(k.D(w), k.D(pixel.LineHeight+2)).Draw(func(p *ui.Painter, r ui.Rect) {
-					entry(k.Canvas(p, r), it, i == *selected, st)
-				})
-			}
+	read := listed("Sidebar", text, sections, sectionID)
+	// Item IDs are one set across the sections.
+	all := ui.NewMemoFunc(func() []SidebarSection {
+		var items []SidebarItem
+		for _, sec := range read.Get() {
+			items = append(items, sec.Items...)
 		}
-	}).Gap(k.D(1)).Label(text)
-	if res.Changed = keep(c, v, selected, o.Disabled); res.Changed {
-		slog.Debug("8bit: sidebar", "label", text, "selected", *selected)
-	}
-	return res
+		unique("Sidebar", text, items, sideID)
+		return read.Get()
+	}, func(a, b []SidebarSection) bool { return reflect.DeepEqual(a, b) })
+	var root ui.Element
+	root = ui.RadioGroup(func() {
+		pixel.For(func() []string {
+			var ids []string
+			for _, sec := range all.Get() {
+				ids = append(ids, sec.ID)
+			}
+			return ids
+		}, func(id string) string { return id }, func(id string) {
+			section := func() SidebarSection {
+				list := all.Get()
+				if i := place(list, id, sectionID); i >= 0 {
+					return list[i]
+				}
+				return SidebarSection{}
+			}
+			title := ui.NewMemo(func() string { return section().Title })
+			ui.Column().Style(style.Gap(k.D(1))).Children(func() {
+				pixel.Show(func() bool { return title.Get() != "" }, func() { pixel.Text(title, pixel.TextOptions{Slot: pixel.Faint}) })
+				each(func() []SidebarItem { return section().Items }, sideID, func(id string, it *ui.Memo[SidebarItem]) {
+					el := choice("sidebar", text, id, selected, &root, func() string { return it.Get().Label })
+					on := ui.NewMemo(func() bool { return selected.Get() == id })
+					el.Style(style.Width(k.D(w)), style.Height(k.D(pixel.LineHeight+2)))
+					pixel.Paint(k, el, func(g pixel.Canvas) { entry(g, it.Peek(), on.Peek(), g.State(el)) }, func() {
+						on.Get()
+						it.Get()
+					})
+				})
+			})
+		})
+	})
+	root.Label(text).Style(style.Gap(k.D(1)))
+	return root
 }
 
 // entry draws a sidebar row: icon, label, badge.

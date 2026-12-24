@@ -16,13 +16,13 @@ type SkeletonOptions struct {
 }
 
 // Skeleton stands in for content; a dithered shine sweeps it.
-func Skeleton(c *ui.Context, o SkeletonOptions) ui.Element {
-	k := pixel.K(c)
+func Skeleton(o SkeletonOptions) ui.Element {
+	k := pixel.K()
 	n := pixel.Or("Skeleton Lines", o.Lines, 3)
 	w := pixel.Or("Skeleton Width", o.Width, 160)
 	h := n*12 - 4
-	return ui.Box(c).Role(ui.RoleStatus).Label(k.Msg("loading")).Size(k.D(w), k.D(max(h, 24))).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := ui.Box().Role(ui.RoleStatus).Label(k.Msg("loading")).Style(size(k, w, max(h, 24)))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
 		x := 0
 		var shapes [][4]int
 		if o.Avatar {
@@ -40,5 +40,6 @@ func Skeleton(c *ui.Context, o SkeletonOptions) ui.Element {
 			g.Dither(s[0], s[1], s[2], s[3], pixel.Shade, pixel.Face, 4)
 			g.Clip(s[0], s[1], s[2], s[3], func() { g.Veil(shine, s[1], 16, s[3], pixel.Lit, 6) })
 		}
-	})
+	}, nil)
+	return el
 }

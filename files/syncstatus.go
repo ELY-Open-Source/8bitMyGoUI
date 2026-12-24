@@ -3,6 +3,7 @@ package files
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -88,22 +89,31 @@ var syncs = [...]struct {
 }
 
 // SyncStatus is a cloud: synced, syncing (arrows turning) or failed.
-func SyncStatus(c *ui.Context, state SyncState, o SyncStatusOptions) ui.Element {
-	k := pixel.K(c)
-	if state < Synced || state > SyncFailed {
-		panic(fmt.Sprintf("files: SyncStatus state %d", state))
-	}
-	s := syncs[state]
-	say := k.Msg(s.msg)
-	return ui.Box(c).Size(k.D(16+pixel.Measure(say)), k.D(16)).Role(ui.RoleStatus).Label(say).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+func SyncStatus(state func() SyncState, o SyncStatusOptions) ui.Element {
+	need("SyncStatus", "", "state", state)
+	k := pixel.K()
+	now := ui.NewMemo(func() SyncState {
+		v := state()
+		if v < Synced || v > SyncFailed {
+			panic(fmt.Sprintf("files: SyncStatus state %d", v))
+		}
+		return v
+	})
+	now.Peek()
+	say := func() string { return k.Msg(syncs[now.Get()].msg) }
+	el := ui.Box().Style(s.Width(func() float32 { return k.D(16 + pixel.Measure(say())) }), s.Height(k.D(16))).
+		Role(ui.RoleStatus).Label(say)
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		at := now.Peek()
+		v := syncs[at]
 		g.Sprite(0, 3, cloud, 0, pixel.Ink, 1)
 		// Syncing is work, so it turns under Reduce Motion.
 		frame := 0
-		if state == Syncing {
+		if at == Syncing {
 			frame = g.Busy(4) % 4
 		}
-		g.Sprite(7, 8, s.mark, frame, pixel.Ink, 1)
-		g.Text(16, 0, say, s.ink, 1)
-	})
+		g.Sprite(7, 8, v.mark, frame, pixel.Ink, 1)
+		g.Text(16, 0, k.Msg(v.msg), v.ink, 1)
+	}, func() { now.Get() })
+	return el
 }

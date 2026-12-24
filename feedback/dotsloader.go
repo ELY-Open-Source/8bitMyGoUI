@@ -9,10 +9,10 @@ import (
 type DotsLoaderOptions struct{}
 
 // DotsLoader bounces three dots in turn.
-func DotsLoader(c *ui.Context, text string, o DotsLoaderOptions) ui.Element {
-	k := pixel.K(c)
-	return ui.Box(c).Role(ui.RoleProgress).Label(text).Size(k.D(18), k.D(8)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+func DotsLoader(text string, o DotsLoaderOptions) ui.Element {
+	k := pixel.K()
+	el := ui.Box().Role(ui.RoleProgress).Label(text).Style(size(k, 18, 8))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
 		up := g.Busy(6) % 4
 		for i := range 3 {
 			y, ink := 4, pixel.Faint
@@ -21,5 +21,6 @@ func DotsLoader(c *ui.Context, text string, o DotsLoaderOptions) ui.Element {
 			}
 			g.Rect(i*7, y, 4, 4, ink)
 		}
-	})
+	}, nil)
+	return el
 }

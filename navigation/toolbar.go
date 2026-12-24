@@ -1,6 +1,7 @@
 package navigation
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -9,10 +10,11 @@ import (
 type ToolbarOptions struct{}
 
 // Toolbar holds tool buttons as one Tab stop; arrows move.
-func Toolbar(c *ui.Context, text string, o ToolbarOptions, content func()) ui.Element {
-	k := pixel.K(c)
-	return ui.Row(c).AlignSelf(ui.Start).Gap(k.D(2)).Padding(k.D(3)).AlignItems(ui.Center).Role(ui.RoleToolbar).Label(text).FocusGroup(ui.Horizontal).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		g.Frame(0, 0, g.W, g.H, pixel.Raised, pixel.Face)
-	}).Children(content)
+func Toolbar(text string, o ToolbarOptions, content func()) ui.Element {
+	needs("Toolbar", text, content != nil, "non-nil content")
+	k := pixel.K()
+	root := ui.Row().Style(style.AlignSelf(style.Start), style.Gap(k.D(2)), style.Padding(k.D(3)), style.Align(style.Center)).
+		Role(ui.RoleToolbar).Label(text).FocusGroup(ui.Horizontal)
+	pixel.Paint(k, root, func(g pixel.Canvas) { g.Frame(0, 0, g.W, g.H, pixel.Raised, pixel.Face) }, nil)
+	return root.Children(content)
 }

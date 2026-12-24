@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/display"
@@ -26,12 +27,12 @@ type ItemSlotOptions struct {
 }
 
 // ItemSlot shows an item, count, rarity edge and cooldown.
-func ItemSlot(c *ui.Context, it Item, o ItemSlotOptions) ui.Element {
-	k := pixel.K(c)
+func ItemSlot(it Item, o ItemSlotOptions) ui.Element {
+	k := pixel.K()
 	o.check()
-	return ui.Box(c).Role(ui.RoleImage).Label(it.String()).Size(k.D(SlotSize), k.D(SlotSize)).Draw(func(p *ui.Painter, r ui.Rect) {
-		DrawSlot(k.Canvas(p, r), 0, 0, it, o)
-	})
+	el := ui.Box().Role(ui.RoleImage).Label(it.String()).Style(s.Width(k.D(SlotSize)), s.Height(k.D(SlotSize)))
+	pixel.Paint(k, el, func(g pixel.Canvas) { DrawSlot(g, 0, 0, it, o) }, nil)
+	return el
 }
 
 func (o ItemSlotOptions) check() {
