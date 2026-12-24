@@ -7,21 +7,21 @@ import (
 )
 
 type FlashOptions struct {
-	// Cue flashes each time it changes.
-	Cue int
+	// Cue follows and flashes each time it changes.
+	Cue func() int
 	// Slot fills the flash; zero means Lit.
 	Slot pixel.Slot
 }
 
 // Flash fills content with a slot one step, then half.
-func Flash(c *ui.Context, o FlashOptions, content func()) ui.Element {
-	k := pixel.K(c)
-	s := slotOr(o.Slot, pixel.Lit)
-	e := ui.Column(c)
+func Flash(o FlashOptions, content func()) ui.Element {
+	checkContent("Flash", content)
+	checkSlot("Flash", "", o.Slot)
+	s, e := slotOr(o.Slot, pixel.Lit), ui.Column()
 	// Reduce Motion never flashes.
-	step := k.Shot(c, e, o.Cue, 10, 2)
-	return cover(k, e, func(g pixel.Canvas) {
-		switch step {
+	m := pixel.Cued(e, pixel.Flag(o.Cue).Get, 10, 2)
+	return cover(pixel.K(), e, func(g pixel.Canvas) {
+		switch g.Shot(m) {
 		case 0:
 			g.Rect(0, 0, g.W, g.H, s)
 		case 1:

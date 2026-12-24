@@ -29,6 +29,11 @@ func ownedHandlers(p goPackage) (seen int, faults []string) {
 			case *ast.CallExpr:
 				seen++
 				called[bare(n.Fun)] = n
+				// pixel.Paint sets Draw on its second argument.
+				sel, ok := bare(n.Fun).(*ast.SelectorExpr)
+				if ok && sel.Sel.Name == "Paint" && x.packageOf(sel.X) == module+"pixel" && len(n.Args) > 1 && !x.made(n.Args[1]) {
+					faults = append(faults, fmt.Sprintf("%s: Draw set on what no listed constructor made", at(sel.Sel)))
+				}
 			case *ast.SelectorExpr:
 				if owned[n.Sel.Name] && !fields[n] && !x.allows(n, called[n]) {
 					faults = append(faults, fmt.Sprintf("%s: %s set on what no listed constructor made", at(n.Sel), n.Sel.Name))
@@ -120,6 +125,9 @@ func TestOwnedHandlerCases(t *testing.T) {
 		one("a shell around a variable", `el := ui.Box(); pixel.Shell(el).OnClick(fn)`),
 		one("pixel's text", `pixel.Text("a", o).DrawOver(fn)`, "DrawOver set"),
 		one("pixel's list", `pixel.List(xs, key, row).OnClick(fn)`, "OnClick set"),
+		one("painted", `el := ui.Box(); pixel.Paint(k, el, fn, nil); pixel.Paint(k, pixel.Shell(ui.Row()), fn, nil)`),
+		one("a component painted", `pixel.Paint(k, input.Button("Save", save, o), fn, nil)`, "a.go:14: Draw set"),
+		one("painted, set twice", "el := ui.Box()\nel = input.Toggle(on, o)\npixel.Paint(k, el, fn, nil)", "a.go:16: Draw set"),
 		one("a variable of the package", "}\n\nvar kept = ui.Box()\n\nfunc g() {\nkept.OnClick(fn)", "a.go:19: OnClick set"),
 		one("a base", `input.SlideBase("a", v, o).Draw(fn)`, "Draw set"),
 		{"in a test", "gallery/a_test.go", body("gallery", `input.Button("Save", save, o).OnClick(fn)`), []string{"OnClick set"}},

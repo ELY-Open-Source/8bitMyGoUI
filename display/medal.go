@@ -30,19 +30,19 @@ type MedalOptions struct {
 }
 
 // Medal is a ribboned medal showing its rank.
-func Medal(c *ui.Context, r Rank, o MedalOptions) ui.Element {
+func Medal(r Rank, o MedalOptions) ui.Element {
 	if r > Bronze {
 		panic(fmt.Sprintf("display: unknown Rank %d", r))
 	}
-	k, sc := pixel.K(c), scale(o.Scale)
+	k, sc := pixel.K(), scale(o.Scale)
 	name := k.Msg([...]string{"gold", "silver", "bronze"}[r])
-	return art(c, k, name, 11*sc, 18*sc, func(g pixel.Canvas) {
+	return art(k, name, k.D(11*sc), k.D(18*sc), func(g pixel.Canvas) {
 		g.Sprite(0, 0, ribbon, 0, pixel.Ink, sc)
 		g.Disc(5*sc, 12*sc, 5*sc, pixel.Edge)
 		g.Disc(5*sc, 12*sc, 5*sc-1, pixel.Shade)
 		metal(g, r, 5*sc, 12*sc, 5*sc-2)
 		g.Micro(5*sc-1, 12*sc-2, itoa(int(r)+1), pixel.Edge, 1)
-	})
+	}, nil)
 }
 
 // metal fills a disc in the rank's colors.

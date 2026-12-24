@@ -9,8 +9,8 @@ import (
 )
 
 type ExplosionOptions struct {
-	// Cue sets off a blast each time it changes.
-	Cue int
+	// Cue follows and sets off a blast as it changes.
+	Cue func() int
 	// Size is the square's side in dots; zero means 48.
 	Size  int
 	Label string
@@ -22,24 +22,22 @@ const blastSteps = 8
 var debrisSlots = []pixel.Slot{pixel.Warn, pixel.Bad, pixel.Faint}
 
 // Explosion bursts, breaks into smoke and throws debris.
-func Explosion(c *ui.Context, o ExplosionOptions) ui.Element {
-	k := pixel.K(c)
+func Explosion(o ExplosionOptions) ui.Element {
+	k, cue := pixel.K(), pixel.Flag(o.Cue)
 	n := pixel.Or("Explosion Size", o.Size, 48)
-	e := box(c, k, o.Label, n, n)
-	step := k.Shot(c, e, o.Cue, 12, blastSteps)
-	return e.Draw(func(p *ui.Painter, r ui.Rect) {
-		if step == blastSteps {
-			return
+	e := box(k, o.Label, n, n)
+	m := pixel.Cued(e, cue.Get, 12, blastSteps)
+	return paint(k, e, func() { cue.Get() }, func(g pixel.Canvas) {
+		if step := g.Shot(m); step < blastSteps {
+			blast(g, k.Palette().Peek(), step, cue.Peek())
 		}
-		g := k.Canvas(p, r)
-		g.Clip(0, 0, g.W, g.H, func() { blast(g, k, step, o.Cue) })
 	})
 }
 
 // blast sizes rings and puffs in sixteenths of the box.
-func blast(g pixel.Canvas, k pixel.Kit, step, seed int) {
+func blast(g pixel.Canvas, pal *pixel.Palette, step, seed int) {
 	cx, cy, u := g.W/2, g.H/2, max(1, g.W/16)
-	hot := light(k)
+	hot := light(pal)
 	switch step {
 	case 0:
 		g.Disc(cx, cy, 2*u, pixel.Warn)

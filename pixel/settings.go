@@ -175,6 +175,28 @@ func (k Kit) Follow(el ui.Element, reads func()) {
 	})
 }
 
+// Paint draws el by fn once reads ran through.
+func Paint(k Kit, el ui.Element, fn func(g Canvas), reads func()) {
+	switch {
+	case !el.Valid():
+		panic("pixel: Paint requires live el element")
+	case fn == nil:
+		panic("pixel: Paint requires non-nil fn")
+	}
+	ready := false
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		if ready {
+			fn(k.Canvas(p, r))
+		}
+	})
+	k.Follow(el, func() {
+		if reads != nil {
+			reads()
+		}
+		ready = true
+	})
+}
+
 // theme keeps MyGo's drawing in the palette; row highlights clear.
 func theme(p *Palette) *ui.Theme {
 	t := ui.LightTheme()
@@ -184,7 +206,9 @@ func theme(p *Palette) *ui.Theme {
 	t.Border, t.Text, t.TextMuted = c[Edge], c[Ink], c[Faint]
 	t.Accent, t.AccentHover, t.AccentPressed, t.AccentText = style.Transparent, c[AccentLit], c[Accent], c[AccentInk]
 	t.Danger, t.Warning, t.Success = c[Bad], c[Warn], c[Good]
-	t.Selection, t.Focus, t.Scrollbar, t.Radius = c[AccentLit], c[Accent], style.Transparent, 0
+	t.Selection, t.Scrollbar, t.Radius = c[AccentLit], style.Transparent, 0
+	// Controls mark their focus; ui.Split's ring cannot be turned off.
+	t.Focus = style.Transparent
 	return t
 }
 

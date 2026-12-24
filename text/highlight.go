@@ -1,6 +1,7 @@
 package text
 
 import (
+	"fmt"
 	"unicode"
 
 	"github.com/egoist/mygo/ui"
@@ -15,18 +16,18 @@ type HighlightOptions struct {
 }
 
 // Highlight marks each match of query in s, ignoring case.
-func Highlight(c *ui.Context, s, query string, o HighlightOptions) ui.Element {
-	k := pixel.K(c)
+func Highlight[S, Q ui.StringValue](s S, query Q, o HighlightOptions) ui.Element {
+	k, read := pixel.K(), words("Highlight", s, o.Slot, o.Mark)
+	find := words(fmt.Sprintf("Highlight %q query", read.Peek()), query)
 	mark := slotOr(o.Mark, pixel.Warn)
-	rs := []rune(s)
-	spans := matches(rs, []rune(query))
-	return block(c, k, s, pixel.Measure(s), pixel.LineHeight, func(g pixel.Canvas) {
-		for _, sp := range spans {
+	return block(k, read, wide(1, 0), pixel.LineHeight, func(g pixel.Canvas, s string) {
+		rs := []rune(s)
+		for _, sp := range matches(rs, []rune(find.Peek())) {
 			x0, x1 := pixel.Measure(string(rs[:sp[0]])), pixel.Measure(string(rs[:sp[1]]))
 			g.Veil(x0, 2, x1-x0, pixel.LineHeight-4, mark, 10)
 		}
 		g.Text(0, 0, s, o.Slot, 1)
-	})
+	}, func() { find.Get() })
 }
 
 // matches are the rune spans of q in s.

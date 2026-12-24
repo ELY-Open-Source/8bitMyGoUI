@@ -13,18 +13,15 @@ type RainOptions struct {
 }
 
 // Rain slants streaks down; each splashes as it lands.
-func Rain(c *ui.Context, o RainOptions) ui.Element {
-	k := pixel.K(c)
+func Rain(o RainOptions) ui.Element {
+	k := pixel.K()
 	w, h := size("Rain", o.Width, o.Height, 160, 96)
-	return box(c, k, o.Label, w, h).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		g.Clip(0, 0, g.W, g.H, func() { rain(g, k, g.Step(12)) })
-	})
+	return paint(k, box(k, o.Label, w, h), nil, func(g pixel.Canvas) { rain(g, k.Palette().Peek(), g.Step(12)) })
 }
 
 // rain drops fall three rows, a dot left, each step.
-func rain(g pixel.Canvas, k pixel.Kit, step int) {
-	s := pick(k, pixel.Faint, pixel.Info)
+func rain(g pixel.Canvas, pal *pixel.Palette, step int) {
+	s := pick(pal, pixel.Faint, pixel.Info)
 	fall := (g.H+4)/3 + 1
 	for i := range g.W * g.H / 160 {
 		p := wrap(step+rnd(i, 30), fall+3)

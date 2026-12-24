@@ -1,56 +1,45 @@
 package chart
 
 import (
-	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type LegendOptions struct {
-	Disabled bool
-}
-
-type LegendResult struct {
-	Element ui.Element
-	Changed bool
-}
-
 // Legend names series by swatch; clicks hide or show one.
-func Legend(c *ui.Context, text string, series []Series, hidden []bool, o LegendOptions) LegendResult {
-	k := pixel.K(c)
-	if len(hidden) != len(series) {
-		panic(fmt.Sprintf("chart: Legend has %d series and %d hidden flags", len(series), len(hidden)))
+func Legend(text string, series []Series, hidden *ui.Set[string]) ui.Element {
+	given("Legend", text, "hidden", hidden)
+	checkSeries("Legend", text, series)
+	k, inks := pixel.K(), map[string]pixel.Slot{}
+	for i, it := range series {
+		inks[it.ID] = pick(it.Slot, i)
 	}
-	row := ui.Row(c).Gap(k.D(8)).FocusGroup(ui.Horizontal).Role(ui.RoleGroup).Label(text)
-	res := LegendResult{Element: row}
-	row.Children(func() {
-		for i, s := range series {
-			shown := !hidden[i]
-			shell, base, st := pixel.Shell(c, func() ui.Element { return ui.ToggleBase(c, &shown).Label(s.Name).Disabled(o.Disabled) })
-			// The base turns before it learns it is off.
-			if base.Changed() && !base.IsDisabled() {
-				hidden[i], res.Changed = !shown, true
-				slog.Debug("8bit: legend", "label", text, "series", s.Name, "shown", shown)
-			}
-			shown = !hidden[i]
-			ink := pick(s.Slot, i)
-			shell.Size(k.D(10+pixel.Measure(s.Name)), k.D(pixel.LineHeight)).Draw(func(p *ui.Painter, r ui.Rect) {
-				g := k.Canvas(p, r)
+	row := ui.Row().Style(s.Gap(k.D(8))).FocusGroup(ui.Horizontal).Role(ui.RoleGroup).Label(text)
+	return row.Children(func() {
+		pixel.For(series, func(it Series) string { return it.ID }, func(it Series) {
+			shown := ui.NewMemo(func() bool { return !hidden.Has(it.ID) })
+			key := pixel.Shell(ui.ButtonBase().Role(ui.RoleToggleButton).Label(it.Name).Checked(shown))
+			key.Style(s.Size(k.D(10+pixel.Measure(it.Name)), s.Length(k.D(pixel.LineHeight))))
+			key.OnClick(func() {
+				hidden.Toggle(it.ID)
+				slog.Debug("8bit: legend", "label", text, "series", it.Name, "shown", shown.Peek())
+				row.SetChanged()
+			})
+			pixel.Paint(k, key, func(g pixel.Canvas) {
 				name := pixel.Ink
-				if shown {
-					g.Rect(0, 5, 6, 6, ink)
+				if shown.Peek() {
+					g.Rect(0, 5, 6, 6, inks[it.ID])
 				} else {
 					g.Rect(0, 5, 6, 6, pixel.Edge)
 					g.Rect(1, 6, 4, 4, pixel.Well)
 					name = pixel.Faint
 				}
-				g.Text(10, 0, s.Name, name, 1)
-				g.Finish(st)
-			})
-		}
+				g.Text(10, 0, it.Name, name, 1)
+				g.Finish(g.State(key))
+			}, func() { shown.Get() })
+		})
 	})
-	return res
 }

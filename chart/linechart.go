@@ -14,15 +14,25 @@ type LineChartOptions struct {
 }
 
 // LineChart draws series as Bresenham lines with square markers.
-func LineChart(c *ui.Context, text string, labels []string, series []Series, o LineChartOptions) ui.Element {
-	k := pixel.K(c)
+func LineChart[V ui.ListValue[Series]](text string, labels []string, series V, o LineChartOptions) ui.Element {
+	given("LineChart", text, "series", series)
 	w, h := size("LineChart", o.Width, o.Height, 160, 80)
-	p := fitSeries(labels, series, w, h)
-	return ui.Box(c).Size(k.D(w), k.D(h)).Role(ui.RoleImage).Label(text).Description(readSeries(labels, series)).Draw(func(pt *ui.Painter, r ui.Rect) {
-		g := k.Canvas(pt, r)
-		p.grid(g, labels)
-		lines(g, p, len(labels), series)
-	})
+	type fitted struct {
+		plot
+		series []Series
+	}
+	read := list[Series](series)
+	drawn := ui.NewMemoFunc(func() fitted {
+		all := read()
+		checkSeries("LineChart", text, all)
+		return fitted{fitSeries(labels, all, w, h), all}
+	}, nil)
+	told := func() string { return readSeries(labels, drawn.Get().series) }
+	return picture(text, w, h, told, func(g pixel.Canvas) {
+		f := drawn.Peek()
+		f.grid(g, labels)
+		lines(g, f.plot, len(labels), f.series)
+	}, func() { drawn.Get() })
 }
 
 // fitSeries checks series against labels and fits their range.

@@ -15,37 +15,43 @@ type ScrambleTextOptions struct {
 	FPS int
 }
 
-type scrambleKey struct{}
+// decoding is a scramble's first step, or −1, and latest.
+type decoding struct{ start, step int }
 
-type scrambleState struct {
-	text        string
-	start, step int
+// settled is how many of n runes stand; now steps.
+func (m *decoding) settled(n int, still bool, now func() int) int {
+	if still || (m.step-m.start)/2 >= n {
+		return n
+	}
+	m.step = now()
+	return min(n, (m.step-m.start)/2)
 }
 
 // ScrambleText settles from random glyphs to s, left to right.
-func ScrambleText(c *ui.Context, s string, o ScrambleTextOptions) ui.Element {
-	k, sc := pixel.K(c), scale(o.Scale)
-	fps := pixel.Or("ScrambleText FPS", o.FPS, 15)
-	rs := []rune(s)
-	e := ui.Box(c).Size(k.D(pixel.Measure(s)*sc), k.D(pixel.LineHeight*sc)).Label(s).Role(ui.RoleText)
-	st := ui.Local(e, scrambleKey{}, func() scrambleState { return scrambleState{start: -1} })
-	if st.text != s {
-		*st = scrambleState{text: s, start: -1}
+func ScrambleText[S ui.StringValue](s S, o ScrambleTextOptions) ui.Element {
+	k, read, sc := pixel.K(), words("ScrambleText", s, o.Slot), scale(o.Scale)
+	fps := rate("ScrambleText", read, o.FPS, 15)
+	m, c := decoding{start: -1}, ui.Current()
+	type cue struct {
+		text  string
+		still bool
 	}
-	settled := len(rs)
-	if !k.Reduce() && (st.start < 0 || (st.step-st.start)/2 < len(rs)) {
-		st.step = k.Tick(c, fps)
-		if st.start < 0 {
-			st.start = st.step
+	// Out of view nothing paints, yet a scramble keeps time.
+	ui.Watch(func() cue { return cue{read.Get(), k.Reduce().Get()} }, func(v, was cue) {
+		if v.text != was.text {
+			m.start = -1
 		}
-		settled = min(len(rs), (st.step-st.start)/2)
-	}
-	step := st.step
-	return e.Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+		if !v.still && m.start < 0 {
+			at := frame(c.Now(), fps)
+			m = decoding{start: at, step: at}
+		}
+	})
+	return block(k, read, wide(sc, 0), pixel.LineHeight*sc, func(g pixel.Canvas, s string) {
+		n := len([]rune(s))
+		settled := m.settled(n, g.Reduce(), func() int { return g.Step(fps) })
 		each(s, sc, func(i int, ch rune, x int) {
 			if i >= settled && ch != ' ' {
-				ch = rune(scrambleRunes[noise(len(rs), i, step)%uint32(len(scrambleRunes))])
+				ch = rune(scrambleRunes[noise(n, i, m.step)%uint32(len(scrambleRunes))])
 			}
 			g.Text(x, 0, string(ch), o.Slot, sc)
 		})

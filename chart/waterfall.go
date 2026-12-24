@@ -14,8 +14,7 @@ type WaterfallOptions struct {
 }
 
 // Waterfall walks a running total: Good up, Bad down.
-func Waterfall(c *ui.Context, text string, labels []string, deltas []float64, o WaterfallOptions) ui.Element {
-	k := pixel.K(c)
+func Waterfall(text string, labels []string, deltas []float64, o WaterfallOptions) ui.Element {
 	if len(labels) != len(deltas) || len(deltas) == 0 {
 		panic(fmt.Sprintf("chart: Waterfall has %d labels for %d steps", len(labels), len(deltas)))
 	}
@@ -26,8 +25,7 @@ func Waterfall(c *ui.Context, text string, labels []string, deltas []float64, o 
 	}
 	lo, hi := span(totals)
 	p := fit(lo, hi, w, h, labels)
-	return ui.Box(c).Size(k.D(w), k.D(h)).Role(ui.RoleImage).Label(text).Description(read(labels, deltas)).Draw(func(pt *ui.Painter, r ui.Rect) {
-		g := k.Canvas(pt, r)
+	return picture(text, w, h, read(labels, deltas), func(g pixel.Canvas) {
 		p.grid(g, labels)
 		bw := max(1, p.w/len(deltas)*2/3)
 		for i, d := range deltas {
@@ -42,5 +40,5 @@ func Waterfall(c *ui.Context, text string, labels []string, deltas []float64, o 
 				g.Checker(x+bw, b, p.slot(i+1, len(deltas))-bw/2-x-bw, 1, pixel.Edge)
 			}
 		}
-	})
+	}, nil)
 }

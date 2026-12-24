@@ -13,11 +13,14 @@ type StampOptions struct {
 }
 
 // Stamp is a rubber-stamp mark whose border wears unevenly.
-func Stamp(c *ui.Context, s string, o StampOptions) ui.Element {
-	k := pixel.K(c)
-	ink := slotOr(o.Slot, pixel.Bad)
-	w, h := pixel.Measure(s)+12, pixel.LineHeight+8
-	return art(c, k, s, w, h, func(g pixel.Canvas) {
+func Stamp[T ui.StringValue](text T, o StampOptions) ui.Element {
+	s := words("Stamp", "text", text)
+	k, ink := pixel.K(), slotOr(who("Stamp", s.Peek()), o.Slot, pixel.Bad)
+	const h = pixel.LineHeight + 8
+	width := func(s string) int { return pixel.Measure(s) + 12 }
+	return art(k, s, func() float32 { return k.D(width(s.Get())) }, k.D(h), func(g pixel.Canvas) {
+		s := s.Peek()
+		w := width(s)
 		ring := func(in int) {
 			for i := in; i < w-in; i++ {
 				worn(g, o.Seed, i, in, ink)
@@ -31,7 +34,7 @@ func Stamp(c *ui.Context, s string, o StampOptions) ui.Element {
 		ring(0)
 		ring(2)
 		g.Text(6, 4, s, ink, 1)
-	})
+	}, nil)
 }
 
 // worn inks a border dot unless seeded wear skips it.

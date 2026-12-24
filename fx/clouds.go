@@ -13,13 +13,10 @@ type CloudsOptions struct {
 }
 
 // Clouds drift by: far ones slowly, near ones faster.
-func Clouds(c *ui.Context, o CloudsOptions) ui.Element {
-	k := pixel.K(c)
+func Clouds(o CloudsOptions) ui.Element {
+	k := pixel.K()
 	w, h := size("Clouds", o.Width, o.Height, 160, 96)
-	return box(c, k, o.Label, w, h).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		g.Clip(0, 0, g.W, g.H, func() { clouds(g, g.Step(8)) })
-	})
+	return paint(k, box(k, o.Label, w, h), nil, func(g pixel.Canvas) { clouds(g, g.Step(8)) })
 }
 
 // clouds drifts two layers across the top third of g.

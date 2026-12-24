@@ -3,6 +3,7 @@ package display
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -18,10 +19,10 @@ const (
 )
 
 type BubbleOptions struct {
-	// Tail is the side the tail leaves from.
-	Tail Side
-	// At offsets the tail along its side; zero means 8.
-	At int
+	// Tail follows: the side the tail leaves from.
+	Tail func() Side
+	// At follows, offsetting the tail; zero means 8.
+	At func() int
 	// Fill is the bubble's slot; zero means Lit.
 	Fill pixel.Slot
 }
@@ -29,18 +30,26 @@ type BubbleOptions struct {
 const tailLen = 5
 
 // Bubble is a speech bubble with a tail around children.
-func Bubble(c *ui.Context, o BubbleOptions, children func()) ui.Element {
-	if o.Tail > Right {
-		panic(fmt.Sprintf("display: unknown Side %d", o.Tail))
-	}
-	k := pixel.K(c)
-	at, fill := pixel.Or("Bubble At", o.At, 8), slotOr(o.Fill, pixel.Lit)
-	pad := [4]int{6, 8, 6, 8}
-	pad[[...]int{Bottom: 2, Top: 0, Left: 3, Right: 1}[o.Tail]] += tailLen
-	return ui.Column(c).Padding(k.D(pad[0]), k.D(pad[1]), k.D(pad[2]), k.D(pad[3])).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+func Bubble(o BubbleOptions, children func()) ui.Element {
+	k, fill := pixel.K(), slotOr("Bubble", o.Fill, pixel.Lit)
+	side, offset := pixel.Flag(o.Tail), pixel.Flag(o.At)
+	tail := ui.NewMemo(func() Side {
+		s := side.Get()
+		if s > Right {
+			panic(fmt.Sprintf("display: unknown Side %d", s))
+		}
+		return s
+	})
+	at := ui.NewMemo(func() int { return pixel.Or("Bubble At", offset.Get(), 8) })
+	el := ui.Column().Style(s.Padding(func() s.Edges {
+		pad := [4]int{6, 8, 6, 8}
+		pad[[...]int{Bottom: 2, Top: 0, Left: 3, Right: 1}[tail.Get()]] += tailLen
+		return s.Pad(k.D(pad[0]), k.D(pad[1]), k.D(pad[2]), k.D(pad[3]))
+	}))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		tail, at := tail.Peek(), at.Peek()
 		x, y, w, h := 0, 0, g.W, g.H
-		switch o.Tail {
+		switch tail {
 		case Bottom:
 			h -= tailLen
 		case Top:
@@ -56,7 +65,7 @@ func Bubble(c *ui.Context, o BubbleOptions, children func()) ui.Element {
 		g.Frame(x, y, w, h, pixel.Notched, fill)
 		for i := range tailLen {
 			n := tailLen - i
-			switch o.Tail {
+			switch tail {
 			case Bottom:
 				g.HLine(x+at-1, y+h-1+i, n+1, pixel.Edge)
 				g.HLine(x+at, y+h-1+i, n-1, fill)
@@ -71,5 +80,12 @@ func Bubble(c *ui.Context, o BubbleOptions, children func()) ui.Element {
 				g.VLine(x+w-1+i, y+at, n-1, fill)
 			}
 		}
-	}).Children(children)
+	}, func() {
+		tail.Get()
+		at.Get()
+	})
+	if children != nil {
+		el.Children(children)
+	}
+	return el
 }

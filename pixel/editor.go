@@ -32,6 +32,8 @@ type editor struct {
 	o     EditorOptions
 	value *ui.Signal[string]
 	mask  *ui.Memo[rune]
+	// told says that o.Mask gave a value.
+	told bool
 	// el takes the input and draws; room measures the lines.
 	el, room ui.Element
 }
@@ -64,19 +66,30 @@ func Editor(value *ui.Signal[string], o EditorOptions) ui.Element {
 	e.el.Children(func() {
 		e.room = ui.Box().Style(style.Width(style.Fill)).Measure(func(maxW, _ float32) (w, h float32) {
 			// Unbounded room overflows an int; no text is this wide.
-			lines := editLayout(e.view(e.mask.Peek(), true), int(min(maxW, 1e6)/k.Dot()), o.Multiline)
+			lines := editLayout(e.view(e.cover(), true), int(min(maxW, 1e6)/k.Dot()), o.Multiline)
 			return 0, k.D(len(lines) * LineHeight)
 		})
 	})
-	e.el.Draw(func(p *ui.Painter, r ui.Rect) { e.draw(k.Canvas(p, r)) })
-	k.Follow(e.el, nil)
+	Paint(k, e.el, e.draw, func() { e.mask.Get() })
 	ui.Watch(value.Get, func(_, _ string) { e.sync() })
 	if o.Mask != nil {
-		ui.Watch(e.mask.Get, func(_, _ rune) { e.update() })
+		ui.Watch(e.mask.Get, func(_, _ rune) {
+			e.told = true
+			e.update()
+		})
 	}
 	// A new line has its place only once laid out.
 	ui.Watch(e.el.Size().Get, func(_, _ ui.Size) { e.reveal() })
 	return e.el
+}
+
+// cover is the rune hiding the text; 0 shows it.
+func (e *editor) cover() rune {
+	// A mask still pending may turn out to hide.
+	if e.o.Mask != nil && !e.told {
+		return '★'
+	}
+	return e.mask.Peek()
 }
 
 // sync takes a value the caller set.
@@ -129,7 +142,7 @@ func (e *editor) box(x, li, w int) ui.Rect {
 
 // place lays the shown runes out and finds the caret.
 func (e *editor) place(width int) (rs []rune, lines []editLine, x, li int) {
-	rs = e.view(e.mask.Peek(), true)
+	rs = e.view(e.cover(), true)
 	lines = editLayout(rs, width, e.o.Multiline)
 	x, li = caretAt(lines, rs, e.caret+e.composeCaret)
 	if !e.o.Multiline {

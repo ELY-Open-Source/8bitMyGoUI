@@ -16,13 +16,10 @@ type LeavesOptions struct {
 var leafSlots = []pixel.Slot{pixel.Warn, pixel.Bad, pixel.Accent}
 
 // Leaves swing down side to side, turning on their stems.
-func Leaves(c *ui.Context, o LeavesOptions) ui.Element {
-	k := pixel.K(c)
+func Leaves(o LeavesOptions) ui.Element {
+	k := pixel.K()
 	w, h := size("Leaves", o.Width, o.Height, 160, 96)
-	return box(c, k, o.Label, w, h).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		g.Clip(0, 0, g.W, g.H, func() { leaves(g, g.Step(8)) })
-	})
+	return paint(k, box(k, o.Label, w, h), nil, func(g pixel.Canvas) { leaves(g, g.Step(8)) })
 }
 
 func leaves(g pixel.Canvas, step int) {

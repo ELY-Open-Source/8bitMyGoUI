@@ -16,8 +16,8 @@ type BubbleChartOptions struct {
 }
 
 // BubbleChart draws points as discs, area by Size.
-func BubbleChart(c *ui.Context, text string, points []Point, o BubbleChartOptions) ui.Element {
-	k := pixel.K(c)
+func BubbleChart(text string, points []Point, o BubbleChartOptions) ui.Element {
+	checkSlot("BubbleChart", text, o.Slot)
 	w, h := size("BubbleChart", o.Width, o.Height, 160, 80)
 	f := fitPoints(points, w, h, 8)
 	most := 0.0
@@ -28,13 +28,12 @@ func BubbleChart(c *ui.Context, text string, points []Point, o BubbleChartOption
 		most = max(most, p.Size)
 	}
 	ink := pick(o.Slot, 0)
-	return ui.Box(c).Size(k.D(w), k.D(h)).Role(ui.RoleImage).Label(text).Description(where(points, true)).Draw(func(pt *ui.Painter, r ui.Rect) {
-		g := k.Canvas(pt, r)
+	return picture(text, w, h, where(points, true), func(g pixel.Canvas) {
 		f.grid(g)
 		for _, p := range points {
 			rad := 1 + int(math.Sqrt(part(p.Size, most))*6)
 			g.Disc(f.ax(p.X), f.at(p.Y), rad, ink)
 			g.Circle(f.ax(p.X), f.at(p.Y), rad, pixel.Edge)
 		}
-	})
+	}, nil)
 }

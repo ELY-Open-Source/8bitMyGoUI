@@ -1,6 +1,7 @@
 package layout
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -12,27 +13,32 @@ type ViewportOptions struct {
 }
 
 // Viewport fills its parent and draws children at W×H dots.
-func Viewport(c *ui.Context, o ViewportOptions, children func()) ui.Element {
-	k := pixel.K(c)
+func Viewport(o ViewportOptions, children func()) ui.Element {
+	given("Viewport", "", "children", children)
+	k := pixel.K()
 	vw, vh := pixel.Or("Viewport W", o.W, 160), pixel.Or("Viewport H", o.H, 144)
 	base := int(k.Dot())
-	outer := ui.Box(c).Fill()
-	was := outer.Bounds()
-	d := fit(vw, vh, was.W, was.H, base)
-	// Offsets stay whole outer dots, so both grids line up.
-	x := (int(was.W)/base - vw*d/base) / 2 * base
-	y := (int(was.H)/base - vh*d/base) / 2 * base
-	return outer.Draw(func(p *ui.Painter, r ui.Rect) {
-		if r.W != was.W || r.H != was.H {
-			c.Invalidate()
-		}
+	outer := ui.Box().Style(filled)
+	outer.Draw(func(p *ui.Painter, r ui.Rect) {
 		g := k.Canvas(p, r)
 		g.Rect(0, 0, g.W, g.H, pixel.Back)
-	}).Children(func() {
-		s := pixel.Current(c)
-		s.Dot = d
-		pixel.Scope(c, s, func() {
-			ui.Box(c).Absolute().Left(float32(max(0, x))).Top(float32(max(0, y))).Size(float32(vw*d), float32(vh*d)).Clip().Children(children)
+	})
+	k.Follow(outer, nil)
+	size := outer.Size()
+	dot := func() int { return fit(vw, vh, size.Get().Width, size.Get().Height, base) }
+	// Offsets stay whole outer dots, so both grids line up.
+	inset := func(room float32, n, d int) float32 {
+		return float32(max(0, (int(room)/base-n*d/base)/2*base))
+	}
+	return outer.Children(func() {
+		// A view's dot is fixed: another remakes it.
+		pixel.DynamicOn(dot, func(d int) {
+			pixel.Scope(pixel.Settings{Dot: d}, func() {
+				ui.Box().Style(s.Position(s.Absolute), sized(float32(vw*d), float32(vh*d)), s.Overflow(s.Clip),
+					s.Left(func() float32 { return inset(size.Get().Width, vw, d) }),
+					s.Top(func() float32 { return inset(size.Get().Height, vh, d) }),
+				).Children(children)
+			})
 		})
 	})
 }

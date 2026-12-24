@@ -12,23 +12,21 @@ type CrosshairOptions struct {
 }
 
 // Crosshair is a line chart; hover crosses the nearest point.
-func Crosshair(c *ui.Context, text string, labels []string, series []Series, o CrosshairOptions) ui.Element {
-	k := pixel.K(c)
+func Crosshair(text string, labels []string, series []Series, o CrosshairOptions) ui.Element {
+	checkSeries("Crosshair", text, series)
 	w, h := size("Crosshair", o.Width, o.Height, 160, 80)
 	p := fitSeries(labels, series, w, h)
-	e := ui.Box(c).Size(k.D(w), k.D(h)).Role(ui.RoleImage).Label(text).Description(readSeries(labels, series))
-	at, py := -1, 0
-	if x, y, over := e.PointerPosition(); over && len(labels) > 0 {
-		at = max(0, min(len(labels)-1, (int(x/k.Dot())-p.x)*len(labels)/max(1, p.w)))
-		py = max(p.y, min(p.y+p.h-1, int(y/k.Dot())))
-	}
-	return e.Draw(func(pt *ui.Painter, r ui.Rect) {
-		g := k.Canvas(pt, r)
+	k, spotted := pixel.K(), ui.NewSignal(spot{})
+	var e ui.Element
+	e = picture(text, w, h, readSeries(labels, series), func(g pixel.Canvas) {
 		p.grid(g, labels)
 		lines(g, p, len(labels), series)
-		if at < 0 {
+		px, py, over := spotted.Peek().dot(e, k)
+		if !over || len(labels) == 0 {
 			return
 		}
+		at := max(0, min(len(labels)-1, (px-p.x)*len(labels)/max(1, p.w)))
+		py = max(p.y, min(p.y+p.h-1, py))
 		x := p.slot(at, len(labels))
 		g.Checker(x, p.y, 1, p.h, pixel.Ink)
 		g.Checker(p.x, py, p.w, 1, pixel.Ink)
@@ -53,5 +51,6 @@ func Crosshair(c *ui.Context, text string, labels []string, series []Series, o C
 			mark(g, bx+2, y, row, sm, ink)
 			y += inkH(sm) + 2
 		}
-	})
+	}, func() { spotted.Get() })
+	return hover(e, spotted)
 }

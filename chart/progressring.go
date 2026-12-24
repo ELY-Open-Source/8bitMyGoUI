@@ -16,19 +16,24 @@ type ProgressRingOptions struct {
 }
 
 // ProgressRing fills a ring clockwise from twelve, in pixel arcs.
-func ProgressRing(c *ui.Context, text string, value float64, o ProgressRingOptions) ui.Element {
-	k := pixel.K(c)
-	if !(value >= 0 && value <= 1) {
-		panic(fmt.Sprintf("chart: ProgressRing value %v outside 0–1", value))
-	}
+func ProgressRing[V ui.FloatValue](text string, value V, o ProgressRingOptions) ui.Element {
+	given("ProgressRing", text, "value", value)
+	checkSlot("ProgressRing", text, o.Slot)
+	read := pixel.Num(value)
+	at := ui.NewMemo(func() float64 {
+		v := read.Get()
+		if !(v >= 0 && v <= 1) {
+			panic(fmt.Sprintf("chart: ProgressRing value %v outside 0–1", v))
+		}
+		return v
+	})
 	n := pixel.Or("ProgressRing Size", o.Size, 40)
-	pct := strconv.Itoa(int(value*100)) + "%"
+	pct := ui.NewMemo(func() string { return strconv.Itoa(int(at.Get()*100)) + "%" })
 	ink := pick(o.Slot, 0)
-	return ui.Box(c).Size(k.D(n), k.D(n)).Role(ui.RoleProgress).Label(text).Description(pct).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	return picture(text, n, n, pct, func(g pixel.Canvas) {
 		c, rad := n/2, n/2-1
 		sector(g, c, c, rad-4, rad, 0, 1, pixel.Well)
-		sector(g, c, c, rad-4, rad, 0, value, ink)
-		tiny(g, c-tinyW(pct)/2+1, c-2, pct, pixel.Ink)
-	})
+		sector(g, c, c, rad-4, rad, 0, at.Peek(), ink)
+		tiny(g, c-tinyW(pct.Peek())/2+1, c-2, pct.Peek(), pixel.Ink)
+	}, func() { at.Get() }).Role(ui.RoleProgress)
 }

@@ -1,6 +1,7 @@
 package display
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -12,17 +13,19 @@ type SwatchOptions struct {
 }
 
 // Swatch shows the active palette's sixteen slots with names.
-func Swatch(c *ui.Context, o SwatchOptions) ui.Element {
-	k := pixel.K(c)
-	cols := pixel.Or("Swatch Columns", o.Columns, 4)
+func Swatch(o SwatchOptions) ui.Element {
+	k, cols := pixel.K(), pixel.Or("Swatch Columns", o.Columns, 4)
 	cell := 14 + pixel.Measure("AccentLit")
-	return ui.Row(c).Wrap().Width(k.D(cols * (cell + 4))).Gap(k.D(4)).Role(ui.RoleList).Label(k.Palette().Name).Children(func() {
-		for s := range pixel.Slot(pixel.Slots) {
-			ui.Box(c).Size(k.D(cell), k.D(pixel.LineHeight)).Role(ui.RoleListItem).Label(s.String()).Draw(func(p *ui.Painter, r ui.Rect) {
-				g := k.Canvas(p, r)
-				g.Frame(0, 2, 12, 12, pixel.Flat, s)
-				g.Text(14, 0, s.String(), pixel.Ink, 1)
-			})
+	el := ui.Row().Role(ui.RoleList).Label(func() string { return k.Palette().Get().Name })
+	el.Style(s.Wrap(true), s.Width(k.D(cols*(cell+4))), s.Gap(k.D(4)))
+	return el.Children(func() {
+		for slot := range pixel.Slot(pixel.Slots) {
+			el := ui.Box().Role(ui.RoleListItem).Label(slot.String())
+			el.Style(s.Width(k.D(cell)), s.Height(k.D(pixel.LineHeight)))
+			pixel.Paint(k, el, func(g pixel.Canvas) {
+				g.Frame(0, 2, 12, 12, pixel.Flat, slot)
+				g.Text(14, 0, slot.String(), pixel.Ink, 1)
+			}, nil)
 		}
 	})
 }

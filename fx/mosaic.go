@@ -7,8 +7,8 @@ import (
 )
 
 type MosaicOptions struct {
-	// Cue pixelates the picture and back each time it changes.
-	Cue int
+	// Cue follows and pixelates the picture as it changes.
+	Cue func() int
 	// Slot inks the sprite's # dots.
 	Slot  pixel.Slot
 	Scale int
@@ -19,13 +19,14 @@ type MosaicOptions struct {
 var blocks = [...]int{1, 2, 3, 4, 6, 8, 6, 4, 3, 2, 1}
 
 // Mosaic pixelates sp in growing blocks, then sharpens it again.
-func Mosaic(c *ui.Context, sp *pixel.Sprite, o MosaicOptions) ui.Element {
-	k := pixel.K(c)
-	sc := scale("Mosaic", o.Scale, 1)
-	e := box(c, k, o.Label, sp.W*sc, sp.H*sc)
-	b := blocks[k.Shot(c, e, o.Cue, 10, len(blocks)-1)]
-	return e.Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+func Mosaic(sp func() *pixel.Sprite, o MosaicOptions) ui.Element {
+	art := drawing("Mosaic", o.Label, sp)
+	checkSlot("Mosaic", o.Label, o.Slot)
+	k, sc := pixel.K(), scale("Mosaic", o.Scale, 1)
+	e := frame(k, o.Label, art, 0, sc)
+	m := pixel.Cued(e, pixel.Flag(o.Cue).Get, 10, len(blocks)-1)
+	return plain(k, e, func() { art.Get() }, func(g pixel.Canvas) {
+		sp, b := art.Peek(), blocks[g.Shot(m)]
 		if b == 1 {
 			g.Sprite(0, 0, sp, 0, o.Slot, sc)
 			return

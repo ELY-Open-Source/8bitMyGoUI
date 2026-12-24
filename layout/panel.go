@@ -1,6 +1,7 @@
 package layout
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -15,16 +16,20 @@ type PanelOptions struct {
 }
 
 // Panel frames children in a style.
-func Panel(c *ui.Context, o PanelOptions, children func()) ui.Element {
-	k := pixel.K(c)
-	fill := o.Fill
+func Panel(o PanelOptions, children func()) ui.Element {
+	given("Panel", "", "children", children)
+	checkSlot("Panel Fill", o.Fill)
+	k, fill := pixel.K(), o.Fill
 	if fill == pixel.Ink {
 		fill = pixel.Face
 	}
 	pad := border(o.Style) + pixel.Or("Panel Padding", o.Padding, 4)
-	return ui.Column(c).Padding(k.D(pad)).Draw(func(p *ui.Painter, r ui.Rect) {
+	el := ui.Column().Style(s.Padding(k.D(pad)))
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		box(k.Canvas(p, r), o.Style, fill)
-	}).Children(children)
+	})
+	k.Follow(el, nil)
+	return el.Children(children)
 }
 
 // border is the dots a frame style takes per side.

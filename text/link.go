@@ -1,32 +1,36 @@
 package text
 
 import (
+	"fmt"
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 type LinkOptions struct {
-	Disabled bool
-}
-
-type LinkResult struct {
-	Element ui.Element
-	Clicked bool
+	// OnClick runs after the page was asked for.
+	OnClick func()
 }
 
 // Link is underlined text opening url on click or Enter.
-func Link(c *ui.Context, label, url string, o LinkOptions) LinkResult {
-	k := pixel.K(c)
-	shell, base, st := pixel.Shell(c, func() ui.Element {
-		return ui.Box(c).Focusable().Role(ui.RoleLink).Label(label).Description(url).Disabled(o.Disabled).Cursor(ui.CursorPointer)
+func Link[L, U ui.StringValue](label L, url U, o LinkOptions) ui.Element {
+	k, c, name := pixel.K(), ui.Current(), words("Link", label)
+	to := words(fmt.Sprintf("Link %q url", name.Peek()), url)
+	width := func() float32 { return k.D(pixel.Measure(name.Get()) + 2) }
+	el := pixel.Shell(ui.Box().Focusable().Role(ui.RoleLink).Label(name).Description(to))
+	el.Style(style.Width(width), style.Height(k.D(pixel.LineHeight)), style.Cursor(style.CursorPointer))
+	el.OnClick(func() {
+		slog.Debug("8bit: link open", "url", to.Peek())
+		c.OpenURL(to.Peek())
+		if o.OnClick != nil {
+			o.OnClick()
+		}
 	})
-	w := pixel.Measure(label)
-	shell.Size(k.D(w+2), k.D(pixel.LineHeight)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		ink := pixel.Info
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		st, ink := g.State(el), pixel.Info
 		switch {
 		case st.Disabled:
 			ink = pixel.Faint
@@ -35,18 +39,13 @@ func Link(c *ui.Context, label, url string, o LinkOptions) LinkResult {
 		case st.Hover:
 			g.Rect(0, 0, g.W, g.H, pixel.Lit)
 		}
-		g.Text(1, 0, label, ink, 1)
+		g.Text(1, 0, name.Peek(), ink, 1)
 		if !st.Disabled {
-			g.HLine(1, pixel.LineHeight-2, w, ink)
+			g.HLine(1, pixel.LineHeight-2, pixel.Measure(name.Peek()), ink)
 		}
 		if st.Focus {
 			g.FocusMark(0, 0, g.W, g.H)
 		}
-	})
-	res := LinkResult{Element: shell, Clicked: base.Clicked()}
-	if res.Clicked {
-		slog.Debug("8bit: link open", "url", url)
-		c.OpenURL(url)
-	}
-	return res
+	}, func() { name.Get() })
+	return el
 }

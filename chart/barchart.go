@@ -17,24 +17,17 @@ type BarChartOptions struct {
 }
 
 // BarChart stands bars on micro-font axes; hover reads a value.
-func BarChart(c *ui.Context, text string, labels []string, values []float64, o BarChartOptions) ui.Element {
-	k := pixel.K(c)
+func BarChart(text string, labels []string, values []float64, o BarChartOptions) ui.Element {
+	checkSlot("BarChart", text, o.Slot)
 	if len(labels) != len(values) || len(values) == 0 {
 		panic(fmt.Sprintf("chart: BarChart has %d labels for %d values", len(labels), len(values)))
 	}
 	w, h := size("BarChart", o.Width, o.Height, 160, 80)
 	lo, hi := span(values)
 	p := fit(min(0, lo), max(0, hi), w, h, labels)
-	e := ui.Box(c).Size(k.D(w), k.D(h)).Role(ui.RoleImage).Label(text).Description(read(labels, values))
-	hover := -1
-	if x, y, over := e.PointerPosition(); over {
-		if dx := int(x/k.Dot()) - p.x; dx >= 0 && dx < p.w && int(y/k.Dot()) < p.y+p.h {
-			hover = dx * len(values) / p.w
-		}
-	}
-	ink := pick(o.Slot, 0)
-	return e.Draw(func(pt *ui.Painter, r ui.Rect) {
-		g := k.Canvas(pt, r)
+	k, ink, at := pixel.K(), pick(o.Slot, 0), ui.NewSignal(spot{})
+	var e ui.Element
+	e = picture(text, w, h, read(labels, values), func(g pixel.Canvas) {
 		p.grid(g, labels)
 		share := p.w / len(values)
 		bw, zero := max(1, share*2/3), p.at(0)
@@ -42,10 +35,13 @@ func BarChart(c *ui.Context, text string, labels []string, values []float64, o B
 			x, top := p.slot(i, len(values))-bw/2, p.at(v)
 			g.Rect(x, min(top, zero), bw, max(1, abs(zero-top)), ink)
 		}
-		if hover >= 0 {
-			readout(g, p.slot(hover, len(values)), p.at(values[hover]), num(values[hover]), w)
+		x, y, over := at.Peek().dot(e, k)
+		if dx := x - p.x; over && dx >= 0 && dx < p.w && y < p.y+p.h {
+			i := dx * len(values) / p.w
+			readout(g, p.slot(i, len(values)), p.at(values[i]), num(values[i]), w)
 		}
-	})
+	}, func() { at.Get() })
+	return hover(e, at)
 }
 
 // readout boxes s above x, y, kept inside w dots.

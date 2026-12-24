@@ -62,3 +62,22 @@ func Num[V ui.FloatValue](v V) *ui.Memo[float64] {
 	n := reflect.ValueOf(v).Convert(reflect.TypeFor[float64]()).Float()
 	return ui.NewMemo(func() float64 { return n })
 }
+
+// Bool reads any bool value, as Str reads strings.
+func Bool[V ui.BoolValue](v V) *ui.Memo[bool] {
+	if IsNil(v) {
+		panic("pixel: Bool requires non-nil value")
+	}
+	switch x := any(v).(type) {
+	case func() bool:
+		return ui.NewMemo(x)
+	case *ui.Signal[bool]:
+		return ui.NewMemo(x.Get)
+	case *ui.Memo[bool]:
+		return x
+	case *ui.Async[bool]:
+		return ui.NewMemo(x.Get)
+	}
+	b := reflect.ValueOf(v).Bool()
+	return ui.NewMemo(func() bool { return b })
+}

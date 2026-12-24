@@ -14,11 +14,11 @@ type PlaceholderOptions struct {
 }
 
 // Placeholder is a dithered box with a cross and size.
-func Placeholder(c *ui.Context, o PlaceholderOptions) ui.Element {
-	k := pixel.K(c)
+func Placeholder(o PlaceholderOptions) ui.Element {
+	k := pixel.K()
 	w, h := pixel.Or("Placeholder W", o.W, 64), pixel.Or("Placeholder H", o.H, 48)
 	size := fmt.Sprintf("%d×%d", w, h)
-	return art(c, k, size, w, h, func(g pixel.Canvas) {
+	return art(k, size, k.D(w), k.D(h), func(g pixel.Canvas) {
 		if w < 3 || h < 3 {
 			g.Dither(0, 0, w, h, pixel.Face, pixel.Shade, 4)
 			return
@@ -32,5 +32,5 @@ func Placeholder(c *ui.Context, o PlaceholderOptions) ui.Element {
 			g.Rect((w-tw)/2-2, (h-pixel.LineHeight)/2, tw+4, pixel.LineHeight, pixel.Face)
 			g.Text((w-tw)/2, (h-pixel.LineHeight)/2, size, pixel.Faint, 1)
 		}
-	})
+	}, nil)
 }

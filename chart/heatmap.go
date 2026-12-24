@@ -16,8 +16,9 @@ type HeatmapOptions struct {
 }
 
 // Heatmap shades cells by dither level between two slots.
-func Heatmap(c *ui.Context, text string, rows, cols []string, values [][]float64, o HeatmapOptions) ui.Element {
-	k := pixel.K(c)
+func Heatmap(text string, rows, cols []string, values [][]float64, o HeatmapOptions) ui.Element {
+	checkSlot("Heatmap", text, o.Low)
+	checkSlot("Heatmap", text, o.High)
 	if len(values) != len(rows) {
 		panic(fmt.Sprintf("chart: Heatmap has %d rows of values for %d rows", len(values), len(rows)))
 	}
@@ -47,8 +48,7 @@ func Heatmap(c *ui.Context, text string, rows, cols []string, values [][]float64
 	}
 	head := labelH(cols)
 	w, h := gutter+len(cols)*cw, head+len(rows)*ch
-	return ui.Box(c).Size(k.D(w), k.D(h)).Role(ui.RoleImage).Label(text).Description(readSeries(cols, grid(rows, values))).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	return picture(text, w, h, readSeries(cols, grid(rows, values)), func(g pixel.Canvas) {
 		for j, col := range cols {
 			mark(g, gutter+j*cw+(cw-markW(col, cs))/2, 1, col, cs, pixel.Faint)
 		}
@@ -59,7 +59,7 @@ func Heatmap(c *ui.Context, text string, rows, cols []string, values [][]float64
 				g.Dither(gutter+j*cw, head+i*ch, cw-1, ch-1, low, high, level)
 			}
 		}
-	})
+	}, nil)
 }
 
 // grid names each row of values as a series.

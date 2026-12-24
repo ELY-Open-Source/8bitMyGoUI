@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -51,27 +52,37 @@ func Text[V ui.StringValue](text V, o TextOptions) ui.Element {
 		// Unbounded room overflows an int; no text is this wide.
 		return Wrap(read.Peek(), int(min(room, 1e6)/k.Dot())/scale, o.MaxLines)
 	}
-	el := ui.Box().Label(read).Role(ui.RoleText)
-	el.Measure(func(maxW, _ float32) (w, h float32) {
-		for _, l := range Wrap(read.Peek(), 0, o.MaxLines) {
+	// wide is the longest line in DIPs, before any wrapping.
+	wide := ui.NewMemo(func() (w float32) {
+		for _, l := range Wrap(read.Get(), 0, o.MaxLines) {
 			w = max(w, k.D(Measure(l)*scale))
 		}
+		return w
+	})
+	el := ui.Box().Label(read).Role(ui.RoleText)
+	if !o.Wrap {
+		// By Measure alone, a tight row squeezes it to nothing.
+		el.Style(style.Width(wide))
+	}
+	el.Measure(func(maxW, _ float32) (w, h float32) {
+		w = wide.Peek()
 		if o.Wrap {
 			w = min(w, maxW)
 		}
 		return w, k.D(len(lines(w)) * LineHeight * scale)
 	})
-	el.Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		for i, l := range lines(r.W) {
+	Paint(k, el, func(g Canvas) {
+		for i, l := range lines(k.D(g.W)) {
 			g.Text(0, i*LineHeight*scale, l, ink.Peek(), scale)
 		}
+	}, func() {
+		read.Get()
+		ink.Get()
 	})
 	ui.Effect(func() {
 		read.Get()
 		el.Relayout()
 	})
-	k.Follow(el, func() { ink.Get() })
 	return el
 }
 

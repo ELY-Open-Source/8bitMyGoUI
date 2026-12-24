@@ -3,6 +3,7 @@ package layout
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -12,67 +13,75 @@ type HandheldOptions struct {
 	// ScreenW×ScreenH is the screen in dots; zero means 160×144.
 	ScreenW, ScreenH int
 	// Brand is micro text on the body.
-	Brand    string
-	Label    string
-	Disabled bool
-}
-
-type HandheldResult struct {
-	Element                     ui.Element
-	Up, Down, Left, Right, A, B bool
+	Brand string
+	Label string
+	// OnPress hears up, down, left, right, a or b.
+	OnPress func(button string)
 }
 
 const bezel = 8
 
 // Handheld is a pocket console around screen; buttons report presses.
-func Handheld(c *ui.Context, o HandheldOptions, screen func()) HandheldResult {
-	k := pixel.K(c)
+func Handheld(o HandheldOptions, screen func()) ui.Element {
+	given("Handheld", o.Label, "screen", screen)
+	k := pixel.K()
 	sw, sh := pixel.Or("Handheld ScreenW", o.ScreenW, 160), pixel.Or("Handheld ScreenH", o.ScreenH, 144)
-	res := HandheldResult{}
-	res.Element = ui.Column(c).Width(k.D(sw + 2*bezel + 40)).Padding(k.D(10)).Gap(k.D(6)).AlignItems(ui.Center).Role(ui.RoleGroup).Label(o.Label).Draw(func(p *ui.Painter, r ui.Rect) {
+	press := func(button string) func() {
+		return func() {
+			slog.Debug("8bit: handheld press", "button", button)
+			if o.OnPress != nil {
+				o.OnPress(button)
+			}
+		}
+	}
+	root := ui.Column().Role(ui.RoleGroup).Label(o.Label)
+	root.Style(s.Width(k.D(sw+2*bezel+40)), s.Padding(k.D(10)), s.Gap(k.D(6)), s.Align(s.Center))
+	root.Draw(func(p *ui.Painter, r ui.Rect) {
 		g := k.Canvas(p, r)
 		box(g, pixel.Raised, pixel.Face)
 		g.Micro(10, g.H-9, o.Brand, pixel.Shade, 1)
-	}).Children(func() {
-		ui.Box(c).Padding(k.D(bezel), k.D(bezel+10), k.D(bezel), k.D(bezel+10)).Draw(func(p *ui.Painter, r ui.Rect) {
+	})
+	k.Follow(root, nil)
+	return root.Children(func() {
+		rim := ui.Box().Style(s.Padding(k.D(bezel), k.D(bezel+10), k.D(bezel), k.D(bezel+10)))
+		rim.Draw(func(p *ui.Painter, r ui.Rect) {
 			g := k.Canvas(p, r)
 			box(g, pixel.Sunken, pixel.Shade)
 			led := pixel.Good
-			if o.Disabled {
+			if g.State(rim).Disabled {
 				led = pixel.Faint
 			}
 			g.Rect(5, g.H/2-1, 3, 3, led)
-		}).Children(func() {
-			ui.Box(c).Size(k.D(sw), k.D(sh)).Children(screen)
 		})
-		ui.Box(c).Width(k.D(sw + 2*bezel + 20)).Height(k.D(44)).Draw(func(p *ui.Painter, r ui.Rect) {
+		k.Follow(rim, nil)
+		rim.Children(func() {
+			ui.Box().Style(sized(k.D(sw), k.D(sh))).Children(screen)
+		})
+		right := sw + 2*bezel + 20
+		pad := ui.Box().Style(sized(k.D(right), k.D(44)))
+		pad.Draw(func(p *ui.Painter, r ui.Rect) {
 			g := k.Canvas(p, r)
 			g.Rect(15, 18, 9, 9, pixel.Edge)
-		}).Children(func() {
-			pad := func(name string, x, y, w, h int) bool { return key(c, k, name, x, y, w, h, false, o.Disabled) }
-			res.Up = pad(k.Msg("up"), 15, 7, 9, 11)
-			res.Left = pad(k.Msg("left"), 4, 18, 11, 9)
-			res.Right = pad(k.Msg("right"), 24, 18, 11, 9)
-			res.Down = pad(k.Msg("down"), 15, 27, 9, 11)
-			right := sw + 2*bezel + 20
-			res.B = key(c, k, "B", right-44, 18, 15, 15, true, o.Disabled)
-			res.A = key(c, k, "A", right-24, 10, 15, 15, true, o.Disabled)
+		})
+		k.Follow(pad, nil)
+		pad.Children(func() {
+			consoleKey(k, k.Msg("up"), 15, 7, 9, 11, false, press("up"))
+			consoleKey(k, k.Msg("left"), 4, 18, 11, 9, false, press("left"))
+			consoleKey(k, k.Msg("right"), 24, 18, 11, 9, false, press("right"))
+			consoleKey(k, k.Msg("down"), 15, 27, 9, 11, false, press("down"))
+			consoleKey(k, "B", right-44, 18, 15, 15, true, press("b"))
+			consoleKey(k, "A", right-24, 10, 15, 15, true, press("a"))
 		})
 	})
-	for name, on := range map[string]bool{"up": res.Up, "down": res.Down, "left": res.Left, "right": res.Right, "a": res.A, "b": res.B} {
-		if on {
-			slog.Debug("8bit: handheld press", "button", name)
-		}
-	}
-	return res
 }
 
-// key is a d-pad arm, or a round button.
-func key(c *ui.Context, k pixel.Kit, name string, x, y, w, h int, round, disabled bool) bool {
-	shell, base, st := pixel.Shell(c, func() ui.Element { return ui.ButtonBase(c).Label(name).Disabled(disabled) })
-	shell.Absolute().Left(k.D(x)).Top(k.D(y)).Size(k.D(w), k.D(h)).Draw(func(p *ui.Painter, r ui.Rect) {
+// consoleKey is a d-pad arm, or a round button.
+func consoleKey(k pixel.Kit, name string, x, y, w, h int, round bool, press func()) {
+	el := pixel.Shell(ui.ButtonBase().Label(name)).OnClick(press)
+	el.Style(s.Position(s.Absolute), s.Left(k.D(x)), s.Top(k.D(y)), sized(k.D(w), k.D(h)))
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		g := k.Canvas(p, r)
-		dy := 0
+		st, dy := g.State(el), 0
 		if st.Press {
 			dy = 1
 		}
@@ -84,12 +93,7 @@ func key(c *ui.Context, k pixel.Kit, name string, x, y, w, h int, round, disable
 			g.Rect(0, dy, g.W, g.H-dy, pixel.Edge)
 			g.Rect(1, 1+dy, g.W-2, 1, pixel.Faint)
 		}
-		if st.Disabled {
-			g.Checker(0, 0, g.W, g.H, pixel.Face)
-		}
-		if st.Focus {
-			g.FocusMark(0, 0, g.W, g.H)
-		}
+		g.Finish(st)
 	})
-	return base.Clicked()
+	k.Follow(el, nil)
 }

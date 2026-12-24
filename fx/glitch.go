@@ -7,8 +7,8 @@ import (
 )
 
 type GlitchOptions struct {
-	// Cue glitches the picture each time it changes.
-	Cue int
+	// Cue follows and glitches the picture as it changes.
+	Cue func() int
 	// Slot inks the sprite's # dots.
 	Slot  pixel.Slot
 	Scale int
@@ -18,20 +18,20 @@ type GlitchOptions struct {
 const glitchSteps = 6
 
 // Glitch shifts row bands and swaps two slots, briefly.
-func Glitch(c *ui.Context, sp *pixel.Sprite, o GlitchOptions) ui.Element {
-	k := pixel.K(c)
-	sc := scale("Glitch", o.Scale, 1)
+func Glitch(sp func() *pixel.Sprite, o GlitchOptions) ui.Element {
+	art := drawing("Glitch", o.Label, sp)
+	checkSlot("Glitch", o.Label, o.Slot)
+	k, cue, sc := pixel.K(), pixel.Flag(o.Cue), scale("Glitch", o.Scale, 1)
 	// Three dots either side hold the rows shifted out.
-	e := box(c, k, o.Label, (sp.W+6)*sc, sp.H*sc)
-	step := k.Shot(c, e, o.Cue, 15, glitchSteps)
-	used := slotsOf(sp, o.Slot)
-	return e.Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	e := frame(k, o.Label, art, 6, sc)
+	m := pixel.Cued(e, cue.Get, 15, glitchSteps)
+	return plain(k, e, func() { art.Get(); cue.Get() }, func(g pixel.Canvas) {
+		sp, step := art.Peek(), g.Shot(m)
 		if step == glitchSteps {
 			g.Sprite(3*sc, 0, sp, 0, o.Slot, sc)
 			return
 		}
-		seed := o.Cue*glitchSteps + step
+		seed, used := cue.Peek()*glitchSteps+step, slotsOf(sp, o.Slot)
 		if len(used) > 1 {
 			a := rnd(seed, 160) % len(used)
 			b := (a + 1 + rnd(seed, 161)%(len(used)-1)) % len(used)

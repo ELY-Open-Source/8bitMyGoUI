@@ -13,19 +13,16 @@ type SkyOptions struct {
 }
 
 // Sky dithers down the palette's sky slots; night shows stars.
-func Sky(c *ui.Context, o SkyOptions) ui.Element {
-	k := pixel.K(c)
+func Sky(o SkyOptions) ui.Element {
+	k := pixel.K()
 	w, h := size("Sky", o.Width, o.Height, 160, 96)
-	return box(c, k, o.Label, w, h).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		g.Clip(0, 0, g.W, g.H, func() { sky(g, k, g.Step(4)) })
-	})
+	return paint(k, box(k, o.Label, w, h), nil, func(g pixel.Canvas) { sky(g, k.Palette().Peek(), g.Step(4)) })
 }
 
 // sky fills g in bands cut at height percents.
-func sky(g pixel.Canvas, k pixel.Kit, step int) {
+func sky(g pixel.Canvas, pal *pixel.Palette, step int) {
 	bands, cuts := []pixel.Slot{pixel.Info, pixel.AccentLit, pixel.Lit}, []int{0, 55, 85, 100}
-	if k.Palette().Night {
+	if pal.Night {
 		bands, cuts = []pixel.Slot{pixel.Well, pixel.Back, pixel.Face, pixel.Lit}, []int{0, 35, 60, 82, 100}
 	}
 	for i, s := range bands {
@@ -39,14 +36,14 @@ func sky(g pixel.Canvas, k pixel.Kit, step int) {
 			g.Dither(0, y-2+j, g.W, 1, bands[i-1], bands[i], 2+3*j)
 		}
 	}
-	if k.Palette().Night {
-		stars(g, k, step)
+	if pal.Night {
+		stars(g, pal, step)
 	}
 }
 
 // stars twinkle over the top two thirds.
-func stars(g pixel.Canvas, k pixel.Kit, step int) {
-	tones := []pixel.Slot{light(k), light(k), pixel.AccentLit, light(k), pixel.Warn}
+func stars(g pixel.Canvas, pal *pixel.Palette, step int) {
+	tones := []pixel.Slot{light(pal), light(pal), pixel.AccentLit, light(pal), pixel.Warn}
 	for i := range g.W * g.H / 90 {
 		x, y := rnd(i, 1)%g.W, rnd(i, 2)%max(1, g.H*2/3)
 		s, t := tones[i%len(tones)], wrap(step+rnd(i, 3), 8)

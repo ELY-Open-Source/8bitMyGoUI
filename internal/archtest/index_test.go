@@ -120,7 +120,12 @@ func (x *index) allows(sel *ast.SelectorExpr, call *ast.CallExpr) bool {
 	case len(call.Args) != 1:
 		return true // no Element method: a chart's axis takes two
 	}
-	maker := x.maker(sel.X)
+	return x.made(sel.X)
+}
+
+// made reports whether a listed constructor began e's chain.
+func (x *index) made(e ast.Expr) bool {
+	maker := x.maker(e)
 	return maker != nil && slices.Contains(makers[x.packageOf(maker.X)], maker.Sel.Name)
 }
 

@@ -16,10 +16,10 @@ type WaveTextOptions struct {
 }
 
 // WaveText bobs characters on a sine wave at 10 fps.
-func WaveText(c *ui.Context, s string, o WaveTextOptions) ui.Element {
-	k, sc := pixel.K(c), scale(o.Scale)
+func WaveText[S ui.StringValue](s S, o WaveTextOptions) ui.Element {
+	k, read, sc := pixel.K(), words("WaveText", s, o.Slot), scale(o.Scale)
 	amp := pixel.Or("WaveText Amp", o.Amp, 2)
-	return block(c, k, s, pixel.Measure(s)*sc, pixel.LineHeight*sc+2*amp, func(g pixel.Canvas) {
+	return block(k, read, wide(sc, 0), pixel.LineHeight*sc+2*amp, func(g pixel.Canvas, s string) {
 		step := g.Step(10)
 		each(s, sc, func(i int, r rune, x int) {
 			g.Text(x, amp+wave(amp, step+i), string(r), o.Slot, sc)

@@ -14,10 +14,10 @@ type MicroTextOptions struct {
 }
 
 // MicroText draws s upper-cased in micro font; unknown runes panic.
-func MicroText(c *ui.Context, s string, o MicroTextOptions) ui.Element {
-	k, sc := pixel.K(c), scale(o.Scale)
-	up := strings.ToUpper(s)
-	return block(c, k, s, pixel.MicroWidth(up)*sc, pixel.MicroHeight*sc, func(g pixel.Canvas) {
-		g.Micro(0, 0, up, o.Slot, sc)
+func MicroText[S ui.StringValue](s S, o MicroTextOptions) ui.Element {
+	k, read, sc := pixel.K(), words("MicroText", s, o.Slot), scale(o.Scale)
+	width := func(s string) int { return pixel.MicroWidth(strings.ToUpper(s)) * sc }
+	return block(k, read, width, pixel.MicroHeight*sc, func(g pixel.Canvas, s string) {
+		g.Micro(0, 0, strings.ToUpper(s), o.Slot, sc)
 	})
 }

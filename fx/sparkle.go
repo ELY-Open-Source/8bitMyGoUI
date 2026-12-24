@@ -20,14 +20,12 @@ type SparkleOptions struct {
 var glints = [...]int{0, 1, 2, 1, 0, -1, -1, -1}
 
 // Sparkle twinkles four stars around its middle, in turn.
-func Sparkle(c *ui.Context, o SparkleOptions) ui.Element {
-	k := pixel.K(c)
+func Sparkle(o SparkleOptions) ui.Element {
+	k := pixel.K()
 	n := pixel.Or("Sparkle Size", o.Size, 24)
+	checkSlot("Sparkle", o.Label, o.Slot)
 	s := slotOr(o.Slot, pixel.Warn)
-	return box(c, k, o.Label, n, n).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		g.Clip(0, 0, g.W, g.H, func() { sparkle(g, s, g.Step(10)) })
-	})
+	return paint(k, box(k, o.Label, n, n), nil, func(g pixel.Canvas) { sparkle(g, s, g.Step(10)) })
 }
 
 // sparkle moves each star to a new spot every cycle.

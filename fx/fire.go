@@ -59,24 +59,22 @@ s###........###s
 `)
 
 // Fire burns a campfire: flicker frames, heat rising through it.
-func Fire(c *ui.Context, o FireOptions) ui.Element {
-	k := pixel.K(c)
-	sc := scale("Fire", o.Scale, 2)
-	return box(c, k, o.Label, 16*sc, 20*sc).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		fire(g, k, sc, g.Step(10))
+func Fire(o FireOptions) ui.Element {
+	k, sc := pixel.K(), scale("Fire", o.Scale, 2)
+	return plain(k, box(k, o.Label, 16*sc, 20*sc), nil, func(g pixel.Canvas) {
+		fire(g, k.Palette().Peek(), sc, g.Step(10))
 	})
 }
 
 // fire lights a third of every fourth body row, rising.
-func fire(g pixel.Canvas, k pixel.Kit, sc, step int) {
+func fire(g pixel.Canvas, pal *pixel.Palette, sc, step int) {
 	px := func(x, y, w, h int, s pixel.Slot) { g.Rect(x*sc, y*sc, w*sc, h*sc, s) }
 	wood := g
-	if k.Palette().Night {
+	if pal.Night {
 		wood = g.Cycled([]pixel.Slot{pixel.Shade, pixel.Lit}, 1)
 	}
-	wood.Sprite(0, 14*sc, logs, 0, pick(k, pixel.Faint, pixel.Face), sc)
-	sp, hot := flames[wrap(step, 3)], nightLit(g, k)
+	wood.Sprite(0, 14*sc, logs, 0, pick(pal, pixel.Faint, pixel.Face), sc)
+	sp, hot := flames[wrap(step, 3)], nightLit(g, pal)
 	hot.Sprite(sc, 2*sc, sp, 0, pixel.Ink, sc)
 	// Body rows index the band; turning it lifts the heat.
 	heat := pixel.Cycle([]pixel.Slot{pixel.Lit, pixel.Warn, pixel.Warn, pixel.Warn}, step)

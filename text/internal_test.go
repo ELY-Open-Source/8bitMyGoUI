@@ -80,3 +80,37 @@ func TestCellWidths(t *testing.T) {
 	}()
 	cellW('x')
 }
+
+// The Tester's clock never steps back, so the steps do.
+func TestAnimationsHoldWhenTheClockStepsBack(t *testing.T) {
+	m := scroll{last: -1}
+	for i, tc := range []struct{ step, offset int }{{100, 0}, {115, 15}, {15, 15}, {16, 16}} {
+		if m.to(tc.step); m.offset != tc.offset {
+			t.Errorf("marquee move %d: %d dots, want %d", i, m.offset, tc.offset)
+		}
+	}
+	if a, b, c := typed(5, 20, 10, 26), typed(-54000, 20, 10, 26), typed(99, 20, 10, 26); a != 10 || b != 0 || c != 26 {
+		t.Errorf("typed %d, %d as the clock went back, %d at the end", a, b, c)
+	}
+	now := 100
+	d := decoding{start: 100, step: 100}
+	for i, tc := range []struct{ step, settled int }{{100, 0}, {104, 2}, {-54000, 0}, {106, 3}, {900, 5}, {0, 5}} {
+		now = tc.step
+		if got := d.settled(5, false, func() int { return now }); max(0, got) != tc.settled {
+			t.Errorf("scramble move %d: %d settled, want %d", i, got, tc.settled)
+		}
+	}
+	r := reel{shown: 5, last: -1}
+	roll := func(step int) float64 { r.to(100, false, func() int { return step }); return r.shown }
+	if a, b := roll(10), roll(11); a != 5 || b <= 5 {
+		t.Errorf("the first steps roll 5 to %v, then %v", a, b)
+	}
+	before := r.shown
+	if got := roll(3); got != before {
+		t.Errorf("the odometer went from %v to %v as the clock went back", before, got)
+	}
+	// Long out of view, the roll stops at its target.
+	if got := roll(1 << 40); got != 100 {
+		t.Errorf("long unseen, the odometer shows %v", got)
+	}
+}

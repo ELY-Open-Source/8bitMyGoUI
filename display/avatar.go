@@ -85,17 +85,31 @@ var (
 
 type AvatarOptions struct {
 	Scale int
-	// Picture replaces the drawn face.
-	Picture image.Image
+	// Picture follows and replaces the drawn face; nil draws it.
+	Picture func() image.Image
 }
 
 // Avatar draws a face seeded by name, or a picture.
-func Avatar(c *ui.Context, name string, o AvatarOptions) ui.Element {
-	k, sc := pixel.K(c), scale(o.Scale)
-	if o.Picture != nil {
-		return Picture(c, o.Picture, PictureOptions{W: 16 * sc, H: 16 * sc, Label: name})
-	}
-	return art(c, k, name, 16*sc, 16*sc, func(g pixel.Canvas) { Face(g, 0, 0, name, sc) })
+func Avatar[N ui.StringValue](name N, o AvatarOptions) ui.Element {
+	k, sc, seed := pixel.K(), scale(o.Scale), words("Avatar", "name", name)
+	side := k.D(16 * sc)
+	picture := ui.NewMemo(func() *pixel.Sprite {
+		if o.Picture == nil {
+			return nil
+		}
+		img := o.Picture()
+		if img == nil {
+			return nil
+		}
+		return Reduce(img, 16*sc, 16*sc, k.Palette().Get())
+	})
+	return art(k, seed, side, side, func(g pixel.Canvas) {
+		if sp := picture.Peek(); sp != nil {
+			g.Sprite(0, 0, sp, 0, pixel.Ink, 1)
+			return
+		}
+		Face(g, 0, 0, seed.Peek(), sc)
+	}, func() { picture.Get() })
 }
 
 // Face paints the face of name at x, y, scaled.

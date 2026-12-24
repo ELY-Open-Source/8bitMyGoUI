@@ -14,12 +14,15 @@ type IrisWipeOptions struct {
 }
 
 // IrisWipe closes a circle on content's middle, or opens it.
-func IrisWipe(c *ui.Context, closed bool, o IrisWipeOptions, content func()) ui.Element {
-	k := pixel.K(c)
-	s := slotOr(o.Slot, dark(k))
-	e := ui.Column(c)
-	step := k.Toward(c, e, closed, 12, 8)
-	return cover(k, e, func(g pixel.Canvas) { iris(g, s, step) }, content)
+func IrisWipe[V ui.BoolValue](closed V, o IrisWipeOptions, content func()) ui.Element {
+	on := flag("IrisWipe", "closed", closed)
+	checkContent("IrisWipe", content)
+	checkSlot("IrisWipe", "", o.Slot)
+	k, e := pixel.K(), ui.Column()
+	m := pixel.Toward(e, on.Get, 12, 8)
+	return cover(k, e, func(g pixel.Canvas) {
+		iris(g, slotOr(o.Slot, dark(k.Palette().Peek())), g.Slide(m))
+	}, content)
 }
 
 // iris fills outside a circle, gone by step 8.

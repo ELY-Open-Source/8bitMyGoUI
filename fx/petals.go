@@ -13,13 +13,10 @@ type PetalsOptions struct {
 }
 
 // Petals fall on a breeze, turning as they go.
-func Petals(c *ui.Context, o PetalsOptions) ui.Element {
-	k := pixel.K(c)
+func Petals(o PetalsOptions) ui.Element {
+	k := pixel.K()
 	w, h := size("Petals", o.Width, o.Height, 160, 96)
-	return box(c, k, o.Label, w, h).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		g.Clip(0, 0, g.W, g.H, func() { petals(g, g.Step(8)) })
-	})
+	return paint(k, box(k, o.Label, w, h), nil, func(g pixel.Canvas) { petals(g, g.Step(8)) })
 }
 
 // petals fall a row a step, drifting left every three.

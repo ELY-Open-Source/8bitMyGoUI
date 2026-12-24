@@ -13,8 +13,8 @@ type SparklineOptions struct {
 }
 
 // Sparkline is a line one text line high, end marked.
-func Sparkline(c *ui.Context, text string, values []float64, o SparklineOptions) ui.Element {
-	k := pixel.K(c)
+func Sparkline(text string, values []float64, o SparklineOptions) ui.Element {
+	checkSlot("Sparkline", text, o.Slot)
 	w := pixel.Or("Sparkline Width", o.Width, 48)
 	if len(values) < 2 {
 		panic("chart: Sparkline needs two values or more")
@@ -27,8 +27,7 @@ func Sparkline(c *ui.Context, text string, values []float64, o SparklineOptions)
 	at := func(i int) (int, int) {
 		return i * (w - 2) / (len(values) - 1), pixel.LineHeight - 3 - int((values[i]-lo)/(hi-lo)*float64(pixel.LineHeight-6))
 	}
-	return ui.Box(c).Size(k.D(w), k.D(pixel.LineHeight)).Role(ui.RoleImage).Label(text).Description(nums(values)).Draw(func(pt *ui.Painter, r ui.Rect) {
-		g := k.Canvas(pt, r)
+	return picture(text, w, pixel.LineHeight, nums(values), func(g pixel.Canvas) {
 		for i := 1; i < len(values); i++ {
 			x0, y0 := at(i - 1)
 			x1, y1 := at(i)
@@ -36,5 +35,5 @@ func Sparkline(c *ui.Context, text string, values []float64, o SparklineOptions)
 		}
 		x, y := at(len(values) - 1)
 		g.Rect(x, y-1, 2, 2, pixel.Accent)
-	})
+	}, nil)
 }

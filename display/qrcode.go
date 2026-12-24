@@ -14,31 +14,21 @@ type QRCodeOptions struct {
 	Scale int
 }
 
-type qrKey struct{}
-
-type qrCache struct {
-	text string
-	code *qr.Code
-}
-
-// QRCode encodes s at level M, with a quiet zone.
-func QRCode(c *ui.Context, s string, o QRCodeOptions) ui.Element {
-	k := pixel.K(c)
-	sc := pixel.Or("QRCode Scale", o.Scale, 2)
-	e := ui.Box(c)
-	qc := ui.Local(e, qrKey{}, func() qrCache { return qrCache{} })
-	if qc.code == nil || qc.text != s {
-		code, err := qr.Encode(s, qr.M)
+// QRCode encodes text at level M, with a quiet zone.
+func QRCode[T ui.StringValue](text T, o QRCodeOptions) ui.Element {
+	k, s, sc := pixel.K(), words("QRCode", "text", text), pixel.Or("QRCode Scale", o.Scale, 2)
+	code := ui.NewMemo(func() *qr.Code {
+		code, err := qr.Encode(s.Get(), qr.M)
 		if err != nil {
-			panic(fmt.Sprintf("display: QRCode %q: %v", s, err))
+			panic(fmt.Sprintf("display: QRCode %q: %v", s.Get(), err))
 		}
-		*qc = qrCache{s, code}
-	}
-	code := qc.code
-	n := (code.Size + 8) * sc
-	dark, light := extremes(k.Palette())
-	return e.Size(k.D(n), k.D(n)).Role(ui.RoleImage).Label(s).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+		return code
+	})
+	side := func() float32 { return k.D((code.Get().Size + 8) * sc) }
+	return art(k, s, side, side, func(g pixel.Canvas) {
+		code := code.Peek()
+		n := (code.Size + 8) * sc
+		dark, light := extremes(k.Palette().Peek())
 		g.Rect(0, 0, n, n, light)
 		for y := range code.Size {
 			for x := 0; x < code.Size; {
@@ -54,7 +44,7 @@ func QRCode(c *ui.Context, s string, o QRCodeOptions) ui.Element {
 				x = end
 			}
 		}
-	})
+	}, nil)
 }
 
 // extremes are the darkest and lightest slots, for scanners.

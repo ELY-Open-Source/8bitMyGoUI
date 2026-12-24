@@ -77,8 +77,7 @@ type AxisOptions struct {
 }
 
 // Axis draws ticks and micro labels, for any chart.
-func Axis(c *ui.Context, o AxisOptions) ui.Element {
-	k := pixel.K(c)
+func Axis(o AxisOptions) ui.Element {
 	n := pixel.Or("Axis Length", o.Length, 120)
 	marks := o.Labels
 	if marks == nil {
@@ -105,8 +104,7 @@ func Axis(c *ui.Context, o AxisOptions) ui.Element {
 	if o.Vertical {
 		w, h = thick+5, n
 	}
-	return ui.Box(c).Size(k.D(w), k.D(h)).Role(ui.RoleImage).Label(marks[0] + "–" + marks[len(marks)-1]).Description(strings.Join(marks, ", ")).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	return picture(marks[0]+"–"+marks[len(marks)-1], w, h, strings.Join(marks, ", "), func(g pixel.Canvas) {
 		for i, m := range marks {
 			at := 1 + i*(n-3)/(len(marks)-1)
 			if o.Vertical {
@@ -123,5 +121,5 @@ func Axis(c *ui.Context, o AxisOptions) ui.Element {
 		} else {
 			g.HLine(0, 0, n, pixel.Edge)
 		}
-	})
+	}, nil)
 }

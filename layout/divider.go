@@ -3,6 +3,7 @@ package layout
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -34,8 +35,9 @@ var diamond = pixel.MustSprite(`
 `)
 
 // Divider is a rule across its parent.
-func Divider(c *ui.Context, o DividerOptions) ui.Element {
-	k := pixel.K(c)
+func Divider(o DividerOptions) ui.Element {
+	k := pixel.K()
+	checkSlot("Divider Slot", o.Slot)
 	ink := o.Slot
 	if ink == pixel.Ink {
 		ink = pixel.Edge
@@ -45,13 +47,13 @@ func Divider(c *ui.Context, o DividerOptions) ui.Element {
 		panic(fmt.Sprintf("layout: unknown divider style %d", o.Style))
 	}
 	t := thick[o.Style]
-	e := ui.Box(c).Role(ui.RoleNone)
+	el := ui.Box().Role(ui.RoleNone)
 	if o.Vertical {
-		e.FillHeight().Width(k.D(t))
+		el.Style(s.Height(s.Fill), s.Width(k.D(t)))
 	} else {
-		e.FillWidth().Height(k.D(t))
+		el.Style(s.Width(s.Fill), s.Height(k.D(t)))
 	}
-	return e.Draw(func(p *ui.Painter, r ui.Rect) {
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		g := k.Canvas(p, r)
 		n := g.W
 		if o.Vertical {
@@ -92,4 +94,6 @@ func Divider(c *ui.Context, o DividerOptions) ui.Element {
 			line(0, 0, n)
 		}
 	})
+	k.Follow(el, nil)
+	return el
 }

@@ -12,12 +12,15 @@ type DissolveOptions struct {
 }
 
 // Dissolve switches content's dots to a slot in shuffled order.
-func Dissolve(c *ui.Context, covered bool, o DissolveOptions, content func()) ui.Element {
-	k := pixel.K(c)
-	s := slotOr(o.Slot, dark(k))
-	e := ui.Column(c)
-	step := k.Toward(c, e, covered, 12, 8)
-	return cover(k, e, func(g pixel.Canvas) { dissolve(g, s, step) }, content)
+func Dissolve[V ui.BoolValue](covered V, o DissolveOptions, content func()) ui.Element {
+	on := flag("Dissolve", "covered", covered)
+	checkContent("Dissolve", content)
+	checkSlot("Dissolve", "", o.Slot)
+	k, e := pixel.K(), ui.Column()
+	m := pixel.Toward(e, on.Get, 12, 8)
+	return cover(k, e, func(g pixel.Canvas) {
+		dissolve(g, slotOr(o.Slot, dark(k.Palette().Peek())), g.Slide(m))
+	}, content)
 }
 
 // dissolve covers dots whose fixed rank, 0–7, is below step.

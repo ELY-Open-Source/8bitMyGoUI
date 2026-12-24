@@ -3,6 +3,7 @@ package display
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -17,53 +18,60 @@ var cross = pixel.MustSprite(`
 `)
 
 type TagOptions struct {
-	Icon      *pixel.Sprite
+	Icon *pixel.Sprite
+	// Removable adds a × that reports to OnRemove.
 	Removable bool
+	// OnRemove hears the ×; the caller takes the tag away.
+	OnRemove func()
 	// Slot is the chip fill; zero means Face.
-	Slot     pixel.Slot
-	Disabled bool
-}
-
-type TagResult struct {
-	Element ui.Element
-	Removed bool
+	Slot pixel.Slot
 }
 
 // Tag is a chip with text, icon and remove box.
-func Tag(c *ui.Context, label string, o TagOptions) TagResult {
-	k := pixel.K(c)
-	fill := slotOr(o.Slot, pixel.Face)
-	res := TagResult{}
-	res.Element = ui.Row(c).Height(k.D(pixel.LineHeight+2)).Padding(0, k.D(4)).Gap(k.D(3)).AlignItems(ui.Center).Role(ui.RoleGroup).Label(label).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+func Tag[L ui.StringValue](label L, o TagOptions) ui.Element {
+	text := words("Tag", "label", label)
+	k, fill := pixel.K(), slotOr(who("Tag", text.Peek()), o.Slot, pixel.Face)
+	el := ui.Row().Role(ui.RoleGroup).Label(text)
+	el.Style(s.Height(k.D(pixel.LineHeight+2)), s.Padding(0, k.D(4)), s.Gap(k.D(3)))
+	ready := false
+	pixel.Paint(k, el, func(g pixel.Canvas) {
 		if g.W >= 3 && g.H >= 3 {
 			g.Frame(0, 0, g.W, g.H, pixel.Notched, fill)
 		}
-	}).DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if o.Disabled {
-			g := k.Canvas(p, r)
+	}, func() {
+		text.Get()
+		ready = true
+	})
+	el.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if !ready {
+			return
+		}
+		if g := k.Canvas(p, r); g.State(el).Disabled {
 			g.Checker(0, 0, g.W, g.H, fill)
 		}
-	}).Children(func() {
+	})
+	return el.Children(func() {
 		if o.Icon != nil {
-			Icon(c, o.Icon, IconOptions{})
+			Icon(o.Icon, IconOptions{})
 		}
-		pixel.Text(c, label, pixel.TextOptions{})
+		pixel.Text(text, pixel.TextOptions{})
 		if o.Removable {
-			res.Removed = removeBox(c, k, k.Msg("remove")+" "+label, o.Disabled)
+			removeBox(func() string { return k.Msg("remove") + " " + text.Get() }, func() {
+				slog.Debug("8bit: tag removed", "label", text.Peek())
+				if o.OnRemove != nil {
+					o.OnRemove()
+				}
+			})
 		}
 	})
-	if res.Removed {
-		slog.Debug("8bit: tag removed", "label", label)
-	}
-	return res
 }
 
 // removeBox is the × that removes a tag.
-func removeBox(c *ui.Context, k pixel.Kit, name string, disabled bool) bool {
-	shell, base, st := pixel.Shell(c, func() ui.Element { return ui.ButtonBase(c).Label(name).Disabled(disabled) })
-	shell.Size(k.D(9), k.D(9)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+func removeBox(name func() string, onClick func()) {
+	k := pixel.K()
+	el := pixel.Shell(ui.ButtonBase().Label(name)).OnClick(onClick).Style(s.Size(k.D(9)))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		st := g.State(el)
 		if st.Hover || st.Press {
 			g.Rect(0, 0, g.W, g.H, pixel.Shade)
 		}
@@ -71,6 +79,5 @@ func removeBox(c *ui.Context, k pixel.Kit, name string, disabled bool) bool {
 		if st.Focus {
 			g.FocusMark(0, 0, g.W, g.H)
 		}
-	})
-	return base.Clicked()
+	}, func() { name() })
 }

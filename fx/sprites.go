@@ -171,8 +171,8 @@ var twinkle = pixel.MustSprite(`
 `)
 
 // nightLit draws Lit art in Ink, bright at night.
-func nightLit(g pixel.Canvas, k pixel.Kit) pixel.Canvas {
-	if k.Palette().Night {
+func nightLit(g pixel.Canvas, pal *pixel.Palette) pixel.Canvas {
+	if pal.Night {
 		return g.Cycled([]pixel.Slot{pixel.Lit, pixel.Ink}, 1)
 	}
 	return g

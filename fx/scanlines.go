@@ -12,12 +12,12 @@ type ScanlinesOptions struct {
 }
 
 // Scanlines shades every other row of content at half strength.
-func Scanlines(c *ui.Context, o ScanlinesOptions, content func()) ui.Element {
-	k := pixel.K(c)
-	s := slotOr(o.Slot, pixel.Shade)
-	return cover(k, ui.Column(c), func(g pixel.Canvas) {
+func Scanlines(o ScanlinesOptions, content func()) ui.Element {
+	checkContent("Scanlines", content)
+	checkSlot("Scanlines", "", o.Slot)
+	return cover(pixel.K(), ui.Column(), func(g pixel.Canvas) {
 		for y := 1; y < g.H; y += 2 {
-			g.Checker(0, y, g.W, 1, s)
+			g.Checker(0, y, g.W, 1, slotOr(o.Slot, pixel.Shade))
 		}
 	}, content)
 }

@@ -7,8 +7,8 @@ import (
 )
 
 type LightningOptions struct {
-	// Cue strikes each time it changes.
-	Cue int
+	// Cue follows and strikes each time it changes.
+	Cue func() int
 	// Width and Height are dots; zeros mean 96 by 96.
 	Width, Height int
 	Label         string
@@ -18,30 +18,28 @@ type LightningOptions struct {
 const strikeSteps = 5
 
 // Lightning flashes, then forks a bolt to the ground.
-func Lightning(c *ui.Context, o LightningOptions) ui.Element {
-	k := pixel.K(c)
+func Lightning(o LightningOptions) ui.Element {
+	k, cue := pixel.K(), pixel.Flag(o.Cue)
 	w, h := size("Lightning", o.Width, o.Height, 96, 96)
-	e := box(c, k, o.Label, w, h)
-	step := k.Shot(c, e, o.Cue, 15, strikeSteps)
-	return e.Draw(func(p *ui.Painter, r ui.Rect) {
-		if step == strikeSteps {
-			return
+	e := box(k, o.Label, w, h)
+	m := pixel.Cued(e, cue.Get, 15, strikeSteps)
+	return paint(k, e, func() { cue.Get() }, func(g pixel.Canvas) {
+		if step := g.Shot(m); step < strikeSteps {
+			strike(g, k.Palette().Peek(), step, cue.Peek())
 		}
-		g := k.Canvas(p, r)
-		g.Clip(0, 0, g.W, g.H, func() { strike(g, k, step, o.Cue) })
 	})
 }
 
 // strike draws step of a strike; seed shapes the bolt.
-func strike(g pixel.Canvas, k pixel.Kit, step, seed int) {
+func strike(g pixel.Canvas, pal *pixel.Palette, step, seed int) {
 	switch step {
 	case 0:
-		g.Rect(0, 0, g.W, g.H, light(k))
+		g.Rect(0, 0, g.W, g.H, light(pal))
 		return
 	case 1:
-		g.Veil(0, 0, g.W, g.H, light(k), 6)
+		g.Veil(0, 0, g.W, g.H, light(pal), 6)
 	}
-	core, glow := pick(k, pixel.Warn, pixel.Ink), pixel.Info
+	core, glow := pick(pal, pixel.Warn, pixel.Ink), pixel.Info
 	if step == 4 {
 		core = pixel.AccentLit
 	}

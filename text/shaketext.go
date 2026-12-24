@@ -13,12 +13,12 @@ type ShakeTextOptions struct {
 }
 
 // ShakeText jitters each character a dot, seeded, at 12 fps.
-func ShakeText(c *ui.Context, s string, o ShakeTextOptions) ui.Element {
-	k, sc := pixel.K(c), scale(o.Scale)
-	return block(c, k, s, pixel.Measure(s)*sc+2, pixel.LineHeight*sc+2, func(g pixel.Canvas) {
+func ShakeText[S ui.StringValue](s S, o ShakeTextOptions) ui.Element {
+	k, read, sc := pixel.K(), words("ShakeText", s, o.Slot), scale(o.Scale)
+	return block(k, read, wide(sc, 2), pixel.LineHeight*sc+2, func(g pixel.Canvas, s string) {
 		step := g.Step(12)
 		each(s, sc, func(i int, r rune, x int) {
-			dx, dy := shake(k.Reduce(), o.Seed, i, step)
+			dx, dy := shake(g.Reduce(), o.Seed, i, step)
 			g.Text(1+x+dx, 1+dy, string(r), o.Slot, sc)
 		})
 	})

@@ -1,6 +1,7 @@
 package display
 
 import (
+	"cmp"
 	"image"
 
 	"github.com/egoist/mygo/ui"
@@ -14,29 +15,24 @@ type PictureOptions struct {
 	Label string
 }
 
-type pictureKey struct{}
-
-type pictureCache struct {
-	sum  uint64
-	pal  *pixel.Palette
-	w, h int
-	sp   *pixel.Sprite
-}
-
 // Picture reduces img to the palette with Bayer dither.
-func Picture(c *ui.Context, img image.Image, o PictureOptions) ui.Element {
-	k := pixel.K(c)
-	b := img.Bounds()
-	w, h := pixel.Or("Picture W", o.W, b.Dx()), pixel.Or("Picture H", o.H, b.Dy())
-	e := art(c, k, o.Label, w, h, nil)
-	pc := ui.Local(e, pictureKey{}, func() pictureCache { return pictureCache{} })
-	if sum := fingerprint(img); pc.sp == nil || pc.sum != sum || pc.pal != k.Palette() || pc.w != w || pc.h != h {
-		*pc = pictureCache{sum, k.Palette(), w, h, Reduce(img, w, h, k.Palette())}
+func Picture(img func() image.Image, o PictureOptions) ui.Element {
+	name := who("Picture", o.Label)
+	if img == nil {
+		panic(missing(name, "img"))
 	}
-	sp := pc.sp
-	return e.Draw(func(p *ui.Painter, r ui.Rect) {
-		k.Canvas(p, r).Sprite(0, 0, sp, 0, pixel.Ink, 1)
+	k, w, h := pixel.K(), pixel.Or("Picture W", o.W, 0), pixel.Or("Picture H", o.H, 0)
+	sp := ui.NewMemo(func() *pixel.Sprite {
+		img := img()
+		if img == nil {
+			panic(missing(name, "image"))
+		}
+		b := img.Bounds()
+		return Reduce(img, cmp.Or(w, b.Dx()), cmp.Or(h, b.Dy()), k.Palette().Get())
 	})
+	width := func() float32 { return k.D(sp.Get().W) }
+	height := func() float32 { return k.D(sp.Get().H) }
+	return art(k, o.Label, width, height, func(g pixel.Canvas) { g.Sprite(0, 0, sp.Peek(), 0, pixel.Ink, 1) }, func() { sp.Get() })
 }
 
 // Reduce maps img onto pal as a dithered w×h sprite.
@@ -62,19 +58,6 @@ func Reduce(img image.Image, w, h int, pal *pixel.Palette) *pixel.Sprite {
 			float64(sum[0]/n) + nudge*48, float64(sum[1]/n) + nudge*48, float64(sum[2]/n) + nudge*48,
 		}), true
 	})
-}
-
-// fingerprint mixes img's bounds and pixels, to notice edits.
-func fingerprint(img image.Image) uint64 {
-	b := img.Bounds()
-	s := uint64(b.Min.X)<<48 ^ uint64(b.Min.Y)<<32 ^ uint64(b.Dx())<<16 ^ uint64(b.Dy())
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			r, g, bl, a := img.At(x, y).RGBA()
-			s = (s ^ uint64(r>>8)<<24 ^ uint64(g>>8)<<16 ^ uint64(bl>>8)<<8 ^ uint64(a>>8)) * 1099511628211
-		}
-	}
-	return s
 }
 
 // span is the source range under cell i of n.

@@ -3,6 +3,7 @@ package layout
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -17,33 +18,47 @@ const (
 )
 
 type GridOptions struct {
-	// Columns is zero for 2.
-	Columns int
+	// Columns follows; nil or zero is 2.
+	Columns func() int
 	// Pad is around each cell's content; zero means 4.
 	Pad   int
 	Lines GridLines
 }
 
-// Grid lays n cells in equal columns, lines between them.
-func Grid(c *ui.Context, n int, o GridOptions, cell func(i int)) ui.Element {
-	k := pixel.K(c)
-	cols := pixel.Or("Grid Columns", o.Columns, 2)
+// Grid lays items in equal columns, lines between them.
+func Grid[T any, K comparable, V ui.ListValue[T]](items V, key func(T) K, o GridOptions, cell func(T)) ui.Element {
+	given("Grid", "", "items", items)
+	given("Grid", "", "key", key)
+	given("Grid", "", "cell", cell)
+	k, count := pixel.K(), pixel.Flag(o.Columns)
+	cols := ui.NewMemo(func() int { return pixel.Or("Grid Columns", count.Get(), 2) })
 	pad := pixel.Or("Grid Pad", o.Pad, 4)
-	pixel.Or("Grid n", n, 0)
 	if o.Lines > DottedLines {
 		panic(fmt.Sprintf("layout: unknown grid lines %d", o.Lines))
 	}
-	grid := ui.Grid(c).FillWidth()
-	w, check := pixel.WrapWidth(c, grid)
-	tracks := make([]ui.Track, cols)
-	for i, d := range shares(w, cols) {
-		tracks[i] = ui.Fixed(k.D(d))
-	}
-	return grid.ColumnTracks(tracks...).Draw(func(p *ui.Painter, r ui.Rect) { check(r) }).Children(func() {
-		for i := range n {
-			right, below := edges(i, n, cols)
-			ui.Box(c).Padding(k.D(pad)).Draw(func(p *ui.Painter, r ui.Rect) {
-				g := k.Canvas(p, r)
+	read, grid := listed[T](items), ui.Box()
+	w := wide(k, grid)
+	places := ui.NewMemoFunc(func() map[K]int {
+		at := map[K]int{}
+		for i, it := range read() {
+			at[key(it)] = i
+		}
+		return at
+	}, nil)
+	grid.Style(s.Width(s.Fill), s.Columns(func() s.TrackList {
+		tracks := make([]s.Track, cols.Get())
+		for i, d := range shares(w.Get(), cols.Get()) {
+			tracks[i] = s.Fixed(k.D(d))
+		}
+		return s.Tracks(tracks...)
+	}))
+	return grid.Children(func() {
+		pixel.For(items, key, func(it T) {
+			id := key(it)
+			el := ui.Box().Style(s.Padding(k.D(pad)))
+			pixel.Paint(k, el, func(g pixel.Canvas) {
+				at := places.Peek()
+				right, below := edges(at[id], len(at), cols.Peek())
 				line := func(x, y, w, h int) {
 					if o.Lines == DottedLines {
 						g.Checker(x, y, w, h, pixel.Edge)
@@ -57,8 +72,9 @@ func Grid(c *ui.Context, n int, o GridOptions, cell func(i int)) ui.Element {
 				if below {
 					line(0, g.H-1, g.W, 1)
 				}
-			}).Children(func() { cell(i) })
-		}
+			}, func() { places.Get(); cols.Get() })
+			el.Children(func() { cell(it) })
+		})
 	})
 }
 

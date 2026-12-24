@@ -99,6 +99,12 @@ func TestMissingArgumentsPanicInTheBody(t *testing.T) {
 			func() { pixel.Num((*ui.Memo[float64])(nil)) },
 			func() { pixel.Num((*ui.Async[float64])(nil)) },
 		}},
+		{"pixel: Bool requires non-nil value", []func(){
+			func() { pixel.Bool((func() bool)(nil)) },
+			func() { pixel.Bool((*ui.Signal[bool])(nil)) },
+			func() { pixel.Bool((*ui.Memo[bool])(nil)) },
+			func() { pixel.Bool((*ui.Async[bool])(nil)) },
+		}},
 		{"pixel: Show requires non-nil cond", []func(){
 			func() { pixel.Show((func() bool)(nil), nil) },
 			func() { pixel.Show((*ui.Signal[bool])(nil), nil) },
@@ -144,6 +150,8 @@ func TestMissingArgumentsPanicInTheBody(t *testing.T) {
 		{"pixel: Shell requires live el element", dead(func(el ui.Element) { pixel.Shell(el) })},
 		{"pixel: Park requires live el element", dead(func(el ui.Element) { pixel.Park(el, open.Get) })},
 		{"pixel: Park requires non-nil off", []func(){func() { pixel.Park(ui.Box(), nil) }}},
+		{"pixel: Paint requires live el element", dead(func(el ui.Element) { pixel.Paint(pixel.K(), el, func(pixel.Canvas) {}, nil) })},
+		{"pixel: Paint requires non-nil fn", []func(){func() { pixel.Paint(pixel.K(), ui.Box(), nil, nil) }}},
 		{"pixel: Follow requires live el element", dead(func(el ui.Element) { pixel.K().Follow(el, nil) })},
 	} {
 		for i, view := range c.views {

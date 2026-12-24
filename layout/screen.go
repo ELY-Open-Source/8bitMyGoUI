@@ -1,28 +1,31 @@
 package layout
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 type ScreenOptions struct {
-	// Vignette dithers Shade into the edges.
-	Vignette bool
+	// Vignette follows: it dithers Shade into the edges.
+	Vignette func() bool
 	Padding  int
 }
 
 // Screen fills the window with Back; children form a column.
-func Screen(c *ui.Context, o ScreenOptions, children func()) ui.Element {
-	k := pixel.K(c)
+func Screen(o ScreenOptions, children func()) ui.Element {
+	given("Screen", "", "children", children)
+	k, dark := pixel.K(), pixel.Flag(o.Vignette)
 	pad := pixel.Or("Screen Padding", o.Padding, 0)
-	return ui.Column(c).Fill().Padding(k.D(pad)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := ui.Column().Style(filled, s.Padding(k.D(pad)))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
 		g.Rect(0, 0, g.W, g.H, pixel.Back)
-		if o.Vignette {
+		if dark.Peek() {
 			vignette(g)
 		}
-	}).Children(children)
+	}, func() { dark.Get() })
+	return el.Children(children)
 }
 
 // vignette darkens four bands toward the edges.

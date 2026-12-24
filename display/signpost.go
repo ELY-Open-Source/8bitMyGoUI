@@ -4,58 +4,59 @@ import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type SignpostOptions struct {
-	Disabled bool
-}
+// Board is one arrow of a Signpost.
+type Board struct{ ID, Label string }
 
-type SignpostResult struct {
-	Element ui.Element
-	// Clicked is the board clicked this frame, or -1.
-	Clicked int
+type SignpostOptions struct {
+	// OnClick hears the board clicked.
+	OnClick func(id string)
 }
 
 // Signpost is a post with one to three arrow boards.
-func Signpost(c *ui.Context, boards []string, o SignpostOptions) SignpostResult {
+func Signpost(boards []Board, o SignpostOptions) ui.Element {
 	if len(boards) < 1 || len(boards) > 3 {
 		panic(fmt.Sprintf("display: Signpost needs 1–3 boards, got %d", len(boards)))
 	}
-	k := pixel.K(c)
 	w := 0
 	for _, b := range boards {
-		w = max(w, pixel.Measure(b))
+		w = max(w, pixel.Measure(b.Label))
 	}
 	w += 18
-	res := SignpostResult{Clicked: -1}
-	res.Element = ui.Column(c).Width(k.D(w+8)).Gap(k.D(3)).AlignItems(ui.Center).Padding(0, 0, k.D(20), 0).Role(ui.RoleGroup).FocusGroup(ui.Vertical).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	k := pixel.K()
+	el := ui.Column().Role(ui.RoleGroup).FocusGroup(ui.Vertical)
+	el.Style(s.Width(k.D(w+8)), s.Gap(k.D(3)), s.Align(s.Center), s.Padding(0, 0, k.D(20), 0))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
 		g.Rect(g.W/2-2, 2, 4, g.H-2, pixel.Shade)
 		g.VLine(g.W/2-2, 2, g.H-2, pixel.Edge)
 		g.VLine(g.W/2+1, 2, g.H-2, pixel.Edge)
-	}).Children(func() {
-		for i, b := range boards {
-			if board(c, k, b, w, i%2 == 1, o.Disabled) {
-				res.Clicked = i
-			}
-		}
+	}, nil)
+	return el.Children(func() {
+		left := false
+		pixel.For(boards, func(b Board) string { return b.ID }, func(b Board) {
+			board(b.Label, w, left, func() {
+				slog.Debug("8bit: signpost", "board", b.Label)
+				if o.OnClick != nil {
+					o.OnClick(b.ID)
+				}
+			})
+			left = !left
+		})
 	})
-	if res.Clicked >= 0 {
-		slog.Debug("8bit: signpost", "board", boards[res.Clicked])
-	}
-	return res
 }
 
 // board is one wooden arrow, pointing left if asked.
-func board(c *ui.Context, k pixel.Kit, label string, w int, left, disabled bool) bool {
-	shell, base, st := pixel.Shell(c, func() ui.Element { return ui.ButtonBase(c).Label(label).Disabled(disabled) })
-	h := pixel.LineHeight + 2
-	shell.Size(k.D(w), k.D(h)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		dy := 0
+func board(label string, w int, left bool, onClick func()) {
+	k, h := pixel.K(), pixel.LineHeight+2
+	el := pixel.Shell(ui.ButtonBase().Label(label)).OnClick(onClick)
+	el.Style(s.Width(k.D(w)), s.Height(k.D(h)))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		st, dy := g.State(el), 0
 		if st.Press {
 			dy = 1
 		}
@@ -82,12 +83,6 @@ func board(c *ui.Context, k pixel.Kit, label string, w int, left, disabled bool)
 		if st.Hover {
 			g.Veil(1, 1+dy, w-2, h-3, pixel.Lit, 4)
 		}
-		if st.Disabled {
-			g.Checker(0, 0, w, h, pixel.Face)
-		}
-		if st.Focus {
-			g.FocusMark(0, 0, w, h)
-		}
-	})
-	return base.Clicked()
+		g.Finish(st)
+	}, nil)
 }

@@ -3,19 +3,31 @@ package fx
 
 import (
 	"fmt"
+	"reflect"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 // box sizes an effect; a label makes it an image.
-func box(c *ui.Context, k pixel.Kit, label string, w, h int) ui.Element {
-	e := ui.Box(c).Size(k.D(w), k.D(h))
-	if label != "" {
-		return e.Label(label).Role(ui.RoleImage)
+func box[V ui.StringValue](k pixel.Kit, label V, w, h int) ui.Element {
+	return named(ui.Box().Style(s.Size(k.D(w), s.Length(k.D(h)))), label)
+}
+
+// frame is a box for the sprite and side dots.
+func frame(k pixel.Kit, label string, art *ui.Memo[*pixel.Sprite], side, sc int) ui.Element {
+	return named(ui.Box().Style(
+		s.Width(func() float32 { return k.D((art.Get().W + side) * sc) }),
+		s.Height(func() float32 { return k.D(art.Get().H * sc) })), label)
+}
+
+func named[V ui.StringValue](e ui.Element, label V) ui.Element {
+	if reflect.ValueOf(label).IsZero() {
+		return e.Role(ui.RoleNone)
 	}
-	return e.Role(ui.RoleNone)
+	return e.Label(label).Role(ui.RoleImage)
 }
 
 // size is w×h; zeros take dw×dh.
@@ -58,18 +70,18 @@ func sway(t, p, a int) int {
 }
 
 // pick is day under day palettes, night under night ones.
-func pick(k pixel.Kit, day, night pixel.Slot) pixel.Slot {
-	if k.Palette().Night {
+func pick(pal *pixel.Palette, day, night pixel.Slot) pixel.Slot {
+	if pal.Night {
 		return night
 	}
 	return day
 }
 
 // light is the palette's brightest slot.
-func light(k pixel.Kit) pixel.Slot { return pick(k, pixel.Lit, pixel.Ink) }
+func light(pal *pixel.Palette) pixel.Slot { return pick(pal, pixel.Lit, pixel.Ink) }
 
 // dark is the palette's darkest slot.
-func dark(k pixel.Kit) pixel.Slot { return pick(k, pixel.Ink, pixel.Well) }
+func dark(pal *pixel.Palette) pixel.Slot { return pick(pal, pixel.Ink, pixel.Well) }
 
 // slotOr is s, or def for the zero slot.
 func slotOr(s, def pixel.Slot) pixel.Slot {
@@ -79,6 +91,26 @@ func slotOr(s, def pixel.Slot) pixel.Slot {
 	return s
 }
 
+// who names a component, with any label it has.
+func who(name, label string) string {
+	if label == "" {
+		return name
+	}
+	return fmt.Sprintf("%s %q", name, label)
+}
+
+func checkSlot(name, label string, s pixel.Slot) {
+	if s >= pixel.Slots {
+		panic(fmt.Sprintf("fx: %s invalid slot %d (0 to 15)", who(name, label), s))
+	}
+}
+
+func checkContent(name string, content func()) {
+	if content == nil {
+		panic(fmt.Sprintf("fx: %s requires non-nil content", name))
+	}
+}
+
 // checkHour panics outside 0–23.
 func checkHour(name string, hour int) {
 	if hour < 0 || hour > 23 {
@@ -86,10 +118,52 @@ func checkHour(name string, hour int) {
 	}
 }
 
-// cover draws over e's content, clipped to e.
+// drawing follows a sprite, which must be there.
+func drawing(name, label string, sp func() *pixel.Sprite) *ui.Memo[*pixel.Sprite] {
+	if sp == nil {
+		panic(fmt.Sprintf("fx: %s requires non-nil sp", who(name, label)))
+	}
+	return ui.NewMemo(func() *pixel.Sprite {
+		art := sp()
+		if art == nil {
+			panic(fmt.Sprintf("fx: %s sp returned nil", who(name, label)))
+		}
+		return art
+	})
+}
+
+// flag follows a component's bool, which must be there.
+func flag[V ui.BoolValue](name, param string, v V) *ui.Memo[bool] {
+	if pixel.IsNil(v) {
+		panic(fmt.Sprintf("fx: %s requires non-nil %s", name, param))
+	}
+	return pixel.Bool(v)
+}
+
+// plain draws e once reads' values are there, following them.
+func plain(k pixel.Kit, e ui.Element, reads func(), draw func(g pixel.Canvas)) ui.Element {
+	pixel.Paint(k, e, draw, reads)
+	return e
+}
+
+// paint is plain, clipped to e.
+func paint(k pixel.Kit, e ui.Element, reads func(), draw func(g pixel.Canvas)) ui.Element {
+	return plain(k, e, reads, clipped(draw))
+}
+
+// cover clips draw over content, once the palette is there.
 func cover(k pixel.Kit, e ui.Element, draw func(g pixel.Canvas), content func()) ui.Element {
+	ready, over := false, clipped(draw)
+	k.Follow(e, func() { ready = true })
 	return e.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		g.Clip(0, 0, g.W, g.H, func() { draw(g) })
+		if ready {
+			over(k.Canvas(p, r))
+		}
 	}).Children(content)
+}
+
+func clipped(draw func(g pixel.Canvas)) func(g pixel.Canvas) {
+	return func(g pixel.Canvas) {
+		g.Clip(0, 0, g.W, g.H, func() { draw(g) })
+	}
 }

@@ -14,7 +14,11 @@ type IconOptions struct {
 }
 
 // Icon draws a sprite at ×1–×4 in an ink slot.
-func Icon(c *ui.Context, sp *pixel.Sprite, o IconOptions) ui.Element {
-	k, sc := pixel.K(c), scale(o.Scale)
-	return art(c, k, o.Label, sp.W*sc, sp.H*sc, func(g pixel.Canvas) { g.Sprite(0, 0, sp, 0, o.Slot, sc) })
+func Icon(sp *pixel.Sprite, o IconOptions) ui.Element {
+	name := who("Icon", o.Label)
+	if sp == nil {
+		panic(missing(name, "sp"))
+	}
+	k, sc, ink := pixel.K(), scale(o.Scale), slotOr(name, o.Slot, pixel.Ink)
+	return art(k, o.Label, k.D(sp.W*sc), k.D(sp.H*sc), func(g pixel.Canvas) { g.Sprite(0, 0, sp, 0, ink, sc) }, nil)
 }

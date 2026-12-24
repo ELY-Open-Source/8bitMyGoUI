@@ -14,8 +14,8 @@ type FunnelOptions struct {
 }
 
 // Funnel narrows stage by stage, each bar with its count.
-func Funnel(c *ui.Context, text string, stages []Slice, o FunnelOptions) ui.Element {
-	k := pixel.K(c)
+func Funnel(text string, stages []Slice, o FunnelOptions) ui.Element {
+	checkSlices("Funnel", text, stages)
 	if len(stages) == 0 {
 		panic("chart: Funnel has no stages")
 	}
@@ -31,8 +31,7 @@ func Funnel(c *ui.Context, text string, stages []Slice, o FunnelOptions) ui.Elem
 	for _, s := range stages {
 		gutter = max(gutter, pixel.Measure(s.Name)+6)
 	}
-	return ui.Box(c).Size(k.D(w), k.D(len(stages)*pixel.LineHeight)).Role(ui.RoleImage).Label(text).Description(readSlices(stages)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	return picture(text, w, len(stages)*pixel.LineHeight, readSlices(stages), func(g pixel.Canvas) {
 		room := w - gutter
 		for i, s := range stages {
 			bw := max(2, int(part(s.Value, top)*float64(room)))
@@ -47,5 +46,5 @@ func Funnel(c *ui.Context, text string, stages []Slice, o FunnelOptions) ui.Elem
 				tiny(g, x+bw+3, y+6, n, pixel.Ink)
 			}
 		}
-	})
+	}, nil)
 }

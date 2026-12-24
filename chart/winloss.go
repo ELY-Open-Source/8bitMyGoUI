@@ -11,13 +11,13 @@ import (
 type WinLossOptions struct{}
 
 // WinLoss rows blocks: wins up, losses down, draws dashed.
-func WinLoss(c *ui.Context, text string, results []int, o WinLossOptions) ui.Element {
-	k := pixel.K(c)
-	return ui.Box(c).Size(k.D(len(results)*5), k.D(pixel.LineHeight)).Role(ui.RoleImage).Label(text).
-		Description(record(results)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+func WinLoss[V ui.ListValue[int]](text string, results V, o WinLossOptions) ui.Element {
+	given("WinLoss", text, "results", results)
+	all := ui.NewMemoFunc(list[int](results), nil)
+	told := func() string { return record(all.Get()) }
+	return picture(text, 0, pixel.LineHeight, told, func(g pixel.Canvas) {
 		mid := pixel.LineHeight / 2
-		for i, res := range results {
+		for i, res := range all.Peek() {
 			x := i * 5
 			switch res {
 			case 1:
@@ -28,7 +28,7 @@ func WinLoss(c *ui.Context, text string, results []int, o WinLossOptions) ui.Ele
 				g.Rect(x, mid-1, 4, 2, pixel.Faint)
 			}
 		}
-	})
+	}, func() { all.Get() }).Style(wide(func() int { return len(all.Get()) * 5 }))
 }
 
 // record is "wins-losses-draws: " then each result, checked.

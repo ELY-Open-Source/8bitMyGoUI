@@ -17,10 +17,33 @@ type HistogramOptions struct {
 }
 
 // Histogram counts values into bins, side by side.
-func Histogram(c *ui.Context, text string, values []float64, o HistogramOptions) ui.Element {
-	k := pixel.K(c)
+func Histogram[V ui.ListValue[float64]](text string, values V, o HistogramOptions) ui.Element {
+	given("Histogram", text, "values", values)
+	checkSlot("Histogram", text, o.Slot)
 	n := pixel.Or("Histogram Bins", o.Bins, 8)
 	w, h := size("Histogram", o.Width, o.Height, 160, 80)
+	all, ink := list[float64](values), pick(o.Slot, 0)
+	drawn := ui.NewMemoFunc(func() bins { return binned(all(), n, w, h) }, nil)
+	told := func() string { return read(drawn.Get().labels, drawn.Get().counts) }
+	return picture(text, w, h, told, func(g pixel.Canvas) {
+		b := drawn.Peek()
+		b.grid(g, b.labels)
+		for i, v := range b.counts {
+			x0, x1 := b.x+i*b.w/len(b.counts), b.x+(i+1)*b.w/len(b.counts)
+			g.Rect(x0, b.at(v), x1-x0-1, b.at(0)-b.at(v), ink)
+		}
+	}, func() { drawn.Get() })
+}
+
+// bins are counts by least value, fitted in a plot.
+type bins struct {
+	plot
+	labels []string
+	counts []float64
+}
+
+// binned counts values into about n bins.
+func binned(values []float64, n, w, h int) bins {
 	if len(values) == 0 {
 		panic("chart: Histogram has no values")
 	}
@@ -32,23 +55,14 @@ func Histogram(c *ui.Context, text string, values []float64, o HistogramOptions)
 	}
 	step := nice(run / float64(n))
 	from := math.Floor(lo/step) * step
-	bins := int((hi-from)/step) + 1
-	counts, labels := make([]float64, bins), make([]string, bins)
+	many := int((hi-from)/step) + 1
+	counts, labels := make([]float64, many), make([]string, many)
 	for _, v := range values {
 		counts[int((v-from)/step)]++
 	}
-	for i := range bins {
+	for i := range many {
 		labels[i] = tick(from+float64(i)*step, step)
 	}
 	_, top := span(counts)
-	p := fit(0, top, w, h, labels)
-	ink := pick(o.Slot, 0)
-	return ui.Box(c).Size(k.D(w), k.D(h)).Role(ui.RoleImage).Label(text).Description(read(labels, counts)).Draw(func(pt *ui.Painter, r ui.Rect) {
-		g := k.Canvas(pt, r)
-		p.grid(g, labels)
-		for i, v := range counts {
-			x0, x1 := p.x+i*p.w/bins, p.x+(i+1)*p.w/bins
-			g.Rect(x0, p.at(v), x1-x0-1, p.at(0)-p.at(v), ink)
-		}
-	})
+	return bins{fit(0, top, w, h, labels), labels, counts}
 }

@@ -1,6 +1,7 @@
 package pixel_test
 
 import (
+	"strings"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
@@ -424,5 +425,46 @@ func TestEditorKeepsACompositionAVeilEnds(t *testing.T) {
 	compose(ui.KeyL)
 	if value.Peek() != "server" || changes != 1 {
 		t.Fatalf("the caller's write became %q after %d changes", value.Peek(), changes)
+	}
+}
+
+func TestEditorHidesWhileItsMaskPends(t *testing.T) {
+	for _, then := range []rune{0, '*'} {
+		var source *ui.AsyncSource[rune]
+		value := ui.NewSignal("secret")
+		w := uitest.Open(t, 320, 60, uitest.Options{}, func() {
+			var mask *ui.Async[rune]
+			mask, source = ui.NewAsyncSource[rune]()
+			pixel.Editor(value, pixel.EditorOptions{Label: "field", Mask: mask.Get})
+		})
+		w.UseScreenReader()
+		w.Click("field")
+		// gives is what the field tells, types and copies.
+		gives := func() (told, typed, copied string) {
+			t.Helper()
+			w.Key(ui.Cmd, ui.KeyA)
+			w.Key(ui.Cmd, ui.KeyC)
+			a, ok := w.AccessNamed("field")
+			if !ok {
+				t.Fatal("no field to read")
+			}
+			typed, _ = w.TextInputState().Client.TextForRange(*span(0, 99))
+			return a.Value, typed, w.Clipboard()
+		}
+		if told, typed, copied := gives(); told != "" || strings.ContainsAny(typed, "secret") || copied != "" {
+			t.Errorf("pending, it tells %q, types %q, copies %q", told, typed, copied)
+		}
+		if w.Key(ui.Cmd, ui.KeyX); value.Peek() != "secret" || w.Clipboard() != "" {
+			t.Errorf("pending, a cut left %q and copied %q", value.Peek(), w.Clipboard())
+		}
+		source.Resolve(then)
+		w.Frame()
+		want := [3]string{"", "******", ""}
+		if then == 0 {
+			want = [3]string{"secret", "secret", "secret"}
+		}
+		if told, typed, copied := gives(); [3]string{told, typed, copied} != want {
+			t.Errorf("mask %q: it tells %q, types %q, copies %q", then, told, typed, copied)
+		}
 	}
 }

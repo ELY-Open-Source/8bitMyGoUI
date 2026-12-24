@@ -14,10 +14,10 @@ type FlagOptions struct {
 }
 
 // Flag waves on its pole, stepped at 6 fps.
-func Flag(c *ui.Context, o FlagOptions) ui.Element {
-	k, sc := pixel.K(c), scale(o.Scale)
-	cloth := slotOr(o.Slot, pixel.Bad)
-	return art(c, k, o.Label, 20*sc, 26*sc, func(g pixel.Canvas) {
+func Flag(o FlagOptions) ui.Element {
+	k, sc := pixel.K(), scale(o.Scale)
+	cloth := slotOr(who("Flag", o.Label), o.Slot, pixel.Bad)
+	return art(k, o.Label, k.D(20*sc), k.D(26*sc), func(g pixel.Canvas) {
 		step := g.Step(6)
 		g.Rect(sc, 2*sc, sc, 24*sc, pixel.Edge)
 		g.Rect(0, 0, 3*sc, 2*sc, pixel.Warn)
@@ -31,5 +31,5 @@ func Flag(c *ui.Context, o FlagOptions) ui.Element {
 			}
 			g.Rect(x, y, sc, sc, pixel.Lit)
 		}
-	})
+	}, nil)
 }

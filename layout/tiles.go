@@ -1,6 +1,7 @@
 package layout
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -13,15 +14,17 @@ type TilesOptions struct {
 	Gap int
 }
 
-// Tiles wraps n equal tiles into rows.
-func Tiles(c *ui.Context, n int, o TilesOptions, tile func(i int)) ui.Element {
-	k := pixel.K(c)
+// Tiles wraps items in equal tiles into rows.
+func Tiles[T any, K comparable, V ui.ListValue[T]](items V, key func(T) K, o TilesOptions, tile func(T)) ui.Element {
+	given("Tiles", "", "items", items)
+	given("Tiles", "", "key", key)
+	given("Tiles", "", "tile", tile)
+	k := pixel.K()
 	w := pixel.Or("Tiles W", o.W, 48)
 	h := pixel.Or("Tiles H", o.H, w)
-	pixel.Or("Tiles n", n, 0)
-	return ui.Row(c).Wrap().Gap(k.D(pixel.Or("Tiles Gap", o.Gap, 4))).Children(func() {
-		for i := range n {
-			ui.Box(c).Size(k.D(w), k.D(h)).Clip().Children(func() { tile(i) })
-		}
+	return ui.Row().Style(s.Wrap(true), s.Gap(k.D(pixel.Or("Tiles Gap", o.Gap, 4)))).Children(func() {
+		pixel.For(items, key, func(it T) {
+			ui.Box().Style(sized(k.D(w), k.D(h)), s.Overflow(s.Clip)).Children(func() { tile(it) })
+		})
 	})
 }

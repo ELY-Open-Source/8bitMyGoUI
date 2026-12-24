@@ -14,8 +14,7 @@ type BulletChartOptions struct {
 }
 
 // BulletChart lays a bar on rising ranges and a target.
-func BulletChart(c *ui.Context, text string, value, target float64, ranges []float64, o BulletChartOptions) ui.Element {
-	k := pixel.K(c)
+func BulletChart(text string, value, target float64, ranges []float64, o BulletChartOptions) ui.Element {
 	if len(ranges) == 0 {
 		panic("chart: BulletChart needs ranges")
 	}
@@ -31,8 +30,7 @@ func BulletChart(c *ui.Context, text string, value, target float64, ranges []flo
 	}
 	w := pixel.Or("BulletChart Width", o.Width, 160)
 	x := func(v float64) int { return int(v / end * float64(w-1)) }
-	return ui.Box(c).Size(k.D(w), k.D(14)).Role(ui.RoleMeter).Label(text).Description(num(value) + " / " + num(target)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	return picture(text, w, 14, num(value)+" / "+num(target), func(g pixel.Canvas) {
 		from := 0
 		for i, band := range ranges {
 			to := x(band) + 1
@@ -41,5 +39,5 @@ func BulletChart(c *ui.Context, text string, value, target float64, ranges []flo
 		}
 		g.Rect(0, 5, max(1, x(value)), 4, pixel.Ink)
 		g.Rect(min(x(target), w-2), 2, 2, 10, pixel.Accent)
-	})
+	}, nil).Role(ui.RoleMeter)
 }

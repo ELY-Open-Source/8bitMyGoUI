@@ -14,10 +14,10 @@ type BlinkTextOptions struct {
 }
 
 // BlinkText blinks; under Reduce Motion it stays shown.
-func BlinkText(c *ui.Context, s string, o BlinkTextOptions) ui.Element {
-	k, sc := pixel.K(c), scale(o.Scale)
-	fps := pixel.Or("BlinkText FPS", o.FPS, 4)
-	return block(c, k, s, pixel.Measure(s)*sc, pixel.LineHeight*sc, func(g pixel.Canvas) {
+func BlinkText[S ui.StringValue](s S, o BlinkTextOptions) ui.Element {
+	k, read, sc := pixel.K(), words("BlinkText", s, o.Slot), scale(o.Scale)
+	fps := rate("BlinkText", read, o.FPS, 4)
+	return block(k, read, wide(sc, 0), pixel.LineHeight*sc, func(g pixel.Canvas, s string) {
 		if g.Step(fps)%4 < 2 {
 			g.Text(0, 0, s, o.Slot, sc)
 		}

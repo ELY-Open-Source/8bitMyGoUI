@@ -17,8 +17,8 @@ type TreemapOptions struct {
 type box struct{ x, y, w, h int }
 
 // Treemap tiles slices by value in squarified rectangles.
-func Treemap(c *ui.Context, text string, slices []Slice, o TreemapOptions) ui.Element {
-	k := pixel.K(c)
+func Treemap(text string, slices []Slice, o TreemapOptions) ui.Element {
+	checkSlices("Treemap", text, slices)
 	w, h := size("Treemap", o.Width, o.Height, 160, 80)
 	total, _ := shares(slices)
 	// Largest first keeps rows square; empty slices take no room.
@@ -38,8 +38,7 @@ func Treemap(c *ui.Context, text string, slices []Slice, o TreemapOptions) ui.El
 	for i, j := range order {
 		boxes[j] = placed[i]
 	}
-	return ui.Box(c).Size(k.D(w), k.D(h)).Role(ui.RoleImage).Label(text).Description(readSlices(slices)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	return picture(text, w, h, readSlices(slices), func(g pixel.Canvas) {
 		for i, b := range boxes {
 			if b.w < 2 || b.h < 2 {
 				continue
@@ -50,7 +49,7 @@ func Treemap(c *ui.Context, text string, slices []Slice, o TreemapOptions) ui.El
 				mark(g, b.x+2, b.y+2, name, sm, pixel.AccentInk)
 			}
 		}
-	})
+	}, nil)
 }
 
 // squarify lays areas into b in rows kept near square.

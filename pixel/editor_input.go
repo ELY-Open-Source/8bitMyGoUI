@@ -25,13 +25,13 @@ func runes(rs []rune, r ui.TextInputRange) (int, int) {
 }
 
 func (e *editor) TextForRange(r ui.TextInputRange) (string, ui.TextInputRange) {
-	rs := e.view(e.mask.Peek(), true)
+	rs := e.view(e.cover(), true)
 	a, b := runes(rs, r)
 	return string(rs[a:b]), unitRange(rs, a, b)
 }
 
 func (e *editor) Selection() ui.TextInputSelection {
-	rs := e.view(e.mask.Peek(), true)
+	rs := e.view(e.cover(), true)
 	if len(e.compose) > 0 {
 		return ui.TextInputSelection{Range: unitRange(rs, e.caret+e.composeFrom, e.caret+e.composeCaret)}
 	}
@@ -43,7 +43,7 @@ func (e *editor) MarkedRange() (ui.TextInputRange, bool) {
 	if len(e.compose) == 0 {
 		return ui.TextInputRange{}, false
 	}
-	return unitRange(e.view(e.mask.Peek(), true), e.caret, e.caret+len(e.compose)), true
+	return unitRange(e.view(e.cover(), true), e.caret, e.caret+len(e.compose)), true
 }
 
 func (e *editor) ReplaceText(r *ui.TextInputRange, text string) {
@@ -87,12 +87,12 @@ func (e *editor) BoundsForRange(r ui.TextInputRange) (ui.Rect, ui.TextInputRange
 }
 
 func (e *editor) IndexForPoint(p ui.Point) (int, bool) {
-	return units(e.view(e.mask.Peek(), true), e.hit(p.X, p.Y)), true
+	return units(e.view(e.cover(), true), e.hit(p.X, p.Y)), true
 }
 
 // PrimarySelectionText keeps a masked text from Linux's middle click.
 func (e *editor) PrimarySelectionText() string {
-	if e.mask.Peek() != 0 {
+	if e.cover() != 0 {
 		return ""
 	}
 	return e.selected()
@@ -100,7 +100,7 @@ func (e *editor) PrimarySelectionText() string {
 
 // tell gives screen readers the text, unless it is masked.
 func (e *editor) tell(t *ui.AccessText) {
-	if e.mask.Peek() != 0 {
+	if e.cover() != 0 {
 		return
 	}
 	rs := e.view(0, true)
@@ -118,7 +118,7 @@ func (e *editor) beyondMark(r *ui.TextInputRange) *ui.TextInputRange {
 
 // choose selects r, which counts what is composed as text.
 func (e *editor) choose(r ui.TextInputRange) {
-	a, b := runes(e.view(e.mask.Peek(), true), r)
+	a, b := runes(e.view(e.cover(), true), r)
 	e.settle(e.o.Multiline, e.o.MaxLength)
 	e.anchor, e.caret = min(a, len(e.text)), min(b, len(e.text))
 }
@@ -166,7 +166,7 @@ func (e *editor) Command(name string, run bool) bool {
 	can := true
 	switch name {
 	case "copy", "cut":
-		can = chosen && e.mask.Peek() == 0
+		can = chosen && e.cover() == 0
 	case "delete":
 		can = chosen
 	case "undo":
@@ -190,7 +190,7 @@ func (e *editor) command(name string) {
 	switch name {
 	case "copy", "cut":
 		a, b := e.span()
-		if e.mask.Peek() != 0 || a == b {
+		if e.cover() != 0 || a == b {
 			return
 		}
 		e.c.WriteClipboard(e.selected())
@@ -256,7 +256,7 @@ func (e *editor) chord(ev ui.KeyEvent) bool {
 func (e *editor) edit(ev ui.KeyEvent) bool {
 	m, shift := ev.Mods&^ui.Shift, ev.Mods&ui.Shift != 0
 	word, line := m&(ui.Alt|ui.Ctrl) != 0 && m&ui.Super == 0, m == ui.Super
-	rs := e.view(e.mask.Peek(), false)
+	rs := e.view(e.cover(), false)
 	lines := editLayout(rs, e.width(), e.o.Multiline)
 	x, li := caretAt(lines, rs, e.caret)
 	a, b := e.span()

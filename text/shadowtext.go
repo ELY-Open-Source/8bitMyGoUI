@@ -12,9 +12,9 @@ type ShadowTextOptions struct {
 }
 
 // ShadowText drops a 1-dot Shade shadow behind s.
-func ShadowText(c *ui.Context, s string, o ShadowTextOptions) ui.Element {
-	k, sc := pixel.K(c), scale(o.Scale)
-	return block(c, k, s, pixel.Measure(s)*sc+1, pixel.LineHeight*sc+1, func(g pixel.Canvas) {
+func ShadowText[S ui.StringValue](s S, o ShadowTextOptions) ui.Element {
+	k, read, sc := pixel.K(), words("ShadowText", s, o.Slot), scale(o.Scale)
+	return block(k, read, wide(sc, 1), pixel.LineHeight*sc+1, func(g pixel.Canvas, s string) {
 		g.Text(1, 1, s, pixel.Shade, sc)
 		g.Text(0, 0, s, o.Slot, sc)
 	})

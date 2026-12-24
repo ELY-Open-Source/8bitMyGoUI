@@ -24,14 +24,17 @@ type SevenSegmentOptions struct {
 }
 
 // SevenSegment shows digits, minus and colon with ghost segments.
-func SevenSegment(c *ui.Context, s string, o SevenSegmentOptions) ui.Element {
-	k, sc := pixel.K(c), scale(o.Scale)
+func SevenSegment[S ui.StringValue](s S, o SevenSegmentOptions) ui.Element {
+	k, read, sc := pixel.K(), words("SevenSegment", s, o.Slot), scale(o.Scale)
 	ink := slotOr(o.Slot, pixel.Bad)
-	w := 0
-	for _, r := range s {
-		w += cellW(r) + 2
+	width := func(s string) int {
+		w := 0
+		for _, r := range s {
+			w += cellW(r) + 2
+		}
+		return max(0, w-2) * sc
 	}
-	return block(c, k, s, max(0, w-2)*sc, 11*sc, func(g pixel.Canvas) {
+	return block(k, read, width, 11*sc, func(g pixel.Canvas, s string) {
 		x := 0
 		for _, r := range s {
 			if r == ':' {

@@ -13,13 +13,10 @@ type AuroraOptions struct {
 }
 
 // Aurora hangs curtains whose slots slide sideways.
-func Aurora(c *ui.Context, o AuroraOptions) ui.Element {
-	k := pixel.K(c)
+func Aurora(o AuroraOptions) ui.Element {
+	k := pixel.K()
 	w, h := size("Aurora", o.Width, o.Height, 160, 96)
-	return box(c, k, o.Label, w, h).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		g.Clip(0, 0, g.W, g.H, func() { aurora(g, g.Step(8)) })
-	})
+	return paint(k, box(k, o.Label, w, h), nil, func(g pixel.Canvas) { aurora(g, g.Step(8)) })
 }
 
 // aurora's columns ripple on top and fade at the hem.

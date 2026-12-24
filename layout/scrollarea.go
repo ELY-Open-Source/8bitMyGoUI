@@ -3,6 +3,7 @@ package layout
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -27,71 +28,37 @@ type ScrollAreaOptions struct {
 	// Label names the region for assistive technology.
 	Label string
 	// Follow keeps the view at the end while there.
-	Follow   bool
-	Disabled bool
-}
-
-type ScrollAreaResult struct {
-	Element ui.Element
-	// Changed reports the view moved since the last frame.
-	Changed bool
-}
-
-type scrollKey struct{}
-
-// area is the last view and the end last reached.
-type area struct {
-	last, end float32
+	Follow bool
 }
 
 // ScrollArea scrolls children vertically beside a pixel scrollbar.
-func ScrollArea(c *ui.Context, s *ui.ScrollState, o ScrollAreaOptions, children func()) ScrollAreaResult {
-	k := pixel.K(c)
-	// The bar comes first: TrackScroll reads s when called.
-	row := ui.Row(c).AlignItems(ui.Stretch).Reverse()
-	st := ui.Local(row, scrollKey{}, func() area { return area{last: s.Y} })
-	view := row.Bounds().H
-	// Off freezes the view: any move is undone before paint.
-	inert := pixel.Current(c).Inert
-	off := o.Disabled || inert
-	if off {
-		s.Y = st.last
-	}
-	// Content grew under a view at its old end: follow.
-	grew := func() bool { return o.Follow && s.MaxY > st.end && s.Y >= st.end }
-	// Off, the end waits until it wakes.
-	if !off {
-		if grew() {
-			s.Y = s.MaxY
+func ScrollArea(state *ui.ScrollState, o ScrollAreaOptions, children func()) ui.Element {
+	given("ScrollArea", o.Label, "state", state)
+	given("ScrollArea", o.Label, "children", children)
+	k, c := pixel.K(), ui.Current()
+	// Keys under the pointer heed only view's own Disabled.
+	off := ui.NewSignal(false)
+	var view ui.Element
+	root := ui.Row().Style(s.Align(s.Stretch)).Children(func() {
+		view = pixel.Shell(ui.ScrollView().Focusable().Label(o.Label)).Style(s.Grow(1))
+		view.TrackScroll(state).Scrollbars(false).Disabled(func() bool { return off.Get() || k.Inert().Get() })
+		if o.Follow {
+			view.FollowEnd()
 		}
-		st.end = s.MaxY
-	}
-	var v ui.Element
-	row.Children(func() {
-		scrollBar(c, k, s, view, o.Disabled || inert, o.Disabled)
-		// A disabled view is a new element; the focus leaves.
-		v = ui.Scroll(c).Key(o.Disabled).TrackScroll(s).Grow(1).Label(o.Label).FocusRing(false)
-		switch {
-		case o.Disabled:
-			v.Role(ui.RoleGroup).Description(k.Msg("disabled"))
-		case inert:
-			// Out of the Tab order, so Tab moves past it.
-			v.Role(ui.RoleScroll)
-		default:
-			v.Role(ui.RoleScroll).Focusable()
-		}
-		v.Children(children)
-		// Inert parks the focus and gives it back after.
-		pixel.Park(c, v, inert)
+		view.Children(children)
+		scrollBar(k, state, view)
 	})
-	focus := v.FocusVisible()
-	row.Draw(func(p *ui.Painter, r ui.Rect) {
-		// Layout has just measured; resize or follow next frame.
-		if r.H != view || !off && grew() {
-			c.Invalidate()
+	// dim is off as last painted, before the signal tells.
+	dim := false
+	root.Draw(func(p *ui.Painter, r ui.Rect) {
+		now := k.Canvas(p, r).State(root).Disabled
+		if dim = now; now != off.Peek() {
+			c.Post(func() { off.Set(now) })
 		}
-	}).DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if focus {
+	})
+	freeze(state, o.Follow, func() bool { return off.Get() || k.Inert().Get() }, func() bool { return dim })
+	root.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if view.FocusVisible() {
 			g := k.Canvas(p, r)
 			w := g.W - barW
 			g.Checker(0, 0, w, 1, pixel.Accent)
@@ -100,53 +67,99 @@ func ScrollArea(c *ui.Context, s *ui.ScrollState, o ScrollAreaOptions, children 
 			g.Checker(w-1, 0, 1, g.H, pixel.Accent)
 		}
 	})
-	res := ScrollAreaResult{Element: row, Changed: s.Y != st.last}
-	st.last = s.Y
-	if res.Changed {
-		slog.Debug("8bit: scrollarea scrolled", "y", s.Y)
-	}
-	return res
+	k.Follow(root, func() { view.FocusVisible() })
+	first := true
+	ui.Watch(state.Y, func(y, _ float32) {
+		if !first {
+			slog.Debug("8bit: scrollarea scrolled", "y", y)
+		}
+		first = false
+	})
+	return root
 }
 
-// scrollBar moves s unless off; dim draws it disabled.
-func scrollBar(c *ui.Context, k pixel.Kit, s *ui.ScrollState, view float32, disabled, dim bool) {
-	clamp := func(y float32) { s.Y = max(0, min(y, s.MaxY)) }
-	ui.Column(c).Width(k.D(barW)).DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if dim {
-			g := k.Canvas(p, r)
+// goal is where state goes, or is.
+func goal(state *ui.ScrollState) float32 {
+	if _, y, ok := state.Target(); ok {
+		return y
+	}
+	return state.Y()
+}
+
+// freeze holds state while off; the end waits until waking.
+func freeze(state *ui.ScrollState, follow bool, off, dim func() bool) {
+	type place struct {
+		y, goal, maxY float32
+		off           bool
+	}
+	last, end, opened := ui.Untrack(func() float32 { return goal(state) }), float32(0), false
+	ui.Watch(func() place { return place{state.Y(), goal(state), state.MaxY(), off()} }, func(v, _ place) {
+		if v.off || dim() {
+			if v.goal != last && v.goal != min(last, v.maxY) {
+				state.ScrollTo(0, last)
+			}
+			return
+		}
+		if follow && v.y >= end && v.y < v.maxY {
+			state.ScrollTo(0, v.maxY)
+		}
+		// Before the first layout, last is where the view opens.
+		if end = v.maxY; opened {
+			last = v.y
+		}
+		opened = true
+	})
+}
+
+// scrollBar shows where view is and moves it.
+func scrollBar(k pixel.Kit, state *ui.ScrollState, view ui.Element) {
+	scroll := func(y float32) { state.ScrollTo(0, max(0, min(y, state.MaxY()))) }
+	bar := ui.Column().Style(s.Width(k.D(barW)), s.NoShrink(true))
+	bar.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if g := k.Canvas(p, r); g.State(bar).Disabled {
 			g.Checker(0, 0, g.W, g.H, pixel.Face)
 		}
-	}).Children(func() {
-		if arrow(c, k, upArrow, k.Msg("scroll_up"), disabled) {
-			clamp(s.Y - k.D(16))
-		}
-		track := ui.Box(c).Grow(1)
-		h := track.Bounds().H
-		size, at := thumb(h, view, s.Y, s.MaxY, k.Dot())
-		track.Draw(func(p *ui.Painter, r ui.Rect) {
-			if r.H != h {
-				c.Invalidate()
+	})
+	k.Follow(bar, nil)
+	bar.Children(func() {
+		arrow(k, upArrow, k.Msg("scroll_up"), func() { scroll(state.Y() - k.D(16)) })
+		track(k, state, view, scroll)
+		arrow(k, downArrow, k.Msg("scroll_down"), func() { scroll(state.Y() + k.D(16)) })
+	})
+}
+
+// track pages where it is clicked; its thumb drags.
+func track(k pixel.Kit, state *ui.ScrollState, view ui.Element, scroll func(y float32)) {
+	el := ui.Box().Style(s.Grow(1))
+	held := false
+	var last float32
+	el.OnPointer(func(ev ui.PointerEvent) {
+		in, page := el.LayoutBounds(), view.LayoutBounds().H
+		size, at := thumb(in.H, page, state.Y(), state.MaxY(), k.Dot())
+		switch {
+		case ev.Kind == ui.PointerPress:
+			held = ev.Button == 0 && ev.Y >= at && ev.Y < at+size
+			last = ev.Y
+		case ev.Kind == ui.PointerMove && held && in.H > size:
+			// Moves outrun frames: go on from the last one's goal.
+			scroll(min(goal(state), state.MaxY()) + (ev.Y-last)*state.MaxY()/(in.H-size))
+			last = ev.Y
+		case ev.Kind == ui.PointerRelease && !held && ev.Button == 0:
+			switch over := ev.X >= 0 && ev.X < in.W && ev.Y >= 0 && ev.Y < in.H; {
+			case over && ev.Y < at:
+				scroll(state.Y() - page)
+			case over && ev.Y > at+size:
+				scroll(state.Y() + page)
 			}
-			box(k.Canvas(p, r), pixel.Sunken, pixel.Well)
-		}).Children(func() {
-			th := ui.Box(c).Absolute().Top(at).Left(0).FillWidth().Height(size)
-			th.Clicked()
-			if _, dy, ok := th.Dragged(); ok && !disabled && dy != 0 && h > size {
-				clamp(s.Y + dy*s.MaxY/(h-size))
-			}
-			th.Draw(func(p *ui.Painter, r ui.Rect) { box(k.Canvas(p, r), pixel.Raised, pixel.Face) })
-		})
-		if track.Clicked() && !disabled {
-			if _, y, _ := track.PointerPosition(); y < at {
-				clamp(s.Y - view)
-			} else if y > at+size {
-				clamp(s.Y + view)
-			}
-		}
-		if arrow(c, k, downArrow, k.Msg("scroll_down"), disabled) {
-			clamp(s.Y + k.D(16))
 		}
 	})
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		box(k.Canvas(p, r), pixel.Sunken, pixel.Well)
+		size, at := thumb(r.H, view.LayoutBounds().H, state.Y(), state.MaxY(), k.Dot())
+		box(k.Canvas(p, ui.Rect{X: r.X, Y: r.Y + at, W: r.W, H: size}), pixel.Raised, pixel.Face)
+	})
+	room := view.Size()
+	k.Follow(el, func() { state.Y(); state.MaxY(); room.Get() })
 }
 
 // thumb sizes and places the thumb in track h.
@@ -160,18 +173,16 @@ func thumb(h, view, y, maxY, dot float32) (size, at float32) {
 }
 
 // arrow is a scrollbar button; keys scroll the view instead.
-func arrow(c *ui.Context, k pixel.Kit, sp *pixel.Sprite, label string, disabled bool) bool {
-	shell, base, st := pixel.Shell(c, func() ui.Element {
-		return ui.Box(c).Role(ui.RoleButton).Label(label).Disabled(disabled)
-	})
-	shell.Size(k.D(barW), k.D(barW)).Draw(func(p *ui.Painter, r ui.Rect) {
+func arrow(k pixel.Kit, sp *pixel.Sprite, label string, onClick func()) {
+	el := ui.Box().Role(ui.RoleButton).Label(label).OnClick(onClick).Style(sized(k.D(barW), k.D(barW)), s.NoShrink(true))
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		g := k.Canvas(p, r)
 		style, y := pixel.Raised, 0
-		if st.Press {
+		if g.State(el).Press {
 			style, y = pixel.Sunken, 1
 		}
 		box(g, style, pixel.Face)
 		g.Sprite((g.W-sp.W)/2, (g.H-sp.H)/2+y, sp, 0, pixel.Ink, 1)
 	})
-	return base.Clicked()
+	k.Follow(el, nil)
 }

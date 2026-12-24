@@ -14,8 +14,8 @@ type PyramidOptions struct {
 }
 
 // Pyramid sets two series back to back by group.
-func Pyramid(c *ui.Context, text string, groups []string, left, right Series, o PyramidOptions) ui.Element {
-	k := pixel.K(c)
+func Pyramid(text string, groups []string, left, right Series, o PyramidOptions) ui.Element {
+	checkSeries("Pyramid", text, []Series{left, right})
 	if len(left.Values) != len(groups) || len(right.Values) != len(groups) {
 		panic(fmt.Sprintf("chart: Pyramid has %d groups for %d and %d values", len(groups), len(left.Values), len(right.Values)))
 	}
@@ -30,9 +30,7 @@ func Pyramid(c *ui.Context, text string, groups []string, left, right Series, o 
 	}
 	lslot, rslot := pick(left.Slot, 1), pick(right.Slot, 0)
 	head := pixel.LineHeight
-	return ui.Box(c).Size(k.D(w), k.D(head+len(groups)*pixel.LineHeight)).Role(ui.RoleImage).Label(text).
-		Description(left.Name + ": " + read(groups, left.Values) + "; " + right.Name + ": " + read(groups, right.Values)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	return picture(text, w, head+len(groups)*pixel.LineHeight, left.Name+": "+read(groups, left.Values)+"; "+right.Name+": "+read(groups, right.Values), func(g pixel.Canvas) {
 		reach := (w - mid) / 2
 		cx := reach + mid/2
 		g.Text(0, 0, left.Name, lslot, 1)
@@ -44,5 +42,5 @@ func Pyramid(c *ui.Context, text string, groups []string, left, right Series, o 
 			g.Rect(reach-lw, y+4, lw, pixel.LineHeight-8, lslot)
 			g.Rect(reach+mid, y+4, rw, pixel.LineHeight-8, rslot)
 		}
-	})
+	}, nil)
 }

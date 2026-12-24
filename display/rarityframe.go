@@ -1,6 +1,7 @@
 package display
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -12,12 +13,12 @@ type RarityFrameOptions struct {
 }
 
 // RarityFrame borders children by rarity; legendary carries a glint.
-func RarityFrame(c *ui.Context, r Rarity, o RarityFrameOptions, children func()) ui.Element {
-	k := pixel.K(c)
-	ink := r.Slot()
+func RarityFrame(r Rarity, o RarityFrameOptions, children func()) ui.Element {
+	k, ink := pixel.K(), r.Slot()
 	pad := 3 + pixel.Or("RarityFrame Padding", o.Padding, 4)
-	return ui.Column(c).Padding(k.D(pad)).Role(ui.RoleGroup).Label(r.name(k)).Draw(func(p *ui.Painter, r2 ui.Rect) {
-		g := k.Canvas(p, r2)
+	el := ui.Column().Role(ui.RoleGroup).Label(r.name(k)).Style(s.Padding(k.D(pad)))
+	ready := false
+	pixel.Paint(k, el, func(g pixel.Canvas) {
 		if g.W < 6 || g.H < 6 {
 			return
 		}
@@ -32,8 +33,9 @@ func RarityFrame(c *ui.Context, r Rarity, o RarityFrameOptions, children func())
 				g.Rect(at[0], at[1], 2, 2, pixel.Lit)
 			}
 		}
-	}).DrawOver(func(p *ui.Painter, r2 ui.Rect) {
-		if r != Legendary {
+	}, func() { ready = true })
+	el.DrawOver(func(p *ui.Painter, r2 ui.Rect) {
+		if r != Legendary || !ready {
 			return
 		}
 		g := k.Canvas(p, r2)
@@ -46,7 +48,11 @@ func RarityFrame(c *ui.Context, r Rarity, o RarityFrameOptions, children func())
 			x, y := around(g.W, g.H, (at+i)%per)
 			g.Dot(x, y, pixel.Lit)
 		}
-	}).Children(children)
+	})
+	if children != nil {
+		el.Children(children)
+	}
+	return el
 }
 
 // around is the edge dot d steps clockwise from 0,0.

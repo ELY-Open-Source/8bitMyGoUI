@@ -1,6 +1,7 @@
 package display
 
 import (
+	"cmp"
 	"fmt"
 
 	"github.com/egoist/mygo/ui"
@@ -29,20 +30,25 @@ type StatusDotOptions struct {
 }
 
 // StatusDot is a 7-dot status light.
-func StatusDot(c *ui.Context, s Status, o StatusDotOptions) ui.Element {
-	if int(s) >= len(statusSlots) {
-		panic(fmt.Sprintf("display: unknown Status %d", s))
+func StatusDot(status func() Status, o StatusDotOptions) ui.Element {
+	if status == nil {
+		panic(missing(who("StatusDot", o.Label), "status"))
 	}
-	k := pixel.K(c)
-	label := o.Label
-	if label == "" {
-		label = k.Msg(statusKeys[s])
-	}
-	return art(c, k, label, 7, 7, func(g pixel.Canvas) {
+	k := pixel.K()
+	now := ui.NewMemo(func() Status {
+		s := status()
+		if int(s) >= len(statusSlots) {
+			panic(fmt.Sprintf("display: unknown Status %d", s))
+		}
+		return s
+	})
+	label := func() string { return cmp.Or(o.Label, k.Msg(statusKeys[now.Get()])) }
+	return art(k, label, k.D(7), k.D(7), func(g pixel.Canvas) {
+		s := now.Peek()
 		g.Disc(3, 3, 3, pixel.Edge)
 		if !(o.Live && s == Online && g.Step(4)%4 >= 2) {
 			g.Disc(3, 3, 2, statusSlots[s])
 			g.Dot(2, 2, pixel.Lit)
 		}
-	})
+	}, func() { now.Get() })
 }

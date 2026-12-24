@@ -21,8 +21,7 @@ type CandlestickOptions struct {
 }
 
 // Candlestick draws wicks and bodies: up Good, down Bad.
-func Candlestick(c *ui.Context, text string, candles []Candle, o CandlestickOptions) ui.Element {
-	k := pixel.K(c)
+func Candlestick(text string, candles []Candle, o CandlestickOptions) ui.Element {
 	if len(candles) == 0 {
 		panic("chart: Candlestick has no candles")
 	}
@@ -38,8 +37,7 @@ func Candlestick(c *ui.Context, text string, candles []Candle, o CandlestickOpti
 	lo, _ := span(lows)
 	_, hi := span(highs)
 	p := fit(lo, hi, w, h, labels)
-	return ui.Box(c).Size(k.D(w), k.D(h)).Role(ui.RoleImage).Label(text).Description(ohlc(candles)).Draw(func(pt *ui.Painter, r ui.Rect) {
-		g := k.Canvas(pt, r)
+	return picture(text, w, h, ohlc(candles), func(g pixel.Canvas) {
 		p.grid(g, labels)
 		bw := max(1, p.w/len(candles)/2)
 		for i, cd := range candles {
@@ -51,7 +49,7 @@ func Candlestick(c *ui.Context, text string, candles []Candle, o CandlestickOpti
 			top, bottom := p.at(max(cd.Open, cd.Close)), p.at(min(cd.Open, cd.Close))
 			g.Rect(x-bw/2, top, max(1, bw), max(1, bottom-top), ink)
 		}
-	})
+	}, nil)
 }
 
 // ohlc lists each candle's open, high, low and close.

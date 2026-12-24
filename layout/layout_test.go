@@ -1,456 +1,334 @@
 package layout_test
 
 import (
-	"image"
-	"image/color"
+	"fmt"
 	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/layout"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-func use(c *ui.Context) { pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay}) }
+func none() {}
 
-func box(t *testing.T, tt *ui.Tester, label string) ui.Rect {
-	t.Helper()
-	r, ok := tt.Find(label)
-	if !ok {
-		t.Fatalf("no %q in %q", label, tt.Texts())
-	}
-	return r
+func self[T any](v T) T { return v }
+
+func size(w, h float32) s.Attr { return s.Of(s.Width(w), s.Height(h)) }
+
+func text(v string) func() { return func() { pixel.Text(v, pixel.TextOptions{}) } }
+
+// column lays view out as v0.8.3's window root did.
+func column(view func()) func() {
+	return func() { ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(view) }
 }
 
-func dragBy(t *testing.T, tt *ui.Tester, label string, dx, dy float32) {
-	t.Helper()
-	r := box(t, tt, label)
-	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
-	tt.Move(x+dx, y+dy)
-	tt.Release(x+dx, y+dy)
-}
+func middle(r ui.Rect) ui.Point { return ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2} }
 
-func TestSplitDragKeysClamp(t *testing.T) {
-	size, changes := 100, 0
-	opts := layout.SplitOptions{Label: "Divide"}
-	tt := ui.NewTester(func(c *ui.Context) {
-		use(c)
-		r := layout.Split(c, &size, opts, func() {}, func() {})
-		r.Element.Size(400, 100)
-		if r.Changed {
-			changes++
-		}
-	}, 400, 100)
-	dragBy(t, tt, "Divide", 20, 0)
-	if size != 110 || changes == 0 {
-		t.Fatalf("drag of 10 dots left size %d, %d changes", size, changes)
-	}
-	tt.Key(0, ui.KeyRight)
-	tt.Key(0, ui.KeyRight)
-	tt.Key(0, ui.KeyLeft)
-	if size != 114 {
-		t.Fatalf("keys left size %d, want 114", size)
-	}
-	size = 1000
-	tt.Frame()
-	if size != 200-6-24 {
-		t.Fatalf("size clamped to %d, want %d", size, 200-6-24)
-	}
-	size = 3
-	tt.Frame()
-	if size != 24 {
-		t.Fatalf("size clamped to %d, want the minimum 24", size)
-	}
-	opts.Disabled = true
-	dragBy(t, tt, "Divide", 40, 0)
-	if size != 24 {
-		t.Fatalf("a disabled grip moved to %d", size)
-	}
-}
-
-func TestSplitRelaysOutWhenItsRoomChanges(t *testing.T) {
-	size := 1000
-	tt := ui.NewTester(func(c *ui.Context) {
-		use(c)
-		layout.Split(c, &size, layout.SplitOptions{}, func() {}, func() { ui.Box(c).Fill().Label("SECOND") }).Element.Fill()
-	}, 400, 100)
-	if second := box(t, tt, "SECOND"); size != 200-6-24 || second.W != 48 {
-		t.Fatalf("first frames left size %d and the second pane %v", size, second)
-	}
-	tt.SetSize(240, 100)
-	if second := box(t, tt, "SECOND"); size != 120-6-24 || second.W != 48 {
-		t.Fatalf("after shrinking, size %d and the second pane %v", size, second)
-	}
-}
-
-func TestScrollAreaArrowsTrackThumb(t *testing.T) {
-	s := ui.ScrollState{}
-	opts := layout.ScrollAreaOptions{Label: "List"}
-	tt := ui.NewTester(func(c *ui.Context) {
-		use(c)
-		layout.ScrollArea(c, &s, opts, func() {
-			for range 40 {
-				ui.Box(c).Height(32)
-			}
-		}).Element.Size(200, 100)
-	}, 300, 200)
-	tt.Frame()
-	if s.MaxY != 40*32-100 {
-		t.Fatalf("MaxY %v", s.MaxY)
-	}
-	click := func(label string) {
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err)
-		}
-	}
-	click("SCROLL DOWN")
-	if s.Y != 32 {
-		t.Fatalf("down arrow scrolled to %v, want 16 dots", s.Y)
-	}
-	click("SCROLL UP")
-	click("SCROLL UP")
-	if s.Y != 0 {
-		t.Fatalf("up arrow scrolled to %v, want 0", s.Y)
-	}
-	up := box(t, tt, "SCROLL UP")
-	tt.ClickAt(up.X+up.W/2, 100-up.H-4)
-	if s.Y != 100 {
-		t.Fatalf("track below the thumb paged to %v, want 100", s.Y)
-	}
-	// Track 60 DIPs, thumb 16: one thumb DIP scrolls MaxY/44.
-	at := up.Y + up.H + 2
-	tt.Press(up.X+up.W/2, at+4)
-	tt.Move(up.X+up.W/2, at+4+11)
-	tt.Release(up.X+up.W/2, at+4+11)
-	if want := float32(100) + 11*s.MaxY/44; s.Y != want {
-		t.Fatalf("thumb drag scrolled to %v, want %v", s.Y, want)
-	}
-	tt.Key(0, ui.KeyTab)
-	if !tt.Focused("List") {
-		t.Fatal("Tab did not reach the scroll view")
-	}
-	onPalette(t, tt.Image())
-	opts.Disabled = true
-	tt.Frame()
-	if tt.Focused("List") {
-		t.Fatal("a disabled scroll area kept the focus")
-	}
-	frozen := s.Y
-	_ = tt.Click("SCROLL DOWN")
-	tt.Scroll(50, 50, 0, 80)
-	tt.Key(0, ui.KeyDown)
-	tt.Move(50, 50)
-	tt.Key(0, ui.KeyPageDown)
-	if s.Y != frozen {
-		t.Fatalf("a disabled scroll area moved from %v to %v", frozen, s.Y)
-	}
-}
-
-// onPalette fails on any pixel off the Spring Day palette.
-func onPalette(t *testing.T, img *image.RGBA) {
-	t.Helper()
-	ok := map[color.RGBA]bool{}
-	for _, c := range pixel.SpringDay.Colors {
-		ok[color.RGBA{c.R, c.G, c.B, 255}] = true
-	}
-	for y := range img.Rect.Dy() {
-		for x := range img.Rect.Dx() {
-			if p := img.RGBAAt(x, y); !ok[p] {
-				t.Fatalf("pixel %d,%d is %v, off the palette", x, y, p)
-			}
-		}
-	}
+func dragBy(w *uitest.Window, label string, dx, dy float32) {
+	from := middle(w.Find(label))
+	to := ui.Point{X: from.X + dx, Y: from.Y + dy}
+	w.Press(from, 0)
+	w.MoveTo(to)
+	w.Release(to)
 }
 
 func TestTitleBarBoxes(t *testing.T) {
 	var closes, minimizes int
-	opts := layout.TitleBarOptions{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		use(c)
-		r := layout.TitleBar(c, "Notes", opts)
-		closes += boolInt(r.Close)
-		minimizes += boolInt(r.Minimize)
-	}, 300, 60)
+	off, title := ui.NewSignal(false), ui.NewSignal("Notes")
+	w := uitest.Open(t, 300, 60, uitest.Options{}, column(func() {
+		layout.TitleBar(title, layout.TitleBarOptions{OnClose: func() { closes++ }, OnMinimize: func() { minimizes++ }}).Disabled(off)
+	}))
 	for _, l := range []string{"CLOSE", "MINIMIZE", "MINIMIZE"} {
-		if err := tt.Click(l); err != nil {
-			t.Fatal(err)
-		}
+		w.Click(l)
 	}
 	if closes != 1 || minimizes != 2 {
 		t.Fatalf("closes %d minimizes %d", closes, minimizes)
 	}
-	opts.NoMinimize = true
-	tt.Frame()
-	if _, ok := tt.Find("MINIMIZE"); ok {
-		t.Fatal("NoMinimize still shows the minimize box")
+	ink := func() int { return w.Dots().Count(40, 0, 70, 13, pixel.Ink) }
+	before := ink()
+	uitest.Set(w, title, "Notes and more")
+	if !w.Shows("Notes and more") || ink() <= before {
+		t.Error("a new title does not show")
 	}
-	opts.Disabled = true
-	tt.Frame()
-	_ = tt.Click("CLOSE")
+	x, y, wide, high := w.Box("CLOSE")
+	face := w.Dots().Count(x, y, wide, high, pixel.Face)
+	uitest.Set(w, off, true)
+	if got := w.Dots().Count(x, y, wide, high, pixel.Face); got <= face {
+		t.Error("a disabled box is not dithered")
+	}
+	w.Click("CLOSE")
 	if closes != 1 {
 		t.Fatal("a disabled close box closed")
 	}
 }
 
-func TestResizableGripKeysClamp(t *testing.T) {
-	w, h, changes := 100, 60, 0
-	opts := layout.ResizableOptions{MaxW: 150}
-	tt := ui.NewTester(func(c *ui.Context) {
-		use(c)
-		if layout.Resizable(c, &w, &h, opts, func() {}).Changed {
-			changes++
-		}
-	}, 600, 400)
-	dragBy(t, tt, "RESIZE", 20, 10)
-	if w != 110 || h != 65 || changes == 0 {
-		t.Fatalf("drag left %d×%d, %d changes", w, h, changes)
+func TestTitleBarWithoutHandlersOrMinimize(t *testing.T) {
+	w := uitest.Open(t, 300, 60, uitest.Options{}, column(func() {
+		layout.TitleBar("Notes", layout.TitleBarOptions{NoMinimize: true})
+	}))
+	if w.Shows("MINIMIZE") {
+		t.Fatal("NoMinimize still shows the minimize box")
 	}
-	tt.Key(0, ui.KeyRight)
-	tt.Key(0, ui.KeyDown)
-	if w != 114 || h != 69 {
-		t.Fatalf("keys left %d×%d, want 114×69", w, h)
-	}
-	w, h = 1000, 1
-	tt.Frame()
-	if w != 150 || h != 24 {
-		t.Fatalf("clamped to %d×%d, want 150×24", w, h)
-	}
-	opts.Disabled = true
-	dragBy(t, tt, "RESIZE", -40, 0)
-	if w != 150 {
-		t.Fatalf("a disabled grip resized to %d", w)
-	}
+	w.Click("CLOSE")
 }
 
 func TestHandheldButtons(t *testing.T) {
-	pressed := map[string]int{}
-	opts := layout.HandheldOptions{ScreenW: 80, ScreenH: 56}
-	locale := pixel.En
-	tt := ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Locale: locale})
-		r := layout.Handheld(c, opts, func() {})
-		for name, on := range map[string]bool{"UP": r.Up, "DOWN": r.Down, "LEFT": r.Left, "RIGHT": r.Right, "A": r.A, "B": r.B} {
-			pressed[name] += boolInt(on)
-		}
-	}, 600, 500)
 	names := []string{"UP", "DOWN", "LEFT", "RIGHT", "A", "B"}
+	pressed := map[string]int{}
+	off := ui.NewSignal(false)
+	view := column(func() {
+		layout.Handheld(layout.HandheldOptions{ScreenW: 80, ScreenH: 56, Label: "Console", OnPress: func(b string) { pressed[b]++ }}, none).Disabled(off)
+	})
+	w := uitest.Open(t, 600, 500, uitest.Options{}, view)
 	for _, n := range names {
-		if err := tt.Click(n); err != nil {
-			t.Fatal(err)
-		}
+		w.Click(n)
 	}
-	for _, n := range names {
+	for _, n := range []string{"up", "down", "left", "right", "a", "b"} {
 		if pressed[n] != 1 {
 			t.Fatalf("presses %v", pressed)
 		}
 	}
-	locale = pixel.Zh
-	tt.Frame()
-	if err := tt.Click("左"); err != nil || pressed["LEFT"] != 2 {
-		t.Fatalf("Chinese labels: %v, %v", err, pressed)
+	// The light beside the screen goes out with the console.
+	if got := w.Dots().Count(16, 46, 1, 1, pixel.Good); got != 1 {
+		t.Error("the light is off")
 	}
-	opts.Disabled = true
-	tt.Frame()
-	_ = tt.Click("A")
-	if pressed["A"] != 1 {
+	uitest.Set(w, off, true)
+	if got := w.Dots().Count(16, 46, 1, 1, pixel.Faint); got != 1 {
+		t.Error("a disabled console keeps its light on")
+	}
+	w.Click("A")
+	if pressed["a"] != 1 {
 		t.Fatal("a disabled A button pressed")
 	}
-}
-
-func TestGridColumnsAreWholeDots(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		use(c)
-		layout.Grid(c, 3, layout.GridOptions{Columns: 3, Lines: layout.SolidLines}, func(i int) {
-			ui.Box(c).Size(10, 10).Label([]string{"G0", "G1", "G2"}[i])
-		}).Width(200)
-	}, 300, 100)
-	for i, x := range []float32{8, 76, 142} {
-		if r := box(t, tt, []string{"G0", "G1", "G2"}[i]); r.X != x {
-			t.Fatalf("cell %d content at x %v, want %v", i, r.X, x)
-		}
+	off.Set(false)
+	zh := uitest.Open(t, 600, 500, uitest.Options{Locale: pixel.Zh}, view)
+	if zh.Click("左"); pressed["left"] != 2 {
+		t.Fatalf("Chinese labels: %v", pressed)
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("unknown grid lines did not panic")
-		}
-	}()
-	ui.NewTester(func(c *ui.Context) {
-		use(c)
-		layout.Grid(c, 1, layout.GridOptions{Lines: 9}, func(int) {})
-	}, 100, 100)
 }
 
 func TestAppFrameFolds(t *testing.T) {
-	text := func(c *ui.Context, s string) func() { return func() { pixel.Text(c, s, pixel.TextOptions{}) } }
-	tt := ui.NewTester(func(c *ui.Context) {
-		use(c)
-		layout.AppFrame(c, layout.AppFrameOptions{}, nil, text(c, "SIDE"), text(c, "MAIN"), nil)
-	}, 800, 300)
-	tt.Frame()
-	side, main := box(t, tt, "SIDE"), box(t, tt, "MAIN")
+	made := 0
+	w := uitest.Open(t, 800, 300, uitest.Options{}, func() {
+		layout.AppFrame(layout.AppFrameOptions{}, nil, text("SIDE"), func() { made++; text("MAIN")() }, nil)
+	})
+	w.Frame()
+	side, main := w.Find("SIDE"), w.Find("MAIN")
 	if side.X+side.W > main.X {
 		t.Fatalf("wide frame: side %v not left of main %v", side, main)
 	}
-	tt.SetSize(500, 300)
-	tt.Frame()
-	side, main = box(t, tt, "SIDE"), box(t, tt, "MAIN")
+	if got := w.Dots().At(95, 100); got != pixel.Edge {
+		t.Errorf("the wide sidebar ends in %v", got)
+	}
+	w.Resize(500, 300)
+	w.Frame()
+	side, main = w.Find("SIDE"), w.Find("MAIN")
 	if side.Y+side.H > main.Y {
 		t.Fatalf("narrow frame did not fold: side %v not above main %v", side, main)
 	}
+	if got := w.Dots().At(95, 100); got == pixel.Edge {
+		t.Error("the folded sidebar kept its side line")
+	}
+	if made != 1 {
+		t.Errorf("folding made main %d times", made)
+	}
+	uitest.MustPanic(t, "layout: AppFrame needs main", func() {
+		uitest.Open(t, 100, 100, uitest.Options{}, func() { layout.AppFrame(layout.AppFrameOptions{}, nil, nil, nil, nil) })
+	})
 }
 
 func TestAspectBoxAndViewport(t *testing.T) {
-	var aspect, screen ui.Handle
-	var ctx *ui.Context
-	tt := ui.NewTester(func(c *ui.Context) {
-		ctx = c
-		use(c)
-		ui.Column(c).Children(func() {
-			ui.Box(c).Width(300).Children(func() {
-				layout.AspectBox(c, layout.AspectBoxOptions{W: 16, H: 9}, func() {}).Bind(&aspect)
+	w := uitest.Open(t, 500, 700, uitest.Options{}, func() {
+		ui.Column().Children(func() {
+			ui.Box().Style(s.Width(300)).Children(func() {
+				layout.AspectBox(layout.AspectBoxOptions{W: 16, H: 9}, none).Label("aspect")
 			})
-			ui.Box(c).Size(400, 300).Children(func() {
-				layout.Viewport(c, layout.ViewportOptions{W: 64, H: 40}, func() { ui.Box(c).Fill().Bind(&screen) })
+			ui.Box().Style(size(400, 300)).Children(func() {
+				layout.Viewport(layout.ViewportOptions{W: 64, H: 40}, func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Label(fmt.Sprintf("screen at %v", pixel.K().Dot()))
+				})
 			})
 		})
-	}, 500, 700)
-	tt.Frame()
-	if b := aspect.Bounds(ctx); b.W != 300 || b.H != 2*(150*9/16) {
-		t.Fatalf("aspect box %v", b)
+	})
+	w.Frame()
+	aspect := w.Find("aspect")
+	if aspect.W != 300 || aspect.H != 2*(150*9/16) {
+		t.Fatalf("aspect box %v", aspect)
 	}
-	if b := screen.Bounds(ctx); b.X != 72 || b.Y != aspect.Bounds(ctx).H+70 || b.W != 256 || b.H != 160 {
+	if b := w.Find("screen at 4"); b.X != 72 || b.Y != aspect.H+70 || b.W != 256 || b.H != 160 {
 		t.Fatalf("viewport screen %v", b)
 	}
 }
 
 func TestLayersSizes(t *testing.T) {
-	var auto, sized, fill ui.Handle
-	var ctx *ui.Context
-	tt := ui.NewTester(func(c *ui.Context) {
-		ctx = c
-		use(c)
-		ui.Column(c).AlignItems(ui.Start).Children(func() {
-			layout.Layers(c, layout.LayersOptions{}, func() { ui.Box(c).Size(50, 30) }, func() { ui.Box(c).Fill() }).Bind(&auto)
-			layout.Layers(c, layout.LayersOptions{}, func() { ui.Box(c).Fill().Bind(&fill) }).Size(120, 64).Bind(&sized)
+	fill := func() { ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Label("fill") }
+	w := uitest.Open(t, 400, 300, uitest.Options{}, func() {
+		ui.Column().Style(s.Align(s.Start)).Children(func() {
+			layout.Layers(layout.LayersOptions{}, func() { ui.Box().Style(size(50, 30)) }, func() { ui.Box() }).Label("auto")
+			layout.Layers(layout.LayersOptions{}, fill).Style(size(120, 64)).Label("sized")
 		})
-	}, 400, 300)
-	tt.Frame()
-	if b := auto.Bounds(ctx); b.W != 50 || b.H != 30 {
+	})
+	w.Frame()
+	if b := w.Find("auto"); b.W != 50 || b.H != 30 {
 		t.Fatalf("first layer did not size the box: %v", b)
 	}
-	if b := fill.Bounds(ctx); b.W != 120 || b.H != 64 {
+	if b := w.Find("fill"); b.W != 120 || b.H != 64 {
 		t.Fatalf("first layer did not fill a sized box: %v", b)
 	}
-	if b := sized.Bounds(ctx); b.H != 64 {
+	if b := w.Find("sized"); b.H != 64 {
 		t.Fatalf("sized box %v", b)
 	}
 }
 
 func TestTitledContainersAndOrder(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
-		use(c)
-		layout.Window(c, layout.WindowOptions{Title: "ITEMS"}, func() {})
-		layout.Section(c, "Sound", layout.SectionOptions{}, func() {})
-		layout.Card(c, layout.CardOptions{Title: "QUEST", Footer: func() { pixel.Text(c, "FOOT", pixel.TextOptions{}) }}, func() {
-			pixel.Text(c, "BODY", pixel.TextOptions{})
-		})
-		layout.StatusBar(c, []string{"Ready", "Ln 1"}, layout.StatusBarOptions{})
-	}, 400, 400)
-	got := tt.Texts()
+	w := uitest.Open(t, 400, 400, uitest.Options{}, column(func() {
+		layout.Window(layout.WindowOptions{Title: pixel.Fixed("ITEMS")}, none)
+		layout.Section("Sound", layout.SectionOptions{}, none)
+		layout.Card(layout.CardOptions{Title: pixel.Fixed("QUEST"), Footer: text("FOOT")}, text("BODY"))
+		layout.StatusBar([]layout.Segment{{ID: "state", Text: "Ready"}, {ID: "line", Text: "Ln 1"}}, layout.StatusBarOptions{})
+	}))
+	got := w.Texts()
 	for _, l := range []string{"ITEMS", "Sound", "QUEST", "Ready", "Ln 1"} {
 		if !slices.Contains(got, l) {
 			t.Fatalf("no %q in %q", l, got)
 		}
 	}
-	if slices.Index(got, "BODY") > slices.Index(got, "FOOT") || box(t, tt, "BODY").Y >= box(t, tt, "FOOT").Y {
+	if slices.Index(got, "BODY") > slices.Index(got, "FOOT") || w.Find("BODY").Y >= w.Find("FOOT").Y {
 		t.Fatalf("card footer came before its body: %q", got)
 	}
 }
 
-func TestDividerStylePanics(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("unknown divider style did not panic")
+// sameAsNew fails unless w shows what view, opened now, does.
+func sameAsNew(t *testing.T, w *uitest.Window, wide, high float32, o uitest.Options, view func()) {
+	t.Helper()
+	fresh := uitest.Open(t, wide, high, o, view)
+	fresh.Frame()
+	if !slices.Equal(w.Dots().Img.Pix, fresh.Dots().Img.Pix) {
+		t.Error("the window differs from a new one")
+	}
+}
+
+func TestTitlesFollow(t *testing.T) {
+	title := ui.NewSignal("")
+	view := column(func() {
+		layout.Window(layout.WindowOptions{Title: title.Get}, text("IN WINDOW"))
+		layout.Card(layout.CardOptions{Title: title.Get}, text("IN CARD"))
+		layout.Section(title, layout.SectionOptions{}, text("IN SECTION"))
+	})
+	w := uitest.Open(t, 400, 400, uitest.Options{}, view)
+	window, card := w.Find("IN WINDOW").Y, w.Find("IN CARD").Y
+	uitest.Set(w, title, "BAG")
+	if got := w.Find("IN WINDOW").Y; got != window+34 {
+		t.Errorf("the tab moved the window's body from %v to %v", window, got)
+	}
+	// The window's tab and the card's header lie above.
+	if got := w.Find("IN CARD").Y; got != card+34+40 {
+		t.Errorf("the header moved the card's body from %v to %v", card, got)
+	}
+	n := 0
+	for _, l := range w.Texts() {
+		if l == "BAG" {
+			n++
 		}
-	}()
-	ui.NewTester(func(c *ui.Context) {
-		use(c)
-		layout.Divider(c, layout.DividerOptions{Style: 9})
-	}, 100, 100)
+	}
+	if n != 3 {
+		t.Errorf("%d of 3 titles in %q", n, w.Texts())
+	}
+	w.Dots().Keep()
+	// A title as wide moves nothing; a repaint shows it.
+	uitest.Set(w, title, "GAB")
+	sameAsNew(t, w, 400, 400, uitest.Options{}, view)
 }
 
-func boolInt(b bool) int {
-	if b {
-		return 1
+func TestStatusBarFollows(t *testing.T) {
+	segments := ui.NewSignalFunc([]layout.Segment{{ID: "a", Text: "Ready"}, {ID: "b", Text: "Ln 1"}}, nil)
+	w := uitest.Open(t, 400, 60, uitest.Options{}, column(func() { layout.StatusBar(segments, layout.StatusBarOptions{}) }))
+	// The first grows, so the second ends at the right.
+	if r := w.Find("Ln 1"); r.X+r.W != 400-12 {
+		t.Errorf("the last segment is at %v", r)
 	}
-	return 0
+	uitest.Set(w, segments, []layout.Segment{{ID: "b", Text: "Ln 23"}})
+	if w.Shows("Ready") || w.Shows("Ln 1") || w.Find("Ln 23").X != 12 {
+		t.Errorf("after a change the bar shows %q", w.Texts())
+	}
+	uitest.Set(w, segments, nil)
+	if w.Shows("Ln 23") {
+		t.Error("an emptied bar kept its text")
+	}
+	twins := []layout.Segment{{ID: "a"}, {ID: "a"}}
+	uitest.MustPanic(t, "pixel: For duplicate key a (keys must be unique)", func() { segments.Set(twins) })
+	segments.Set(nil)
 }
 
-func TestScrollAreaHoldsStillWhenInert(t *testing.T) {
-	s, inert := ui.ScrollState{}, false
-	tt := ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Inert: inert})
-		layout.ScrollArea(c, &s, layout.ScrollAreaOptions{Label: "List"}, func() {
-			for range 40 {
-				ui.Box(c).Height(32)
-			}
-		}).Element.Size(200, 100)
-	}, 300, 200)
-	tt.Frame()
-	r := box(t, tt, "List")
-	if err := tt.Click("List"); err != nil {
-		t.Fatal(err)
+func TestScreenVignetteFollows(t *testing.T) {
+	on := ui.NewSignal(false)
+	w := uitest.Open(t, 200, 200, uitest.Options{}, func() { layout.Screen(layout.ScreenOptions{Vignette: on.Get}, none) })
+	shade := func() int { return w.Dots().Count(0, 0, 100, 100, pixel.Shade) }
+	if shade() != 0 {
+		t.Fatal("a plain screen has a vignette")
 	}
-	bar := func() []uint8 {
-		return tt.Image().SubImage(image.Rect(int(r.X+r.W), int(r.Y), int(r.X+r.W)+20, int(r.Y+r.H))).(*image.RGBA).Pix
+	if uitest.Set(w, on, true); shade() == 0 {
+		t.Error("the vignette did not come")
 	}
-	looks := bar()
-	inert = true
-	tt.Frame()
-	// Inert keeps the look; only Disabled dims the bar.
-	if string(bar()) != string(looks) {
-		t.Fatal("an inert scroll area changed its look")
-	}
-	// Keys, the wheel and the arrows all leave it be.
-	tt.Key(0, ui.KeyDown)
-	tt.Move(r.X+20, r.Y+30)
-	tt.Scroll(r.X+20, r.Y+30, 0, 80)
-	if err := tt.Click("SCROLL DOWN"); err != nil {
-		t.Fatal(err)
-	}
-	if s.Y != 0 {
-		t.Fatalf("an inert scroll area moved to %v", s.Y)
+	if uitest.Set(w, on, false); shade() != 0 {
+		t.Error("the vignette did not go")
 	}
 }
 
-func TestInertScrollAreaLetsTabPass(t *testing.T) {
-	s, inert, clicks := ui.ScrollState{}, false, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		use(c)
-		set := pixel.Current(c)
-		set.Inert = inert
-		pixel.Scope(c, set, func() {
-			layout.ScrollArea(c, &s, layout.ScrollAreaOptions{Label: "List"}, func() {
-				for range 40 {
-					ui.Box(c).Height(32)
-				}
-			}).Element.Size(200, 100)
+// TestFramesFollowThePalette finds slots or pictures frozen in a body.
+func TestFramesFollowThePalette(t *testing.T) {
+	night := pixel.Palettes[slices.IndexFunc(pixel.Palettes, func(p *pixel.Palette) bool { return p.Night })]
+	view := column(func() {
+		layout.Panel(layout.PanelOptions{Fill: pixel.Well}, text("PANEL"))
+		layout.Card(layout.CardOptions{Title: pixel.Fixed("CARD"), Footer: text("FOOT")}, text("BODY"))
+		layout.CRTFrame(layout.CRTFrameOptions{Brand: "CRT"}, text("READY."))
+		layout.TitleBar("Bar", layout.TitleBarOptions{})
+		layout.Divider(layout.DividerOptions{Style: layout.Ornament})
+		layout.Split(ui.NewSignal(40), layout.SplitOptions{}, none, none).Style(size(200, 40))
+		layout.ScrollArea(ui.NewScrollState(), layout.ScrollAreaOptions{Label: "List"}, text("ROW")).Style(size(200, 80))
+		layout.Resizable(ui.NewSignal(40), ui.NewSignal(24), layout.ResizableOptions{}, none)
+	})
+	w := uitest.Open(t, 400, 600, uitest.Options{}, view)
+	uitest.Set(w, w.Palette, night)
+	sameAsNew(t, w, 400, 600, uitest.Options{Palette: night}, view)
+	w.Dots().Keep()
+}
+
+// TestFramesFollowAScopesPalette switches it without the window's repaint.
+func TestFramesFollowAScopesPalette(t *testing.T) {
+	pal := ui.NewSignal(pixel.SpringDay)
+	view := func() {
+		pixel.Scope(pixel.Settings{Palette: pal.Get}, func() {
+			layout.Screen(layout.ScreenOptions{}, func() {
+				layout.Window(layout.WindowOptions{Title: pixel.Fixed("ITEMS")}, none)
+				layout.Panel(layout.PanelOptions{}, none)
+				layout.Card(layout.CardOptions{Title: pixel.Fixed("CARD"), Footer: none}, none)
+				layout.CRTFrame(layout.CRTFrameOptions{}, none)
+				layout.Section("Sound", layout.SectionOptions{}, none)
+				layout.TitleBar("Bar", layout.TitleBarOptions{})
+				layout.Divider(layout.DividerOptions{})
+				layout.StatusBar([]layout.Segment{{ID: "a", Text: "A"}, {ID: "b", Text: "B"}}, layout.StatusBarOptions{})
+				layout.Grid([]string{"a", "b"}, self, layout.GridOptions{Lines: layout.SolidLines}, named)
+				layout.Split(ui.NewSignal(40), layout.SplitOptions{}, none, none).Style(size(200, 40))
+				layout.Resizable(ui.NewSignal(40), ui.NewSignal(24), layout.ResizableOptions{}, none)
+				layout.ScrollArea(ui.NewScrollState(), layout.ScrollAreaOptions{Label: "List"}, rows(9)).Style(size(200, 100))
+				layout.Handheld(layout.HandheldOptions{ScreenW: 40, ScreenH: 20}, none)
+				ui.Box().Style(size(400, 160)).Children(func() {
+					layout.AppFrame(layout.AppFrameOptions{}, none, none, none, none)
+				})
+				// Bare, no child repaints them.
+				ui.Box().Style(size(400, 40)).Children(func() { layout.AppFrame(layout.AppFrameOptions{}, nil, nil, none, nil) })
+				layout.StatusBar([]layout.Segment{}, layout.StatusBarOptions{})
+				ui.Box().Style(size(400, 100)).Children(func() { layout.Viewport(layout.ViewportOptions{W: 40, H: 20}, none) })
+			})
 		})
-		if ui.ButtonBase(c).Label("Next").Size(60, 20).Clicked() {
-			clicks++
-		}
-	}, 300, 200)
-	if err := tt.Click("List"); err != nil {
-		t.Fatal(err)
 	}
-	inert = true
-	tt.Frame()
-	// Parked on the root, Tab passes the inert view.
-	tt.Key(0, ui.KeyTab)
-	tt.Key(0, ui.KeyEnter)
-	if clicks != 1 {
-		t.Fatal("Tab stuck on an inert scroll area")
-	}
+	w := uitest.Open(t, 400, 1300, uitest.Options{}, view)
+	w.Frame()
+	uitest.Set(w, pal, pixel.WinterNight)
+	sameAsNew(t, w, 400, 1300, uitest.Options{}, view)
 }

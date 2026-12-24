@@ -12,6 +12,8 @@ import (
 
 // Series is a named row of values.
 type Series struct {
+	// ID lasts as long as the series, for Legend.
+	ID     string
 	Name   string
 	Values []float64
 	// Slot colors it; zero takes the next series slot.

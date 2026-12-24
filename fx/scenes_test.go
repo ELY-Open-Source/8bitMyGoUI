@@ -1,24 +1,23 @@
 package fx_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"github.com/ELY-Open-Source/8bitMyGoUI/fx"
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 func TestPaletteCycleRotatesTheBand(t *testing.T) {
 	band := []pixel.Slot{pixel.Accent, pixel.Good, pixel.Info}
 	sp := pixel.MustSprite("agcr")
-	clk := newClock()
-	tt := view(8, 2, pixel.SpringDay, clk, false, func(c *ui.Context) {
-		fx.PaletteCycle(c, sp, band, fx.PaletteCycleOptions{})
+	w := view(t, 8, 2, pixel.SpringDay, false, func() {
+		fx.PaletteCycle(pixel.Fixed(sp), band, fx.PaletteCycleOptions{})
 	})
 	for range 4 {
-		n, d := clk.step(8), dots(tt.Image(), pixel.SpringDay, 4, 1)
+		n, d := step(w, 8), dots(w.Image(), pixel.SpringDay, 4, 1)
 		for i := range band {
 			if want := band[(i+n)%3]; d[0][i] != int(want) {
 				t.Fatalf("step %d: dot %d is %d, want %v", n, i, d[0][i], want)
@@ -27,24 +26,23 @@ func TestPaletteCycleRotatesTheBand(t *testing.T) {
 		if d[0][3] != int(pixel.Bad) {
 			t.Fatal("a slot outside the band changed")
 		}
-		clk.t = clk.t.Add(125 * time.Millisecond)
-		tt.Frame()
+		wait(w, 125*time.Millisecond)
 	}
-	mustPanic(t, "one slot", func() {
-		view(8, 2, pixel.SpringDay, clk, false, func(c *ui.Context) { fx.PaletteCycle(c, sp, band[:1], fx.PaletteCycleOptions{}) })
+	uitest.MustPanic(t, "fx: PaletteCycle band [Accent] needs two slots", func() {
+		view(t, 8, 2, pixel.SpringDay, false, func() { fx.PaletteCycle(pixel.Fixed(sp), band[:1], fx.PaletteCycleOptions{}) })
 	})
 }
 
 func TestSkyBandsByDayStarsByNight(t *testing.T) {
-	d := dots(view(80, 48, pixel.SpringDay, newClock(), false, func(c *ui.Context) {
-		fx.Sky(c, fx.SkyOptions{Width: 80, Height: 48})
+	d := dots(view(t, 80, 48, pixel.SpringDay, false, func() {
+		fx.Sky(fx.SkyOptions{Width: 80, Height: 48})
 	}).Image(), pixel.SpringDay, 80, 48)
 	// By day the top band is plain Info: no stars.
 	if count(d, 0, 0, 80, 24, pixel.Info) != 80*24 || count(d, 0, 33, 80, 1, pixel.AccentLit) != 80 || count(d, 0, 47, 80, 1, pixel.Lit) != 80 {
 		t.Fatal("the day sky must run Info, AccentLit, Lit")
 	}
-	n := dots(view(80, 48, pixel.WinterNight, newClock(), false, func(c *ui.Context) {
-		fx.Sky(c, fx.SkyOptions{Width: 80, Height: 48})
+	n := dots(view(t, 80, 48, pixel.WinterNight, false, func() {
+		fx.Sky(fx.SkyOptions{Width: 80, Height: 48})
 	}).Image(), pixel.WinterNight, 80, 48)
 	if count(n, 0, 0, 80, 32, pixel.Ink) == 0 || count(n, 0, 32, 80, 16, pixel.Ink) != 0 {
 		t.Fatal("stars belong to the top two thirds of the night")
@@ -53,8 +51,8 @@ func TestSkyBandsByDayStarsByNight(t *testing.T) {
 
 func TestSunMoonRidesItsArc(t *testing.T) {
 	at := func(hour, x, y int) int {
-		d := dots(view(160, 96, pixel.SpringDay, newClock(), false, func(c *ui.Context) {
-			fx.SunMoon(c, hour, fx.SunMoonOptions{})
+		d := dots(view(t, 160, 96, pixel.SpringDay, false, func() {
+			fx.SunMoon(pixel.Fixed(hour), fx.SunMoonOptions{})
 		}).Image(), pixel.SpringDay, 160, 96)
 		if hour >= 6 && hour < 18 == (count(d, 0, 0, 160, 96, pixel.Warn) == 0) {
 			t.Fatalf("hour %d: the sun is out by day only", hour)
@@ -71,8 +69,8 @@ func TestSunMoonRidesItsArc(t *testing.T) {
 		}
 	}
 	for _, hour := range []int{-1, 24} {
-		mustPanic(t, "hour", func() {
-			view(16, 16, pixel.SpringDay, newClock(), false, func(c *ui.Context) { fx.SunMoon(c, hour, fx.SunMoonOptions{}) })
+		uitest.MustPanic(t, fmt.Sprintf("fx: SunMoon hour %d outside 0–23", hour), func() {
+			view(t, 16, 16, pixel.SpringDay, false, func() { fx.SunMoon(pixel.Fixed(hour), fx.SunMoonOptions{}) })
 		})
 	}
 }
@@ -93,20 +91,17 @@ func ridge(d [][]int, s pixel.Slot) []int {
 }
 
 func TestMountainRidgesScrollAtTheirSpeeds(t *testing.T) {
-	clk := newClock()
-	tt := view(80, 48, pixel.SpringDay, clk, false, func(c *ui.Context) {
-		fx.Mountains(c, fx.MountainsOptions{Width: 80, Height: 48})
+	w := view(t, 80, 48, pixel.SpringDay, false, func() {
+		fx.Mountains(fx.MountainsOptions{Width: 80, Height: 48})
 	})
-	near, far := ridge(dots(tt.Image(), pixel.SpringDay, 80, 48), pixel.Edge), ridge(dots(tt.Image(), pixel.SpringDay, 80, 48), pixel.Shade)
+	near, far := ridge(dots(w.Image(), pixel.SpringDay, 80, 48), pixel.Edge), ridge(dots(w.Image(), pixel.SpringDay, 80, 48), pixel.Shade)
 	// The near ridge moves every two steps, the far eight.
-	clk.t = clk.t.Add(250 * time.Millisecond)
-	tt.Frame()
-	if now := ridge(dots(tt.Image(), pixel.SpringDay, 80, 48), pixel.Edge); !equalShift(near, now, -1) {
+	wait(w, 250*time.Millisecond)
+	if now := ridge(dots(w.Image(), pixel.SpringDay, 80, 48), pixel.Edge); !equalShift(near, now, -1) {
 		t.Fatalf("near ridge %v became %v", near, now)
 	}
-	clk.t = clk.t.Add(750 * time.Millisecond)
-	tt.Frame()
-	if now := ridge(dots(tt.Image(), pixel.SpringDay, 80, 48), pixel.Shade); !equalShift(far, now, 48) {
+	wait(w, 750*time.Millisecond)
+	if now := ridge(dots(w.Image(), pixel.SpringDay, 80, 48), pixel.Shade); !equalShift(far, now, 48) {
 		t.Fatalf("far ridge %v became %v", far, now)
 	}
 }
@@ -127,29 +122,25 @@ func equalShift(a, b []int, hidden int) bool {
 }
 
 func TestOceanCrestsLightUpInTurn(t *testing.T) {
-	clk := newClock()
-	tt := view(80, 48, pixel.SpringDay, clk, false, func(c *ui.Context) { fx.Ocean(c, fx.OceanOptions{Width: 80, Height: 48}) })
+	w := view(t, 80, 48, pixel.SpringDay, false, func() { fx.Ocean(fx.OceanOptions{Width: 80, Height: 48}) })
 	// The first crest row runs Info, Lit, AccentLit, Info.
 	for range 4 {
-		d, n := dots(tt.Image(), pixel.SpringDay, 80, 48), clk.step(6)
+		d, n := dots(w.Image(), pixel.SpringDay, 80, 48), step(w, 6)
 		lit, pink := count(d, 0, 3, 80, 1, pixel.Lit), count(d, 0, 3, 80, 1, pixel.AccentLit)
 		if want := [4][2]bool{{false, false}, {true, false}, {false, true}, {false, false}}[n%4]; (lit > 0) != want[0] || (pink > 0) != want[1] {
 			t.Fatalf("step %d: %d Lit and %d AccentLit dots on the first crest", n, lit, pink)
 		}
-		clk.t = clk.t.Add(tick(6))
-		tt.Frame()
+		next(w, 6)
 	}
 }
 
 func TestWaterfallSegmentsFallThreeRowsAStep(t *testing.T) {
-	clk := newClock()
-	tt := view(40, 48, pixel.SpringDay, clk, false, func(c *ui.Context) {
-		fx.Waterfall(c, fx.WaterfallOptions{Width: 40, Height: 48})
+	w := view(t, 40, 48, pixel.SpringDay, false, func() {
+		fx.Waterfall(fx.WaterfallOptions{Width: 40, Height: 48})
 	})
-	before := dots(tt.Image(), pixel.SpringDay, 40, 48)
-	clk.t = clk.t.Add(100 * time.Millisecond)
-	tt.Frame()
-	after := dots(tt.Image(), pixel.SpringDay, 40, 48)
+	before := dots(w.Image(), pixel.SpringDay, 40, 48)
+	wait(w, 100*time.Millisecond)
+	after := dots(w.Image(), pixel.SpringDay, 40, 48)
 	lit := 0
 	for x := 10; x < 30; x++ {
 		for y := 3; y < 39; y++ {
@@ -168,10 +159,9 @@ func TestWaterfallSegmentsFallThreeRowsAStep(t *testing.T) {
 }
 
 func TestFireHeatRisesARowAStep(t *testing.T) {
-	clk := newClock()
-	tt := view(32, 40, pixel.SpringDay, clk, false, func(c *ui.Context) { fx.Fire(c, fx.FireOptions{}) })
+	w := view(t, 32, 40, pixel.SpringDay, false, func() { fx.Fire(fx.FireOptions{}) })
 	for range 4 {
-		d, n, glows := dots(tt.Image(), pixel.SpringDay, 32, 40), clk.step(10), 0
+		d, n, glows := dots(w.Image(), pixel.SpringDay, 32, 40), step(w, 10), 0
 		for y := range d {
 			for x := range d[y] {
 				if d[y][x] == int(pixel.Lit) {
@@ -185,8 +175,7 @@ func TestFireHeatRisesARowAStep(t *testing.T) {
 		if glows == 0 {
 			t.Fatalf("step %d: no heat", n)
 		}
-		clk.t = clk.t.Add(100 * time.Millisecond)
-		tt.Frame()
+		wait(w, 100*time.Millisecond)
 	}
 }
 
@@ -196,8 +185,8 @@ func TestSeasonScenePaintsInItsSeasonsPalette(t *testing.T) {
 		hour   int
 		pal    *pixel.Palette
 	}{{pixel.Spring, 10, pixel.SpringDay}, {pixel.Summer, 21, pixel.SummerNight}, {pixel.Autumn, 5, pixel.AutumnNight}, {pixel.Winter, 6, pixel.WinterDay}} {
-		d := dots(view(80, 48, pixel.SpringDay, newClock(), false, func(c *ui.Context) {
-			fx.SeasonScene(c, tc.season, tc.hour, fx.SeasonSceneOptions{Width: 80, Height: 48})
+		d := dots(view(t, 80, 48, pixel.SpringDay, false, func() {
+			fx.SeasonScene(pixel.Fixed(tc.season), pixel.Fixed(tc.hour), fx.SeasonSceneOptions{Width: 80, Height: 48})
 		}).Image(), tc.pal, 80, 48)
 		for y := range d {
 			for x := range d[y] {
@@ -207,28 +196,28 @@ func TestSeasonScenePaintsInItsSeasonsPalette(t *testing.T) {
 			}
 		}
 	}
-	mustPanic(t, "season", func() {
-		view(16, 16, pixel.SpringDay, newClock(), false, func(c *ui.Context) { fx.SeasonScene(c, 4, 10, fx.SeasonSceneOptions{}) })
+	uitest.MustPanic(t, "fx: SeasonScene season 4", func() {
+		view(t, 16, 16, pixel.SpringDay, false, func() { fx.SeasonScene(pixel.Fixed(pixel.Winter+1), pixel.Fixed(10), fx.SeasonSceneOptions{}) })
 	})
-	mustPanic(t, "hour", func() {
-		view(16, 16, pixel.SpringDay, newClock(), false, func(c *ui.Context) { fx.SeasonScene(c, pixel.Spring, 24, fx.SeasonSceneOptions{}) })
+	uitest.MustPanic(t, "fx: SeasonScene hour 24 outside 0–23", func() {
+		view(t, 16, 16, pixel.SpringDay, false, func() { fx.SeasonScene(pixel.Fixed(pixel.Spring), pixel.Fixed(24), fx.SeasonSceneOptions{}) })
 	})
 }
 
 func TestWeatherKeepsToItsSlots(t *testing.T) {
 	for name, tc := range map[string]struct {
-		build func(c *ui.Context)
+		build func()
 		slots []pixel.Slot
 	}{
-		"Rain":      {func(c *ui.Context) { fx.Rain(c, fx.RainOptions{Width: 80, Height: 48}) }, []pixel.Slot{pixel.Faint}},
-		"Snow":      {func(c *ui.Context) { fx.Snow(c, fx.SnowOptions{Width: 80, Height: 48}) }, []pixel.Slot{pixel.Lit}},
-		"Petals":    {func(c *ui.Context) { fx.Petals(c, fx.PetalsOptions{Width: 80, Height: 48}) }, []pixel.Slot{pixel.Accent, pixel.AccentLit}},
-		"Leaves":    {func(c *ui.Context) { fx.Leaves(c, fx.LeavesOptions{Width: 80, Height: 48}) }, []pixel.Slot{pixel.Warn, pixel.Bad, pixel.Accent}},
-		"Fireflies": {func(c *ui.Context) { fx.Fireflies(c, fx.FirefliesOptions{Width: 80, Height: 48}) }, []pixel.Slot{pixel.Good, pixel.Warn}},
-		"Confetti": {func(c *ui.Context) { fx.Confetti(c, fx.ConfettiOptions{Width: 80, Height: 48}) },
+		"Rain":      {func() { fx.Rain(fx.RainOptions{Width: 80, Height: 48}) }, []pixel.Slot{pixel.Faint}},
+		"Snow":      {func() { fx.Snow(fx.SnowOptions{Width: 80, Height: 48}) }, []pixel.Slot{pixel.Lit}},
+		"Petals":    {func() { fx.Petals(fx.PetalsOptions{Width: 80, Height: 48}) }, []pixel.Slot{pixel.Accent, pixel.AccentLit}},
+		"Leaves":    {func() { fx.Leaves(fx.LeavesOptions{Width: 80, Height: 48}) }, []pixel.Slot{pixel.Warn, pixel.Bad, pixel.Accent}},
+		"Fireflies": {func() { fx.Fireflies(fx.FirefliesOptions{Width: 80, Height: 48}) }, []pixel.Slot{pixel.Good, pixel.Warn}},
+		"Confetti": {func() { fx.Confetti(fx.ConfettiOptions{Width: 80, Height: 48}) },
 			[]pixel.Slot{pixel.Accent, pixel.Good, pixel.Warn, pixel.Bad, pixel.Info, pixel.Magic}},
 	} {
-		d := dots(view(80, 48, pixel.SpringDay, newClock(), false, tc.build).Image(), pixel.SpringDay, 80, 48)
+		d := dots(view(t, 80, 48, pixel.SpringDay, false, tc.build).Image(), pixel.SpringDay, 80, 48)
 		seen := 0
 		for y := range d {
 			for x, s := range d[y] {

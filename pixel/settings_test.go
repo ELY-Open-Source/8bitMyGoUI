@@ -70,7 +70,7 @@ func TestUseBridgesTheme(t *testing.T) {
 			{"Warning", th.Warning, p.C(pixel.Warn)},
 			{"Success", th.Success, p.C(pixel.Good)},
 			{"Selection", th.Selection, p.C(pixel.AccentLit)},
-			{"Focus", th.Focus, p.C(pixel.Accent)},
+			{"Focus", th.Focus, s.Transparent},
 			{"Scrollbar", th.Scrollbar, s.Transparent},
 		}
 		for _, pr := range pairs {

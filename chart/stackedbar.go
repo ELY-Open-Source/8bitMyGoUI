@@ -14,8 +14,8 @@ type StackedBarOptions struct {
 }
 
 // StackedBar stacks each category's series, one slot per series.
-func StackedBar(c *ui.Context, text string, labels []string, series []Series, o StackedBarOptions) ui.Element {
-	k := pixel.K(c)
+func StackedBar(text string, labels []string, series []Series, o StackedBarOptions) ui.Element {
+	checkSeries("StackedBar", text, series)
 	if len(labels) == 0 {
 		panic("chart: StackedBar has no labels")
 	}
@@ -34,8 +34,7 @@ func StackedBar(c *ui.Context, text string, labels []string, series []Series, o 
 	}
 	_, hi := span(totals)
 	p := fit(0, hi, w, h, labels)
-	return ui.Box(c).Size(k.D(w), k.D(h)).Role(ui.RoleImage).Label(text).Description(readSeries(labels, series)).Draw(func(pt *ui.Painter, r ui.Rect) {
-		g := k.Canvas(pt, r)
+	return picture(text, w, h, readSeries(labels, series), func(g pixel.Canvas) {
 		p.grid(g, labels)
 		bw := max(1, p.w/len(labels)*2/3)
 		for i := range labels {
@@ -46,5 +45,5 @@ func StackedBar(c *ui.Context, text string, labels []string, series []Series, o 
 				base += s.Values[i]
 			}
 		}
-	})
+	}, nil)
 }

@@ -5,35 +5,34 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/fx"
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type clock struct{ t time.Time }
+// refresh is the time a Tester's frame takes.
+const refresh = 16 * time.Millisecond
 
-func (c *clock) now() time.Time { return c.t }
+// step is the window's frame at fps, as pixel counts.
+func step(w *uitest.Window, fps int64) int {
+	return int(w.Now().UnixNano() / (int64(time.Second) / fps))
+}
 
-func newClock() *clock { return &clock{time.Unix(1_800_000_000, 0)} }
+// wait shows the window exactly d later.
+func wait(w *uitest.Window, d time.Duration) { w.Advance(d - refresh) }
 
-// step is the clock's frame at fps, as pixel counts.
-func (c *clock) step(fps int64) int { return int(c.t.UnixNano() / (int64(time.Second) / fps)) }
+// next shows the next step, just past its edge.
+func next(w *uitest.Window, fps int) {
+	wait(w, time.Second/time.Duration(fps)+time.Microsecond)
+}
 
-// tick is one step at fps, just past the edge.
-func tick(fps int) time.Duration { return time.Second/time.Duration(fps) + time.Microsecond }
-
-// view builds w×h dots on a fake clock, 2px each.
-func view(w, h int, pal *pixel.Palette, clk *clock, reduce bool, build func(c *ui.Context)) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pal, Now: clk.now})
-		build(c)
-	}, 2*w, 2*h)
-	if reduce {
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-		tt.Frame()
-	}
-	return tt
+// view builds w×h dots, 2px each.
+func view(t *testing.T, w, h int, pal *pixel.Palette, reduce bool, build func()) *uitest.Window {
+	t.Helper()
+	return uitest.Open(t, float32(2*w), float32(2*h), uitest.Options{Palette: pal, Reduce: reduce}, build)
 }
 
 // dots reads w×h dots as slots; -1 is off-palette.
@@ -79,51 +78,43 @@ func same(a, b [][]int) bool {
 	return true
 }
 
-func mustPanic(t *testing.T, name string, fn func()) {
-	t.Helper()
-	defer func() {
-		if recover() == nil {
-			t.Errorf("%s did not panic", name)
-		}
-	}()
-	fn()
-}
-
 // solid is a one-slot w×h box under effects.
-func solid(c *ui.Context, w, h int, s pixel.Slot) {
-	k := pixel.K(c)
-	ui.Box(c).Size(k.D(w), k.D(h)).Label("content").Draw(func(p *ui.Painter, r ui.Rect) {
+func solid(w, h int, slot pixel.Slot) {
+	k := pixel.K()
+	ui.Box().Style(s.Size(k.D(w), s.Length(k.D(h)))).Label("content").Draw(func(p *ui.Painter, r ui.Rect) {
 		g := k.Canvas(p, r)
-		g.Rect(0, 0, g.W, g.H, s)
+		g.Rect(0, 0, g.W, g.H, slot)
 	})
 }
 
 var portal = pixel.MustSprite("agcagc\ncagcag")
 
 func TestAmbientEffectsMoveButHoldStillUnderReduceMotion(t *testing.T) {
-	for name, build := range map[string]func(c *ui.Context){
-		"PaletteCycle": func(c *ui.Context) {
-			fx.PaletteCycle(c, portal, []pixel.Slot{pixel.Accent, pixel.Good, pixel.Info}, fx.PaletteCycleOptions{})
+	for name, build := range map[string]func(){
+		"PaletteCycle": func() {
+			fx.PaletteCycle(pixel.Fixed(portal), []pixel.Slot{pixel.Accent, pixel.Good, pixel.Info}, fx.PaletteCycleOptions{})
 		},
-		"SunMoon":    func(c *ui.Context) { fx.SunMoon(c, 12, fx.SunMoonOptions{Width: 80, Height: 48}) },
-		"Clouds":     func(c *ui.Context) { fx.Clouds(c, fx.CloudsOptions{Width: 80, Height: 48}) },
-		"Starfield":  func(c *ui.Context) { fx.Starfield(c, fx.StarfieldOptions{Width: 80, Height: 48}) },
-		"Rain":       func(c *ui.Context) { fx.Rain(c, fx.RainOptions{Width: 80, Height: 48}) },
-		"Snow":       func(c *ui.Context) { fx.Snow(c, fx.SnowOptions{Width: 80, Height: 48}) },
-		"Petals":     func(c *ui.Context) { fx.Petals(c, fx.PetalsOptions{Width: 80, Height: 48}) },
-		"Leaves":     func(c *ui.Context) { fx.Leaves(c, fx.LeavesOptions{Width: 80, Height: 48}) },
-		"Fireflies":  func(c *ui.Context) { fx.Fireflies(c, fx.FirefliesOptions{Width: 80, Height: 48}) },
-		"Waterfall":  func(c *ui.Context) { fx.Waterfall(c, fx.WaterfallOptions{Width: 40, Height: 48}) },
-		"Ocean":      func(c *ui.Context) { fx.Ocean(c, fx.OceanOptions{Width: 80, Height: 48}) },
-		"Fire":       func(c *ui.Context) { fx.Fire(c, fx.FireOptions{}) },
-		"Lava":       func(c *ui.Context) { fx.Lava(c, fx.LavaOptions{Width: 80, Height: 48}) },
-		"Aurora":     func(c *ui.Context) { fx.Aurora(c, fx.AuroraOptions{Width: 80, Height: 48}) },
-		"Mountains":  func(c *ui.Context) { fx.Mountains(c, fx.MountainsOptions{Width: 80, Height: 48}) },
-		"Season":     func(c *ui.Context) { fx.SeasonScene(c, pixel.Winter, 22, fx.SeasonSceneOptions{Width: 80, Height: 48}) },
-		"Sparkle":    func(c *ui.Context) { fx.Sparkle(c, fx.SparkleOptions{}) },
-		"Confetti":   func(c *ui.Context) { fx.Confetti(c, fx.ConfettiOptions{Width: 80, Height: 48}) },
-		"NightSky":   func(c *ui.Context) { fx.Sky(c, fx.SkyOptions{Width: 80, Height: 48}) },
-		"NightSnows": func(c *ui.Context) { fx.Snow(c, fx.SnowOptions{Width: 80, Height: 48}) },
+		"SunMoon":   func() { fx.SunMoon(pixel.Fixed(12), fx.SunMoonOptions{Width: 80, Height: 48}) },
+		"Clouds":    func() { fx.Clouds(fx.CloudsOptions{Width: 80, Height: 48}) },
+		"Starfield": func() { fx.Starfield(fx.StarfieldOptions{Width: 80, Height: 48}) },
+		"Rain":      func() { fx.Rain(fx.RainOptions{Width: 80, Height: 48}) },
+		"Snow":      func() { fx.Snow(fx.SnowOptions{Width: 80, Height: 48}) },
+		"Petals":    func() { fx.Petals(fx.PetalsOptions{Width: 80, Height: 48}) },
+		"Leaves":    func() { fx.Leaves(fx.LeavesOptions{Width: 80, Height: 48}) },
+		"Fireflies": func() { fx.Fireflies(fx.FirefliesOptions{Width: 80, Height: 48}) },
+		"Waterfall": func() { fx.Waterfall(fx.WaterfallOptions{Width: 40, Height: 48}) },
+		"Ocean":     func() { fx.Ocean(fx.OceanOptions{Width: 80, Height: 48}) },
+		"Fire":      func() { fx.Fire(fx.FireOptions{}) },
+		"Lava":      func() { fx.Lava(fx.LavaOptions{Width: 80, Height: 48}) },
+		"Aurora":    func() { fx.Aurora(fx.AuroraOptions{Width: 80, Height: 48}) },
+		"Mountains": func() { fx.Mountains(fx.MountainsOptions{Width: 80, Height: 48}) },
+		"Season": func() {
+			fx.SeasonScene(pixel.Fixed(pixel.Winter), pixel.Fixed(22), fx.SeasonSceneOptions{Width: 80, Height: 48})
+		},
+		"Sparkle":    func() { fx.Sparkle(fx.SparkleOptions{}) },
+		"Confetti":   func() { fx.Confetti(fx.ConfettiOptions{Width: 80, Height: 48}) },
+		"NightSky":   func() { fx.Sky(fx.SkyOptions{Width: 80, Height: 48}) },
+		"NightSnows": func() { fx.Snow(fx.SnowOptions{Width: 80, Height: 48}) },
 	} {
 		// A day sky holds still: only stars move.
 		pal := pixel.SpringDay
@@ -131,14 +122,12 @@ func TestAmbientEffectsMoveButHoldStillUnderReduceMotion(t *testing.T) {
 			pal = pixel.WinterNight
 		}
 		for _, reduce := range []bool{false, true} {
-			clk := newClock()
-			tt := view(80, 48, pal, clk, reduce, build)
-			first := dots(tt.Image(), pal, 80, 48)
+			w := view(t, 80, 48, pal, reduce, build)
+			first := dots(w.Image(), pal, 80, 48)
 			moved := false
 			for _, d := range []time.Duration{300, 700, 1300} {
-				clk.t = clk.t.Add(d * time.Millisecond)
-				tt.Frame()
-				moved = moved || !same(first, dots(tt.Image(), pal, 80, 48))
+				wait(w, d*time.Millisecond)
+				moved = moved || !same(first, dots(w.Image(), pal, 80, 48))
 			}
 			if moved == reduce {
 				t.Errorf("%s, reduce %v: moved %v", name, reduce, moved)

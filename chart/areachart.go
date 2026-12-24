@@ -15,8 +15,8 @@ type AreaChartOptions struct {
 }
 
 // AreaChart draws a line with the area below it dithered.
-func AreaChart(c *ui.Context, text string, labels []string, values []float64, o AreaChartOptions) ui.Element {
-	k := pixel.K(c)
+func AreaChart(text string, labels []string, values []float64, o AreaChartOptions) ui.Element {
+	checkSlot("AreaChart", text, o.Slot)
 	w, h := size("AreaChart", o.Width, o.Height, 160, 80)
 	if len(values) != len(labels) || len(values) < 2 {
 		panic(fmt.Sprintf("chart: AreaChart has %d labels for %d values", len(labels), len(values)))
@@ -24,8 +24,7 @@ func AreaChart(c *ui.Context, text string, labels []string, values []float64, o 
 	s := []Series{{Name: text, Values: values, Slot: pick(o.Slot, 0)}}
 	lo, hi := span(values)
 	p := fit(min(0, lo), max(0, hi), w, h, labels)
-	return ui.Box(c).Size(k.D(w), k.D(h)).Role(ui.RoleImage).Label(text).Description(read(labels, values)).Draw(func(pt *ui.Painter, r ui.Rect) {
-		g := k.Canvas(pt, r)
+	return picture(text, w, h, read(labels, values), func(g pixel.Canvas) {
 		p.grid(g, labels)
 		// The area spans from the line to zero, either way.
 		n, base := len(values), p.at(0)
@@ -37,5 +36,5 @@ func AreaChart(c *ui.Context, text string, labels []string, values []float64, o 
 			}
 		}
 		lines(g, p, n, s)
-	})
+	}, nil)
 }

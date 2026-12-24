@@ -14,26 +14,38 @@ type BadgeOptions struct {
 }
 
 // Badge shows n, capped at 99+, or text.
-func Badge(c *ui.Context, n int, o BadgeOptions) ui.Element {
-	k := pixel.K(c)
-	s := o.Text
-	if s == "" {
-		s = itoa(n)
-		if n > 99 {
-			s = "99+"
+func Badge(n func() int, o BadgeOptions) ui.Element {
+	name := who("Badge", o.Text)
+	if n == nil {
+		panic(missing(name, "n"))
+	}
+	k, fill := pixel.K(), slotOr(name, o.Slot, pixel.Bad)
+	text := ui.NewMemo(func() string {
+		switch n := n(); {
+		case o.Text != "":
+			return o.Text
+		case n > 99:
+			return "99+"
+		default:
+			return itoa(n)
 		}
-	}
-	fill := slotOr(o.Slot, pixel.Bad)
-	if !pixel.MicroOK(s) {
-		w := pixel.Measure(s) + 6
-		return art(c, k, s, w, pixel.LineHeight+1, func(g pixel.Canvas) {
-			g.Frame(0, 0, w, pixel.LineHeight+1, pixel.Notched, fill)
-			g.Text(3, 0, s, pixel.AccentInk, 1)
-		})
-	}
-	w := max(pixel.MicroWidth(s)+6, 9)
-	return art(c, k, s, w, 9, func(g pixel.Canvas) {
-		g.Frame(0, 0, w, 9, pixel.Notched, fill)
-		g.Micro((w-pixel.MicroWidth(s))/2, 2, s, pixel.AccentInk, 1)
 	})
+	size := func(s string) (w, h int) {
+		if !pixel.MicroOK(s) {
+			return pixel.Measure(s) + 6, pixel.LineHeight + 1
+		}
+		return max(pixel.MicroWidth(s)+6, 9), 9
+	}
+	width := func() float32 { w, _ := size(text.Get()); return k.D(w) }
+	height := func() float32 { _, h := size(text.Get()); return k.D(h) }
+	return art(k, text, width, height, func(g pixel.Canvas) {
+		s := text.Peek()
+		w, h := size(s)
+		g.Frame(0, 0, w, h, pixel.Notched, fill)
+		if !pixel.MicroOK(s) {
+			g.Text(3, 0, s, pixel.AccentInk, 1)
+			return
+		}
+		g.Micro((w-pixel.MicroWidth(s))/2, 2, s, pixel.AccentInk, 1)
+	}, nil)
 }

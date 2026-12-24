@@ -12,16 +12,15 @@ type PolarAreaOptions struct {
 }
 
 // PolarArea gives slices equal turns, reaching out by value.
-func PolarArea(c *ui.Context, text string, slices []Slice, o PolarAreaOptions) ui.Element {
-	k := pixel.K(c)
+func PolarArea(text string, slices []Slice, o PolarAreaOptions) ui.Element {
+	checkSlices("PolarArea", text, slices)
 	n := pixel.Or("PolarArea Size", o.Size, 64)
 	shares(slices)
 	most := 0.0
 	for _, s := range slices {
 		most = max(most, s.Value)
 	}
-	return ui.Box(c).Size(k.D(n), k.D(n)).Role(ui.RoleImage).Label(text).Description(readSlices(slices)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	return picture(text, n, n, readSlices(slices), func(g pixel.Canvas) {
 		c, rad := n/2, n/2-1
 		g.Circle(c, c, rad, pixel.Shade)
 		g.Circle(c, c, rad/2, pixel.Shade)
@@ -32,5 +31,5 @@ func PolarArea(c *ui.Context, text string, slices []Slice, o PolarAreaOptions) u
 				sector(g, c, c, 0, reach, float64(i)*step, float64(i+1)*step, pick(s.Slot, i))
 			}
 		}
-	})
+	}, nil)
 }

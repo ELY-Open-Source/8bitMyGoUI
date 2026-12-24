@@ -63,13 +63,13 @@ type GemOptions struct {
 }
 
 // Gem is a cut gem by rarity, sparkling in steps.
-func Gem(c *ui.Context, r Rarity, o GemOptions) ui.Element {
-	k, sc := pixel.K(c), scale(o.Scale)
+func Gem(r Rarity, o GemOptions) ui.Element {
+	k, sc := pixel.K(), scale(o.Scale)
 	ink := r.Slot()
-	return art(c, k, r.name(k), (gem.W+3)*sc, (gem.H+2)*sc, func(g pixel.Canvas) {
+	return art(k, r.name(k), k.D((gem.W+3)*sc), k.D((gem.H+2)*sc), func(g pixel.Canvas) {
 		g.Sprite(0, 2*sc, gem, 0, ink, sc)
 		if f := g.Step(4) % 4; f < 2 {
 			g.Sprite(gem.W*sc-2*sc, 0, glint, f, pixel.Lit, sc)
 		}
-	})
+	}, nil)
 }

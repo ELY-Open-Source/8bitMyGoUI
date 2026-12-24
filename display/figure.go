@@ -1,6 +1,7 @@
 package display
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -12,10 +13,16 @@ type FigureOptions struct {
 }
 
 // Figure shows content over a centered caption.
-func Figure(c *ui.Context, caption string, o FigureOptions, content func()) ui.Element {
-	k := pixel.K(c)
-	return ui.Column(c).Gap(k.D(3)).AlignItems(ui.Center).Role(ui.RoleGroup).Label(caption).Children(func() {
+func Figure[C ui.StringValue](caption C, o FigureOptions, content func()) ui.Element {
+	text := words("Figure", "caption", caption)
+	name := who("Figure", text.Peek())
+	if content == nil {
+		panic(missing(name, "content"))
+	}
+	ink := slotOr(name, o.Slot, pixel.Faint)
+	el := ui.Column().Role(ui.RoleGroup).Label(text).Style(s.Gap(pixel.K().D(3)), s.Align(s.Center))
+	return el.Children(func() {
 		content()
-		pixel.Text(c, caption, pixel.TextOptions{Slot: slotOr(o.Slot, pixel.Faint)})
+		pixel.Text(text, pixel.TextOptions{Slot: ink})
 	})
 }

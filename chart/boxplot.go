@@ -27,8 +27,8 @@ func quartile(sorted []float64, q float64) float64 {
 }
 
 // BoxPlot boxes each group's quartiles; whiskers reach its ends.
-func BoxPlot(c *ui.Context, text string, groups []Series, o BoxPlotOptions) ui.Element {
-	k := pixel.K(c)
+func BoxPlot(text string, groups []Series, o BoxPlotOptions) ui.Element {
+	checkSeries("BoxPlot", text, groups)
 	if len(groups) == 0 {
 		panic("chart: BoxPlot has no groups")
 	}
@@ -42,8 +42,7 @@ func BoxPlot(c *ui.Context, text string, groups []Series, o BoxPlotOptions) ui.E
 	}
 	lo, hi := span(rows...)
 	p := fit(lo, hi, w, h, labels)
-	return ui.Box(c).Size(k.D(w), k.D(h)).Role(ui.RoleImage).Label(text).Description(fives(labels, rows)).Draw(func(pt *ui.Painter, r ui.Rect) {
-		g := k.Canvas(pt, r)
+	return picture(text, w, h, fives(labels, rows), func(g pixel.Canvas) {
 		p.grid(g, labels)
 		bw := max(3, p.w/len(groups)/2)
 		for i, row := range rows {
@@ -57,7 +56,7 @@ func BoxPlot(c *ui.Context, text string, groups []Series, o BoxPlotOptions) ui.E
 			g.Frame(x-bw/2, q3, bw, max(3, q1-q3+1), pixel.Flat, pick(groups[i].Slot, i))
 			g.HLine(x-bw/2, mid, bw, pixel.Ink)
 		}
-	})
+	}, nil)
 }
 
 // fives lists each sorted row's five-number summary.

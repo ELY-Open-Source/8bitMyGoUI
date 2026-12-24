@@ -11,9 +11,9 @@ type CodeOptions struct {
 }
 
 // Code is an inline chip on Well, bordered in Edge.
-func Code(c *ui.Context, s string, o CodeOptions) ui.Element {
-	k := pixel.K(c)
-	return block(c, k, s, pixel.Measure(s)+6, pixel.LineHeight+2, func(g pixel.Canvas) {
+func Code[S ui.StringValue](s S, o CodeOptions) ui.Element {
+	k, read := pixel.K(), words("Code", s, o.Slot)
+	return block(k, read, wide(1, 6), pixel.LineHeight+2, func(g pixel.Canvas, s string) {
 		g.Frame(0, 0, g.W, g.H, pixel.Flat, pixel.Well)
 		g.Text(3, 1, s, o.Slot, 1)
 	})

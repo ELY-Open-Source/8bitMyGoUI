@@ -41,7 +41,8 @@ func (k Kit) Canvas(p *ui.Painter, r ui.Rect) Canvas {
 }
 
 func (g Canvas) Rect(x, y, w, h int, s Slot) {
-	if w <= 0 || h <= 0 {
+	// A palette still pending has no colors to draw in.
+	if w <= 0 || h <= 0 || g.pal == nil {
 		return
 	}
 	if g.remap != nil {

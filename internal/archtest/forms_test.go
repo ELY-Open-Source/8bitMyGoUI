@@ -211,8 +211,13 @@ func listFault(fn *ast.FuncDecl, given bool) string {
 	}
 	sets := false
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		if sel, ok := n.(*ast.SelectorExpr); ok && owned[sel.Sel.Name] {
-			sets = true
+		switch n := n.(type) {
+		case *ast.SelectorExpr:
+			sets = sets || owned[n.Sel.Name]
+		case *ast.CallExpr:
+			// pixel's own Paint sets Draw.
+			id, ok := bare(n.Fun).(*ast.Ident)
+			sets = sets || ok && id.Name == "Paint"
 		}
 		return true
 	})
@@ -241,6 +246,7 @@ func TestListFaultCases(t *testing.T) {
 		{"passer of nothing", "func F() ui.Element { return ui.Box() }", "takes no element first", true},
 		{"passer with the element second", "func F(n int, el ui.Element) ui.Element { return el }", "takes no element first", true},
 		{"maker that sets one", "func F() ui.Element { return ui.Box().Draw(nil) }", "sets one of the seven itself", false},
+		{"maker that paints", "func F() ui.Element { el := ui.Box(); Paint(k, el, fn, nil); return el }", "sets one of the seven itself", false},
 		{"passer that sets one", "func F(el ui.Element) ui.Element { return el.OnClick(nil) }", "sets one of the seven itself", true},
 	}, func(c listCase) string { return c.name }, func(t *testing.T, c listCase) {
 		f, err := parse("ui/a.go", "package ui\n"+c.src)

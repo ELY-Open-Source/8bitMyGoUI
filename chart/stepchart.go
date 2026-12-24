@@ -13,13 +13,12 @@ type StepChartOptions struct {
 }
 
 // StepChart holds each value flat, then steps to the next.
-func StepChart(c *ui.Context, text string, labels []string, values []float64, o StepChartOptions) ui.Element {
-	k := pixel.K(c)
+func StepChart(text string, labels []string, values []float64, o StepChartOptions) ui.Element {
+	checkSlot("StepChart", text, o.Slot)
 	w, h := size("StepChart", o.Width, o.Height, 160, 80)
 	p := fitSeries(labels, []Series{{Name: text, Values: values}}, w, h)
 	ink := pick(o.Slot, 0)
-	return ui.Box(c).Size(k.D(w), k.D(h)).Role(ui.RoleImage).Label(text).Description(read(labels, values)).Draw(func(pt *ui.Painter, r ui.Rect) {
-		g := k.Canvas(pt, r)
+	return picture(text, w, h, read(labels, values), func(g pixel.Canvas) {
 		p.grid(g, labels)
 		n := len(values)
 		for i, v := range values {
@@ -30,5 +29,5 @@ func StepChart(c *ui.Context, text string, labels []string, values []float64, o 
 				g.VLine(x1, min(y, y1), abs(y-y1)+1, ink)
 			}
 		}
-	})
+	}, nil)
 }

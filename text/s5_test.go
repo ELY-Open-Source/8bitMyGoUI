@@ -1,68 +1,79 @@
 package text_test
 
 import (
-	"bytes"
-	"fmt"
-	"strings"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/text"
 )
 
 func TestTypewriterKeepsItsSpeedOnS5Steps(t *testing.T) {
-	clk, done := newClock(), 0
-	tt := view(400, 100, clk, func(c *ui.Context) {
-		// Twenty letters at the default twenty a second.
-		if text.Typewriter(c, "ABCDEFGHIJKLMNOPQRST", text.TypewriterOptions{}).Done {
-			done++
-		}
+	done := 0
+	// Twenty letters at the default twenty a second.
+	w := open(t, 400, 100, func() {
+		text.Typewriter("ABCDEFGHIJKLMNOPQRST", text.TypewriterOptions{OnDone: func() { done++ }})
 	})
-	clk.add(900 * time.Millisecond)
-	tt.Frame()
+	at(t, w, 900*time.Millisecond)
 	if done != 0 {
 		t.Fatal("the text was out early")
 	}
-	clk.add(150 * time.Millisecond)
-	tt.Frame()
+	at(t, w, 1050*time.Millisecond)
 	if done != 1 {
 		t.Fatal("the text was not out after a second")
 	}
 }
 
-func TestTextAnimationsSurviveTheClockSteppingBack(t *testing.T) {
-	clk := newClock()
-	tt := view(400, 200, clk, func(c *ui.Context) {
-		text.Typewriter(c, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", text.TypewriterOptions{})
-		text.ScrambleText(c, "SCRAMBLED EGGS", text.ScrambleTextOptions{})
-		text.Marquee(c, "HELLO WORLD", text.MarqueeOptions{Width: 40})
+func TestTypewriterEndsOutOfView(t *testing.T) {
+	done := 0
+	w := open(t, 200, 100, func() {
+		ui.Box().Style(style.Height(400), style.NoShrink(true))
+		text.Typewriter("ABCDE", text.TypewriterOptions{OnDone: func() { done++ }})
 	})
-	for _, d := range []time.Duration{200 * time.Millisecond, -time.Hour, 200 * time.Millisecond} {
-		clk.add(d)
-		tt.Frame()
+	w.Advance(time.Second)
+	if done != 1 {
+		t.Fatalf("out of view done fired %d times", done)
 	}
 }
 
-func TestMarqueeHoldsWhenTheClockStepsBack(t *testing.T) {
-	clk := newClock()
-	tt := view(400, 100, clk, func(c *ui.Context) { text.Marquee(c, "HELLO WORLD", text.MarqueeOptions{Width: 60}) })
-	clk.add(time.Second)
-	tt.Frame()
-	before := bytes.Clone(tt.Image().Pix)
-	clk.add(-time.Hour)
-	tt.Frame()
-	if !bytes.Equal(before, tt.Image().Pix) {
-		t.Fatal("the marquee ran backward as the clock stepped back")
-	}
-}
-
-func TestTypingSpeedsHaveACeiling(t *testing.T) {
-	defer func() {
-		if r := fmt.Sprint(recover()); !strings.HasPrefix(r, "text: Typewriter CPS") {
-			t.Fatalf("CPS 1001 gave %q", r)
+func TestAnimationsRestOnceDone(t *testing.T) {
+	for name, view := range map[string]func(){
+		"scramble": func() { text.ScrambleText("AB", text.ScrambleTextOptions{}) },
+		"odometer": func() { text.Odometer(func() int { return 7 }, text.OdometerOptions{}) },
+		"kbd":      func() { text.Kbd("A", text.KbdOptions{}) },
+	} {
+		w := open(t, 200, 100, view)
+		w.Advance(time.Second)
+		if w.Timers() != 0 || w.FrameRequested() {
+			t.Errorf("%s: %d timers, frame asked %v", name, w.Timers(), w.FrameRequested())
 		}
-	}()
-	view(400, 100, newClock(), func(c *ui.Context) { text.Typewriter(c, "HI", text.TypewriterOptions{CPS: 1001}) })
+	}
+	still := uitest.Open(t, 200, 100, uitest.Options{Reduce: true}, func() {
+		text.Typewriter("AB", text.TypewriterOptions{})
+		text.Marquee("AB", text.MarqueeOptions{})
+		text.ScrambleText("AB", text.ScrambleTextOptions{})
+	})
+	if still.Timers() != 0 || still.FrameRequested() {
+		t.Errorf("under Reduce Motion: %d timers, frame asked %v", still.Timers(), still.FrameRequested())
+	}
+}
+
+func TestTypewriterDoneAtOnceTellsOnce(t *testing.T) {
+	for _, c := range []struct {
+		name, s string
+		reduce  bool
+	}{{"Reduce Motion", "AB", true}, {"empty", "", false}} {
+		done := ui.NewSignal(0)
+		w := uitest.Open(t, 200, 100, uitest.Options{Reduce: c.reduce}, func() {
+			text.Typewriter(c.s, text.TypewriterOptions{OnDone: func() { done.Set(done.Peek() + 1) }})
+		})
+		first := done.Peek()
+		w.Advance(time.Second)
+		if first != 1 || done.Peek() != 1 {
+			t.Errorf("%s: done fired %d times at first, %d in all", c.name, first, done.Peek())
+		}
+	}
 }
