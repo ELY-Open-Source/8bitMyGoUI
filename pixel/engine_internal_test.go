@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -43,11 +44,26 @@ func TestWrapEllipsis(t *testing.T) {
 	}
 }
 
+func TestSettingsGoWithTheirWindow(t *testing.T) {
+	before := len(scopes)
+	tt := ui.NewTester(func() { Use(Settings{Palette: func() *Palette { return SpringDay }}) }, 10, 10)
+	if len(scopes) != before+1 {
+		t.Fatalf("%d windows have settings, want %d", len(scopes), before+1)
+	}
+	tt.Close()
+	if len(scopes) != before {
+		t.Fatalf("a closed window kept its settings: %d, want %d", len(scopes), before)
+	}
+}
+
 type fakePainter struct{ fills int }
 
-func (f *fakePainter) Fill(ui.Rect, ui.Color, float32)      { f.fills++ }
+func (f *fakePainter) Fill(ui.Rect, style.Color, float32)   { f.fills++ }
 func (f *fakePainter) Clip(_ ui.Rect, _ float32, fn func()) { fn() }
-func (f *fakePainter) After(time.Duration)                  {}
+func (f *fakePainter) RepaintAfter(time.Duration)           {}
+func (f *fakePainter) Hovered() bool                        { return false }
+func (f *fakePainter) Pressed() bool                        { return false }
+func (f *fakePainter) Disabled() bool                       { return false }
 func (f *fakePainter) Now() time.Time                       { return time.Unix(0, 0) }
 
 func TestDrawingMergesRuns(t *testing.T) {
@@ -72,7 +88,7 @@ func TestDrawingMergesRuns(t *testing.T) {
 	}
 	for _, c := range cases {
 		f := &fakePainter{}
-		c.draw(Canvas{p: f, k: Kit{pal: SpringDay, dot: 1}, W: 32, H: 32})
+		c.draw(Canvas{p: f, k: Kit{&env{dot: 1}}, pal: SpringDay, W: 32, H: 32})
 		if f.fills != c.want {
 			t.Errorf("%s: %d fills, want %d", c.name, f.fills, c.want)
 		}

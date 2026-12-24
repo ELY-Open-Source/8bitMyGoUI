@@ -4,7 +4,7 @@ package pixel
 import (
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 )
 
 // Slot names a palette color by its role.
@@ -49,10 +49,10 @@ type Palette struct {
 	Name, Zh string
 	Season   Season
 	Night    bool
-	Colors   [Slots]ui.Color
+	Colors   [Slots]style.Color
 }
 
-func (p *Palette) C(s Slot) ui.Color { return p.Colors[s] }
+func (p *Palette) C(s Slot) style.Color { return p.Colors[s] }
 
 var (
 	SpringDay   = palette("Spring Day", "春·昼", Spring, false, "33283A F4EEDC E4DCC6 FFFBEF B3A68C 3A2A3E 6F6358 FFF6E6 B8395C F2A7B9 FFFFFF 4F9A3F D9982A C73A3A 3F7FCB 8C5BC4")
@@ -97,7 +97,7 @@ func palette(name, zh string, s Season, night bool, hex string) *Palette {
 	}
 	p := &Palette{Name: name, Zh: zh, Season: s, Night: night}
 	for i, h := range f {
-		p.Colors[i] = ui.Hex("#" + h)
+		p.Colors[i] = style.Hex("#" + h)
 	}
 	return p
 }

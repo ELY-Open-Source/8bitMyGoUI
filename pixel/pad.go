@@ -1,43 +1,94 @@
 package pixel
 
-import "github.com/egoist/mygo/ui"
+import (
+	"fmt"
 
-// Pad is a focusable grid; it returns the picked cell.
-func Pad(c *ui.Context, text string, cols, n, cw, ch int, cur *int, disabled bool) (shell, base ui.Element, st State, picked int) {
-	k := K(c)
-	shell, base, st = Shell(c, func() ui.Element {
-		return ui.Box(c).Focusable().Role(ui.RoleGroup).Label(text).Disabled(disabled)
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+// Cells are N cells of W×H dots, Cols per row.
+type Cells struct{ Cols, N, W, H int }
+
+// Pad is a focusable grid: arrows move, a click picks.
+func Pad[L ui.StringValue](label L, cells func() Cells, cur *ui.Signal[int], pick func(int)) ui.Element {
+	if isNil(label) {
+		panic("pixel: Pad requires non-nil label")
+	}
+	k, name := K(), Str(label)
+	if cells == nil {
+		panic(fmt.Sprintf("pixel: Pad %q requires non-nil cells", name.Peek()))
+	}
+	if cur == nil {
+		panic(fmt.Sprintf("pixel: Pad %q requires non-nil cur signal", name.Peek()))
+	}
+	grid := ui.NewMemo(func() Cells {
+		g := cells()
+		if g.Cols < 1 || g.N < 0 || g.W < 1 || g.H < 1 {
+			panic(fmt.Sprintf("pixel: Pad %q invalid: %d cells (>=0), %d per row and %d×%d dots (>=1)", name.Peek(), g.N, g.Cols, g.W, g.H))
+		}
+		return g
 	})
-	shell.Size(k.D(cols*cw), k.D((n+cols-1)/cols*ch))
-	picked = -1
-	// Disabled or inert, even a key already sent waits.
-	if base.IsDisabled() {
-		return shell, base, st, picked
-	}
-	for _, m := range []struct {
-		key ui.Key
-		to  func() int
-	}{
-		{ui.KeyLeft, func() int { return *cur - 1 }}, {ui.KeyRight, func() int { return *cur + 1 }},
-		{ui.KeyUp, func() int { return *cur - cols }}, {ui.KeyDown, func() int { return *cur + cols }},
-		{ui.KeyHome, func() int { return 0 }}, {ui.KeyEnd, func() int { return n - 1 }},
-	} {
-		if to := m.to(); Shortcut(base, 0, m.key) && to >= 0 && to < n {
-			*cur = to
+	el := Shell(ui.Box().Focusable().Role(ui.RoleGroup).Label(name)).Style(
+		style.Width(func() float32 { return k.D(grid.Get().Cols * grid.Get().W) }),
+		style.Height(func() float32 { return k.D((grid.Get().N + grid.Get().Cols - 1) / grid.Get().Cols * grid.Get().H) }),
+	)
+	move := func(to int) {
+		if to != cur.Peek() && to >= 0 && to < grid.Peek().N {
+			cur.Set(to)
+			el.SetChanged()
 		}
 	}
-	enter, space := Shortcut(base, 0, ui.KeyEnter), Shortcut(base, 0, ui.KeySpace)
-	if enter || space {
-		picked = *cur
+	// step goes n on; from outside, to the nearest cell.
+	step := func(n int) {
+		at := max(0, min(cur.Peek(), grid.Peek().N-1))
+		if at == cur.Peek() {
+			at += n
+		}
+		move(at)
 	}
-	// Enter and Space are taken, so clicks come from pointers.
-	if base.Clicked() {
-		x, y, _ := base.PointerPosition()
-		if col, i := int(x/k.D(cw)), int(y/k.D(ch))*cols+int(x/k.D(cw)); x >= 0 && y >= 0 && col < cols && i < n {
-			*cur, picked = i, i
+	// choose looks again: OnChange may have changed the cells.
+	choose := func(i int) {
+		if pick != nil && i >= 0 && i < grid.Peek().N {
+			pick(i)
 		}
 	}
-	return shell, base, st, picked
+	el.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 {
+			return false
+		}
+		switch ev.Key {
+		case ui.KeyLeft:
+			step(-1)
+		case ui.KeyRight:
+			step(1)
+		case ui.KeyUp:
+			step(-grid.Peek().Cols)
+		case ui.KeyDown:
+			step(grid.Peek().Cols)
+		case ui.KeyHome:
+			move(0)
+		case ui.KeyEnd:
+			move(grid.Peek().N - 1)
+		case ui.KeyEnter, ui.KeySpace:
+			choose(cur.Peek())
+		default:
+			return false
+		}
+		return true
+	})
+	el.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind != ui.PointerRelease || ev.Button != 0 || ev.X < 0 || ev.Y < 0 {
+			return
+		}
+		g := grid.Peek()
+		col, row := int(ev.X/k.D(g.W)), int(ev.Y/k.D(g.H))
+		if i := row*g.Cols + col; col < g.Cols && i < g.N {
+			move(i)
+			choose(i)
+		}
+	})
+	return el
 }
 
 // Cursor lights a cell with an Accent ring.

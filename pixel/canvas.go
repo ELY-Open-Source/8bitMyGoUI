@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,6 +14,7 @@ import (
 type Canvas struct {
 	p      painter
 	k      Kit
+	pal    *Palette
 	gx, gy int
 	W, H   int
 	// remap swaps slots as they draw; nil keeps them.
@@ -21,23 +23,19 @@ type Canvas struct {
 
 // painter is what Canvas needs of *ui.Painter.
 type painter interface {
-	Fill(r ui.Rect, c ui.Color, radius float32)
+	Fill(r ui.Rect, c style.Color, radius float32)
 	Clip(r ui.Rect, radius float32, fn func())
-	After(d time.Duration)
+	RepaintAfter(d time.Duration)
 	Now() time.Time
+	Hovered() bool
+	Pressed() bool
+	Disabled() bool
 }
 
 func (k Kit) Canvas(p *ui.Painter, r ui.Rect) Canvas {
-	gx := int(math.Round(float64(r.X / k.dot)))
-	gy := int(math.Round(float64(r.Y / k.dot)))
-	return Canvas{p: p, k: k, gx: gx, gy: gy, W: int(r.W / k.dot), H: int(r.H / k.dot)}
-}
-
-func (g Canvas) now() time.Time {
-	if g.k.clock != nil {
-		return g.k.clock()
-	}
-	return g.p.Now()
+	d := k.e.dot
+	gx, gy := int(math.Round(float64(r.X/d))), int(math.Round(float64(r.Y/d)))
+	return Canvas{p: p, k: k, pal: k.e.palette.Peek(), gx: gx, gy: gy, W: int(r.W / d), H: int(r.H / d)}
 }
 
 func (g Canvas) Rect(x, y, w, h int, s Slot) {
@@ -47,21 +45,25 @@ func (g Canvas) Rect(x, y, w, h int, s Slot) {
 	if g.remap != nil {
 		s = g.remap[s]
 	}
-	d := g.k.dot
-	g.p.Fill(ui.Rect{X: float32(g.gx+x) * d, Y: float32(g.gy+y) * d, W: float32(w) * d, H: float32(h) * d}, g.k.C(s), 0)
+	d := g.k.e.dot
+	g.p.Fill(ui.Rect{X: float32(g.gx+x) * d, Y: float32(g.gy+y) * d, W: float32(w) * d, H: float32(h) * d}, g.pal.C(s), 0)
 }
 
 // Cycled draws band's slots where Cycle(band, step) moves them.
 func (g Canvas) Cycled(band []Slot, step int) Canvas {
+	bad := len(band) == 0
+	for i, s := range band {
+		bad = bad || s >= Slots || slices.Index(band, s) != i
+	}
+	if bad {
+		panic(fmt.Sprintf("pixel: Cycled invalid band %d (1 to 16 distinct slots, 0 to 15)", band))
+	}
 	var m [Slots]Slot
 	for i := range m {
 		m[i] = Slot(i)
 	}
 	to := Cycle(band, step)
 	for i, s := range band {
-		if s >= Slots || slices.Index(band, s) != i {
-			panic(fmt.Sprintf("pixel: Cycled band %v repeats or overflows", band))
-		}
 		m[s] = to[i]
 	}
 	if g.remap != nil {
@@ -75,7 +77,7 @@ func (g Canvas) Cycled(band []Slot, step int) Canvas {
 
 // Clip limits fn's drawing to a dot rectangle.
 func (g Canvas) Clip(x, y, w, h int, fn func()) {
-	d := g.k.dot
+	d := g.k.e.dot
 	g.p.Clip(ui.Rect{X: float32(g.gx+x) * d, Y: float32(g.gy+y) * d, W: float32(w) * d, H: float32(h) * d}, 0, fn)
 }
 
@@ -128,6 +130,7 @@ func (g Canvas) points(pts [][2]int, s Slot) {
 
 // Circle draws a midpoint circle outline of radius r.
 func (g Canvas) Circle(cx, cy, r int, s Slot) {
+	checkRadius(r)
 	rows := map[int][]int{}
 	octants(r, func(x, y int) {
 		for _, p := range [][2]int{{x, y}, {y, x}, {-x, y}, {-y, x}, {x, -y}, {y, -x}, {-x, -y}, {-y, -x}} {
@@ -149,6 +152,7 @@ func (g Canvas) Circle(cx, cy, r int, s Slot) {
 
 // Disc fills a midpoint circle of radius r.
 func (g Canvas) Disc(cx, cy, r int, s Slot) {
+	checkRadius(r)
 	half := make([]int, r+1)
 	octants(r, func(x, y int) {
 		half[y] = max(half[y], x)
@@ -160,10 +164,13 @@ func (g Canvas) Disc(cx, cy, r int, s Slot) {
 	}
 }
 
-func octants(r int, plot func(x, y int)) {
+func checkRadius(r int) {
 	if r < 0 {
 		panic(fmt.Sprintf("pixel: negative radius %d", r))
 	}
+}
+
+func octants(r int, plot func(x, y int)) {
 	x, y, e := r, 0, 1-r
 	for x >= y {
 		plot(x, y)

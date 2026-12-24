@@ -9,6 +9,8 @@ import (
 
 type TextOptions struct {
 	Slot Slot
+	// Pick follows and replaces Slot, choosing by palette or state.
+	Pick func(p *Palette) Slot
 	// Scale is 1–4; zero means 1.
 	Scale int
 	// Wrap breaks lines at the width the layout gives.
@@ -17,31 +19,60 @@ type TextOptions struct {
 }
 
 // Text is a pixel-font label that screen readers read.
-func Text(c *ui.Context, s string, o TextOptions) ui.Element {
-	k := K(c)
-	scale := scaleOr1(o.Scale)
-	e := ui.Box(c).Label(s).Role(ui.RoleText)
-	width, check := 0, func(ui.Rect) {}
-	if o.Wrap {
-		width, check = WrapWidth(c, e)
+func Text[V ui.StringValue](text V, o TextOptions) ui.Element {
+	if isNil(text) {
+		panic("pixel: Text requires non-nil text")
 	}
-	lines := Wrap(s, width/scale, o.MaxLines)
-	if o.Wrap {
-		e.Height(k.D(len(lines) * LineHeight * scale))
-	} else {
-		w := 0
-		for _, l := range lines {
-			w = max(w, Measure(l))
+	k, read, scale := K(), Str(text), max(o.Scale, 1)
+	if o.MaxLines < 0 {
+		panic(fmt.Sprintf("pixel: Text %q invalid MaxLines %d (>=0; 0 means unlimited)", read.Peek(), o.MaxLines))
+	}
+	if o.Scale < 0 || o.Scale > 4 {
+		panic(fmt.Sprintf("pixel: Text %q invalid Scale %d (must be 1..4)", read.Peek(), o.Scale))
+	}
+	if o.Slot >= Slots {
+		panic(fmt.Sprintf("pixel: Text %q invalid Slot %d (0 to 15)", read.Peek(), o.Slot))
+	}
+	ink := ui.NewMemo(func() Slot {
+		if o.Pick == nil {
+			return o.Slot
 		}
-		e.Size(k.D(w*scale), k.D(len(lines)*LineHeight*scale))
+		s := o.Pick(k.Palette().Get())
+		if s >= Slots {
+			panic(fmt.Sprintf("pixel: Text %q Pick returned invalid slot %d (0 to 15)", read.Peek(), s))
+		}
+		return s
+	})
+	// lines fit room DIPs, or keep their own breaks.
+	lines := func(room float32) []string {
+		if !o.Wrap {
+			return Wrap(read.Peek(), 0, o.MaxLines)
+		}
+		// Unbounded room overflows an int; no text is this wide.
+		return Wrap(read.Peek(), int(min(room, 1e6)/k.Dot())/scale, o.MaxLines)
 	}
-	return e.Draw(func(p *ui.Painter, r ui.Rect) {
-		check(r)
+	el := ui.Box().Label(read).Role(ui.RoleText)
+	el.Measure(func(maxW, _ float32) (w, h float32) {
+		for _, l := range Wrap(read.Peek(), 0, o.MaxLines) {
+			w = max(w, k.D(Measure(l)*scale))
+		}
+		if o.Wrap {
+			w = min(w, maxW)
+		}
+		return w, k.D(len(lines(w)) * LineHeight * scale)
+	})
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		g := k.Canvas(p, r)
-		for i, l := range lines {
-			g.Text(0, i*LineHeight*scale, l, o.Slot, scale)
+		for i, l := range lines(r.W) {
+			g.Text(0, i*LineHeight*scale, l, ink.Peek(), scale)
 		}
 	})
+	ui.Effect(func() {
+		read.Get()
+		el.Relayout()
+	})
+	k.Follow(el, func() { ink.Get() })
+	return el
 }
 
 // Wrap wraps s to width; past maxLines, an ellipsis.
@@ -62,93 +93,59 @@ func Wrap(s string, width, maxLines int) []string {
 	return lines
 }
 
-type wrapKey struct{}
-
-// WrapWidth is e's last painted width; Draw must call check.
-func WrapWidth(c *ui.Context, e ui.Element) (int, func(r ui.Rect)) {
-	dot := K(c).dot
-	w := ui.Local(e, wrapKey{}, func() int { return 0 })
-	used := *w
-	return used, func(r ui.Rect) {
-		if now := int(r.W / dot); now != *w {
-			*w = now
-			c.Invalidate()
-		}
-	}
-}
-
-func scaleOr1(s int) int {
-	if s == 0 {
-		return 1
-	}
-	checkScale(s)
-	return s
-}
-
-// State is how a control looks this frame.
+// State is how a control looks as it paints.
 type State struct{ Hover, Press, Focus, Disabled bool }
 
-// Shell wraps base in an enabled box that paints.
-func Shell(c *ui.Context, base func() ui.Element) (shell, b ui.Element, st State) {
-	shell = ui.Box(c)
-	shell.Children(func() { b = base().Fill().FocusRing(false) })
-	own, inert := b.IsDisabled(), current(c).cur.Inert
-	if inert {
-		b.Disabled(true)
+// State reads el, whose Draw this is; changes repaint it.
+func (g Canvas) State(el ui.Element) State {
+	if !el.Valid() {
+		panic("pixel: State requires live el element")
 	}
-	off := own || inert
-	Park(c, b, off)
-	st = State{Hover: b.Hovered(), Press: b.Pressed() && !off, Focus: b.FocusVisible(), Disabled: own}
-	return shell, b, st
+	return State{Hover: g.p.Hovered(), Press: g.p.Pressed(), Focus: el.FocusVisible(),
+		// Under a veil a control keeps its look.
+		Disabled: g.p.Disabled() && !g.k.e.inert.Peek()}
 }
 
-// Shortcut is e's key this frame, while e is enabled.
-func Shortcut(e ui.Element, mods ui.Modifiers, key ui.Key) bool {
-	// MyGo still hands keys to a base just turned off.
-	return e.Shortcut(mods, key) && !e.IsDisabled()
+// Shell readies a base to draw itself and rest inert.
+func Shell(el ui.Element) ui.Element {
+	if !el.Valid() {
+		panic("pixel: Shell requires live el element")
+	}
+	Park(el, K().e.inert.Get)
+	return el.FocusRing(false)
 }
 
-type parkKey struct{}
-
-// Park moves focus off e while off, back once on.
-func Park(c *ui.Context, e ui.Element, off bool) {
-	parked := ui.Local(e, parkKey{}, func() bool { return false })
-	spot := c.Root()
-	if h := current(c).harbor; h.Valid() {
-		spot = h
-	}
+// Park gives el back the focus it lost to off.
+func Park(el ui.Element, off func() bool) {
 	switch {
-	case off && e.Focused():
-		spot.Focus()
-		*parked = true
-	case !off && *parked:
-		// Focus comes back unless something else took it.
-		if spot.Focused() || !c.Root().FocusWithin() {
-			e.Focus()
+	case !el.Valid():
+		panic("pixel: Park requires live el element")
+	case off == nil:
+		panic("pixel: Park requires non-nil off")
+	}
+	c := ui.Current()
+	held := false
+	type state struct{ focus, off bool }
+	ui.Watch(func() state { return state{el.Focused(), off()} }, func(now, was state) {
+		switch {
+		case now.focus:
+			held = false
+		case was.focus && now.off:
+			held = true
+		case held && !now.off:
+			// Posted, for el's own Disabled may still be on.
+			c.Post(func() {
+				if !held || off() {
+					return
+				}
+				held = false
+				// Focus comes back unless something else took it.
+				if !c.Root().FocusWithin() && !c.FocusInOverlay() {
+					el.Focus()
+				}
+			})
 		}
-		*parked = false
-	}
-}
-
-type autoKey struct{}
-
-// AutoFocus focuses e as it appears, after overlays note openers.
-func AutoFocus(c *ui.Context, e ui.Element) {
-	first := false
-	h := ui.Local(e, autoKey{}, func() ui.Handle { first = true; return ui.Handle{} })
-	e.Bind(h)
-	if first {
-		h.Focus(c)
-	}
-}
-
-// Harbor keeps focus in e while controls in fn rest.
-func Harbor(c *ui.Context, e ui.Element, fn func()) {
-	f := current(c)
-	prev := f.harbor
-	f.harbor = e
-	fn()
-	f.harbor = prev
+	})
 }
 
 // Hand is the pointing cursor of focus and menus.

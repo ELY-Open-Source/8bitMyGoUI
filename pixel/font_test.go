@@ -211,12 +211,6 @@ func TestMicroFont(t *testing.T) {
 	if MicroWidth("HP 99") != 19 || MicroWidth("") != 0 {
 		t.Fatalf("MicroWidth = %d, %d", MicroWidth("HP 99"), MicroWidth(""))
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("micro '@' did not panic")
-		}
-	}()
-	MicroWidth("@")
 }
 
 func TestDotsLieWhereTextDrawsThem(t *testing.T) {

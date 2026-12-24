@@ -1,380 +1,463 @@
 package pixel_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type editHarness struct {
-	t                *testing.T
-	tt               *ui.Tester
-	value            string
-	o                pixel.EditorOptions
-	last             pixel.Edit
-	changes, submits int
-	at               time.Time
+type editTest struct {
+	*uitest.Window
+	t       *testing.T
+	value   *ui.Signal[string]
+	off     *ui.Signal[bool]
+	changes int
+	sent    []string
 }
 
-func newEdit(t *testing.T, v string, width float32, o pixel.EditorOptions) *editHarness {
+// openEdit shows an editor labeled "field", width DIPs wide.
+func openEdit(t *testing.T, v string, width float32, o pixel.EditorOptions) *editTest {
 	t.Helper()
-	h := &editHarness{t: t, value: v, o: o}
-	if h.o.Label == "" {
-		h.o.Label = "field"
-	}
-	h.tt = ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SummerDay, Dot: 2, Now: func() time.Time {
-			if h.at.IsZero() {
-				return time.Now()
-			}
-			return h.at
-		}})
-		ui.Column(c).Width(width).Padding(4).Children(func() {
-			h.last = pixel.Editor(c, &h.value, h.o)
-			if h.last.Changed {
-				h.changes++
-			}
-			if h.last.Submitted {
-				h.submits++
-			}
+	h := &editTest{t: t, value: ui.NewSignal(v), off: ui.NewSignal(false)}
+	o.Label = "field"
+	o.OnSubmit = func(text string) { h.sent = append(h.sent, text) }
+	h.Window = uitest.Open(t, 320, 200, uitest.Options{}, func() {
+		ui.Column().Style(s.Width(width+8), s.Padding(4)).Children(func() {
+			pixel.Editor(h.value, o).Disabled(h.off).OnChange(func() { h.changes++ })
 		})
-	}, 300, 200)
+	})
 	return h
 }
 
-func (h *editHarness) focus() {
+func stars() rune { return '★' }
+
+func (h *editTest) want(v string) {
 	h.t.Helper()
-	if err := h.tt.Click(h.o.Label); err != nil {
-		h.t.Fatal(err)
+	if h.value.Peek() != v {
+		h.t.Fatalf("value %q, want %q", h.value.Peek(), v)
 	}
 }
 
-func (h *editHarness) want(v string) {
+// line is the caret's line in the field.
+func (h *editTest) line() int {
 	h.t.Helper()
-	if h.value != v {
-		h.t.Fatalf("value %q, want %q", h.value, v)
+	caret, ok := h.TextCaret()
+	if !ok {
+		h.t.Fatal("the field has no caret")
 	}
+	return int(caret.Y-h.Find("field").Y) / (2 * pixel.LineHeight)
 }
 
 func TestEditorTypingAndKeys(t *testing.T) {
-	h := newEdit(t, "", 200, pixel.EditorOptions{})
-	h.focus()
-	h.tt.Type("hello")
+	h := openEdit(t, "", 200, pixel.EditorOptions{})
+	h.Click("field")
+	h.Type("hello")
 	h.want("hello")
-	if h.changes == 0 {
-		t.Fatal("typing reported no change")
+	if h.changes != 1 {
+		t.Fatalf("typing once reported %d changes", h.changes)
 	}
-	h.tt.Key(0, ui.KeyLeft)
-	h.tt.Key(0, ui.KeyLeft)
-	h.tt.Type("X")
+	h.Key(0, ui.KeyLeft)
+	h.Key(0, ui.KeyLeft)
+	if h.changes != 1 {
+		t.Fatal("moving the caret reported a change")
+	}
+	h.Type("X")
 	h.want("helXlo")
-	h.tt.Key(0, ui.KeyBackspace)
-	h.tt.Key(0, ui.KeyDelete)
+	h.Key(0, ui.KeyBackspace)
+	h.Key(0, ui.KeyDelete)
 	h.want("helo")
-	h.tt.Key(0, ui.KeyHome)
-	h.tt.Type("<")
-	h.tt.Key(0, ui.KeyEnd)
-	h.tt.Type(">")
+	h.Key(0, ui.KeyHome)
+	h.Type("<")
+	h.Key(0, ui.KeyEnd)
+	h.Type(">")
 	h.want("<helo>")
-	h.tt.Key(ui.Shift, ui.KeyLeft)
-	h.tt.Key(ui.Shift, ui.KeyLeft)
-	h.tt.Type("!")
+	h.Key(ui.Shift, ui.KeyLeft)
+	h.Key(ui.Shift, ui.KeyLeft)
+	h.Type("!")
 	h.want("<hel!")
-	h.tt.Key(0, ui.KeyEnter)
-	if h.submits != 1 {
-		t.Fatalf("Enter submitted %d times", h.submits)
+	h.Key(0, ui.KeyEnter)
+	if !slices.Equal(h.sent, []string{"<hel!"}) {
+		t.Fatalf("Enter submitted %q", h.sent)
 	}
 	h.want("<hel!")
 }
 
 func TestEditorWordsClipboardUndo(t *testing.T) {
-	h := newEdit(t, "foo bar baz", 200, pixel.EditorOptions{})
-	h.focus()
-	h.tt.Key(0, ui.KeyEnd)
-	h.tt.Key(ui.Alt, ui.KeyLeft)
-	h.tt.Type("X")
+	h := openEdit(t, "foo bar baz", 200, pixel.EditorOptions{})
+	h.Click("field")
+	h.Key(0, ui.KeyEnd)
+	h.Key(ui.Alt, ui.KeyLeft)
+	h.Type("X")
 	h.want("foo bar Xbaz")
-	h.tt.Key(ui.Cmd, ui.KeyZ)
+	h.Key(ui.Cmd, ui.KeyZ)
 	h.want("foo bar baz")
-	h.tt.Key(ui.Cmd|ui.Shift, ui.KeyZ)
+	h.Key(ui.Cmd|ui.Shift, ui.KeyZ)
 	h.want("foo bar Xbaz")
-	h.tt.Key(ui.Alt, ui.KeyBackspace)
+	h.Key(ui.Alt, ui.KeyBackspace)
 	h.want("foo bar baz")
-	h.tt.Key(ui.Cmd, ui.KeyA)
-	h.tt.Key(ui.Cmd, ui.KeyC)
-	if h.tt.Clipboard() != "foo bar baz" {
-		t.Fatalf("clipboard %q", h.tt.Clipboard())
+	h.Key(ui.Cmd, ui.KeyA)
+	h.Key(ui.Cmd, ui.KeyC)
+	if h.Clipboard() != "foo bar baz" {
+		t.Fatalf("clipboard %q", h.Clipboard())
 	}
-	h.tt.Key(0, ui.KeyRight)
-	h.tt.Key(ui.Cmd, ui.KeyV)
+	h.Key(0, ui.KeyRight)
+	h.Key(ui.Cmd, ui.KeyV)
 	h.want("foo bar bazfoo bar baz")
-	h.tt.Command("selectAll")
-	h.tt.Command("cut")
+	h.Command("selectAll")
+	h.Command("cut")
 	h.want("")
-	if h.tt.Clipboard() != "foo bar bazfoo bar baz" {
-		t.Fatalf("cut put %q on the clipboard", h.tt.Clipboard())
+	if h.Clipboard() != "foo bar bazfoo bar baz" {
+		t.Fatalf("cut put %q on the clipboard", h.Clipboard())
 	}
-	h.tt.SetClipboard("a\tb\nc")
-	h.tt.Command("paste")
+	h.SetClipboard("a\tb\nc")
+	h.Command("paste")
 	h.want("a b c")
+	h.Command("undo")
+	h.want("")
+	h.Command("redo")
+	h.want("a b c")
+	h.Command("selectAll")
+	h.Command("delete")
+	h.want("")
 }
 
 func TestEditorMultiline(t *testing.T) {
-	h := newEdit(t, "ab\ncd", 200, pixel.EditorOptions{Multiline: true})
-	h.focus()
-	h.tt.Key(0, ui.KeyUp)
-	h.tt.Type("X")
+	h := openEdit(t, "ab\ncd", 200, pixel.EditorOptions{Multiline: true})
+	h.Click("field")
+	h.Key(ui.Ctrl, ui.KeyEnd)
+	h.Key(0, ui.KeyUp)
+	h.Type("X")
 	h.want("abX\ncd")
-	if h.last.Line != 0 {
-		t.Fatalf("caret line %d on the first line", h.last.Line)
+	if h.line() != 0 {
+		t.Fatalf("caret line %d on the first line", h.line())
 	}
-	h.tt.Key(0, ui.KeyEnter)
+	h.Key(0, ui.KeyEnter)
 	h.want("abX\n\ncd")
-	if h.last.Line != 1 {
-		t.Fatalf("caret line %d after a newline", h.last.Line)
+	if h.line() != 1 {
+		t.Fatalf("caret line %d after a newline", h.line())
 	}
-	h.tt.Key(ui.Cmd, ui.KeyEnter)
-	if h.submits != 1 {
-		t.Fatalf("Cmd+Enter submitted %d times", h.submits)
+	h.Key(ui.Cmd, ui.KeyEnter)
+	if len(h.sent) != 1 {
+		t.Fatalf("Cmd+Enter submitted %q", h.sent)
 	}
-	if r, _ := h.tt.Find("field"); r.H != 3*16*2 {
+	if r := h.Find("field"); r.H != 3*16*2 {
 		t.Fatalf("three lines are %v high, want 96", r.H)
 	}
 }
 
 func TestEditorEnterSends(t *testing.T) {
-	h := newEdit(t, "hi", 200, pixel.EditorOptions{Multiline: true, EnterSends: true})
-	h.focus()
-	h.tt.Key(ui.Shift, ui.KeyEnter)
-	h.tt.Type("yo")
+	h := openEdit(t, "hi", 200, pixel.EditorOptions{Multiline: true, EnterSends: true})
+	h.Click("field")
+	h.Key(ui.Shift, ui.KeyEnter)
+	h.Type("yo")
 	h.want("hi\nyo")
-	h.tt.Key(0, ui.KeyEnter)
-	if h.submits != 1 {
-		t.Fatalf("Enter submitted %d times", h.submits)
+	h.Key(0, ui.KeyEnter)
+	if len(h.sent) != 1 {
+		t.Fatalf("Enter submitted %q", h.sent)
 	}
 	h.want("hi\nyo")
-	mustPanic(t, "one line", func() { newEdit(t, "", 200, pixel.EditorOptions{EnterSends: true}).tt.Frame() })
+}
+
+func TestEditorNamesItselfAsItPanics(t *testing.T) {
+	text := ui.NewSignal("")
+	for want, c := range map[string]struct {
+		value *ui.Signal[string]
+		o     pixel.EditorOptions
+	}{
+		`pixel: Editor "Name" invalid MaxLength -1 (>=0; 0 means unlimited)`: {text, pixel.EditorOptions{MaxLength: -1}},
+		`pixel: Editor "Name" EnterSends requires Multiline`:                 {text, pixel.EditorOptions{EnterSends: true}},
+		`pixel: Editor "Name" requires non-nil value signal`:                 {nil, pixel.EditorOptions{}},
+	} {
+		c.o.Label = "Name"
+		panics(t, want, func() { uitest.Open(t, 100, 100, uitest.Options{}, func() { pixel.Editor(c.value, c.o) }) })
+	}
 }
 
 func TestEditorLimitsAndMask(t *testing.T) {
-	h := newEdit(t, "", 200, pixel.EditorOptions{MaxLength: 5})
-	h.focus()
-	h.tt.Type("abcdefg")
+	h := openEdit(t, "", 200, pixel.EditorOptions{MaxLength: 5})
+	h.Click("field")
+	h.Type("abcdefg")
 	h.want("abcde")
-	m := newEdit(t, "secret", 200, pixel.EditorOptions{Mask: '★'})
-	m.focus()
-	m.tt.Key(ui.Cmd, ui.KeyA)
-	m.tt.Key(ui.Cmd, ui.KeyC)
-	m.tt.Key(ui.Cmd, ui.KeyX)
-	if m.tt.Clipboard() != "" {
-		t.Fatalf("masked text reached the clipboard: %q", m.tt.Clipboard())
+	h.Type("h")
+	if h.changes != 1 {
+		t.Fatalf("a full field reported %d changes", h.changes)
+	}
+	m := openEdit(t, "secret", 200, pixel.EditorOptions{Mask: stars})
+	m.Click("field")
+	m.Key(ui.Cmd, ui.KeyA)
+	m.Key(ui.Cmd, ui.KeyC)
+	m.Key(ui.Cmd, ui.KeyX)
+	if m.Clipboard() != "" {
+		t.Fatalf("masked text reached the clipboard: %q", m.Clipboard())
 	}
 	m.want("secret")
 }
 
 func TestEditorComposition(t *testing.T) {
-	h := newEdit(t, "ab", 200, pixel.EditorOptions{})
-	h.focus()
-	h.tt.Compose("ni", 2)
+	h := openEdit(t, "ab", 200, pixel.EditorOptions{})
+	h.Click("field")
+	h.Key(0, ui.KeyEnd)
+	h.Compose("ni", 2)
 	h.want("ab")
-	if r, ok := h.tt.TextCaret(); !ok || r.H != 32 {
+	if r, ok := h.TextCaret(); !ok || r.H != 32 || r.X != float32(4+2*pixel.Measure("abni")) {
 		t.Fatalf("caret %v active %v", r, ok)
 	}
-	h.tt.Compose("", 0)
-	h.tt.Type("你")
+	x, y, _, _ := h.Box("field")
+	if n := h.Dots().Count(x+pixel.Measure("ab"), y+15, pixel.Measure("ni"), 1, pixel.Accent); n != (pixel.Measure("ni")+1)/2 {
+		t.Fatalf("%d dots under the composition", n)
+	}
+	h.Compose("", 0)
+	h.want("ab")
+	h.Compose("ni", 2)
+	h.Type("你")
 	h.want("ab你")
-	h.tt.Key(ui.Cmd, ui.KeyA)
-	h.tt.Compose("x", 1)
+	if h.changes != 1 {
+		t.Fatalf("composing and committing reported %d changes", h.changes)
+	}
+	h.Key(ui.Cmd, ui.KeyA)
+	h.Compose("x", 1)
 	h.want("")
 }
 
 func TestEditorPointer(t *testing.T) {
-	h := newEdit(t, "hello world", 300, pixel.EditorOptions{})
-	r, _ := h.tt.Find("field")
-	x := r.X + float32(pixel.Measure("hello ")+4)*2
-	for range 2 {
-		h.tt.Press(x, r.Y+8)
-		h.tt.Release(x, r.Y+8)
-	}
-	h.tt.Type("there")
+	h := openEdit(t, "hello world", 300, pixel.EditorOptions{})
+	r := h.Find("field")
+	at := ui.Point{X: r.X + float32(pixel.Measure("hello ")+4)*2, Y: r.Y + 8}
+	end := ui.Point{X: r.X + r.W - 1, Y: r.Y + 8}
+	h.ClickCount(at, 2)
+	h.Type("there")
 	h.want("hello there")
-	h.tt.Press(r.X+1, r.Y+8)
-	h.tt.Move(r.X+r.W-1, r.Y+8)
-	h.tt.Release(r.X+r.W-1, r.Y+8)
-	h.tt.Type("Z")
+	h.Drag(ui.Point{X: r.X + 1, Y: r.Y + 8}, end)
+	h.Type("Z")
 	h.want("Z")
+	h.Type(" one two")
+	h.ClickCount(end, 3)
+	h.Type("all")
+	h.want("all")
+	h.ClickAt(ui.Point{X: r.X, Y: r.Y + 8})
+	h.Press(end, ui.Shift)
+	h.Release(end)
+	h.Type("!")
+	h.want("!")
+}
+
+func TestEditorDoubleClickHoldsItsWordAsThePointerShakes(t *testing.T) {
+	h := openEdit(t, "hello world", 300, pixel.EditorOptions{})
+	r := h.Find("field")
+	at := ui.Point{X: r.X + float32(pixel.Measure("hello ")+4)*2, Y: r.Y + 8}
+	h.PressButton(at, 0, 2)
+	h.MoveTo(ui.Point{X: at.X + 2, Y: at.Y})
+	h.ReleaseButton(at, 0)
+	h.PressButton(ui.Point{X: r.X, Y: at.Y}, 1, 1)
+	h.ReleaseButton(ui.Point{X: r.X, Y: at.Y}, 1)
+	h.Type("there")
+	h.want("hello there")
 }
 
 func TestEditorExternalChangeAndDisabled(t *testing.T) {
-	h := newEdit(t, "start", 200, pixel.EditorOptions{})
-	h.focus()
-	h.value = "reset"
-	h.tt.Frame()
-	h.tt.Type("!")
+	h := openEdit(t, "start", 200, pixel.EditorOptions{})
+	h.Click("field")
+	uitest.Set(h.Window, h.value, "reset")
+	x, y, w, _ := h.Box("field")
+	if h.Dots().Count(x+pixel.Measure("reset"), y+1, 1, 14, pixel.Ink) != 14 {
+		t.Fatal("the caret is not behind the new value")
+	}
+	if h.changes != 0 {
+		t.Fatal("the caller's own change came back as an edit")
+	}
+	h.Type("!")
 	h.want("reset!")
-	d := newEdit(t, "frozen", 200, pixel.EditorOptions{Disabled: true})
-	d.focus()
-	d.tt.Type("x")
-	d.tt.Key(0, ui.KeyBackspace)
-	d.want("frozen")
-	if d.tt.Focused("field") {
-		t.Fatal("disabled editor took the focus")
+	uitest.Set(h.Window, h.off, true)
+	h.ClickAt(ui.Point{X: 20, Y: 20})
+	h.Type("x")
+	h.Key(0, ui.KeyBackspace)
+	h.Key(0, ui.KeyEnter)
+	h.want("reset!")
+	if h.Focused("field") || h.sent != nil {
+		t.Fatal("a disabled editor took the focus or a key")
+	}
+	d := h.Dots()
+	if d.Count(x, y, w, 16, pixel.Ink) != 0 || d.Count(x, y, w, 16, pixel.Faint) == 0 {
+		t.Fatal("a disabled editor must draw its text in Faint")
 	}
 }
 
 func TestEditorKeepsCaretInView(t *testing.T) {
-	h := newEdit(t, "", 48, pixel.EditorOptions{})
-	h.focus()
-	h.tt.Type("a long line that cannot fit in a narrow field")
-	field, _ := h.tt.Find("field")
-	caret, _ := h.tt.TextCaret()
-	if caret.X < field.X || caret.X+caret.W > field.X+field.W {
-		t.Fatalf("caret %v outside field %v", caret, field)
+	h := openEdit(t, "", 40, pixel.EditorOptions{})
+	h.Click("field")
+	inside := func() {
+		t.Helper()
+		field, caret := h.Find("field"), h.caret()
+		if caret.X < field.X || caret.X+caret.W > field.X+field.W {
+			t.Fatalf("caret %v outside field %v", caret, field)
+		}
 	}
+	h.Type("a long line that cannot fit in a narrow field")
+	inside()
+	h.Key(0, ui.KeyHome)
+	inside()
+	h.Type("<")
+	h.want("<a long line that cannot fit in a narrow field")
+}
+
+func (h *editTest) caret() ui.Rect {
+	h.t.Helper()
+	r, ok := h.TextCaret()
+	if !ok {
+		h.t.Fatal("the field has no caret")
+	}
+	return r
 }
 
 func TestEditorCaretBlinks(t *testing.T) {
-	h := newEdit(t, "pixel", 200, pixel.EditorOptions{})
-	h.at = time.Unix(1000, 0)
-	h.focus()
-	h.tt.Key(0, ui.KeyEnd)
-	r, _ := h.tt.Find("field")
-	x, y := int(r.X/2)+pixel.Measure("pixel"), int(r.Y/2)
-	caret := func() int { return dots{t: t, img: h.tt.Image(), pal: pixel.SummerDay}.count(x, y+1, 1, 14, pixel.Ink) }
+	h := openEdit(t, "pixel", 200, pixel.EditorOptions{})
+	if d, ok := h.NextTimer(); ok {
+		t.Fatalf("an editor without the focus repaints in %v", d)
+	}
+	h.Click("field")
+	h.Key(0, ui.KeyEnd)
+	x, y, _, _ := h.Box("field")
+	caret := func() int { return h.Dots().Count(x+pixel.Measure("pixel"), y+1, 1, 14, pixel.Ink) }
 	if caret() != 14 {
 		t.Fatal("caret not drawn after the text")
 	}
-	h.at = time.Unix(1000, 500_000_000)
-	h.tt.Frame()
+	h.Advance(500 * time.Millisecond)
 	if caret() != 0 {
 		t.Fatal("caret did not blink off")
 	}
-	h.tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	h.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	h.Frame()
 	if caret() != 14 {
 		t.Fatal("caret hidden under Reduce Motion")
 	}
 }
 
 func TestMultilineCaretInsideField(t *testing.T) {
-	h := newEdit(t, "ab", float32(pixel.Measure("ab")*2+8), pixel.EditorOptions{Multiline: true})
-	h.focus()
-	h.tt.Key(ui.Ctrl, ui.KeyEnd)
-	field, _ := h.tt.Find("field")
-	caret, _ := h.tt.TextCaret()
+	h := openEdit(t, "ab", float32(pixel.Measure("ab")*2), pixel.EditorOptions{Multiline: true})
+	h.Click("field")
+	h.Key(ui.Ctrl, ui.KeyEnd)
+	field, caret := h.Find("field"), h.caret()
 	if caret.X+caret.W > field.X+field.W || caret.Y+caret.H > field.Y+field.H {
 		t.Fatalf("caret %v outside field %v", caret, field)
 	}
 }
 
 func TestEditorDrawsCaretAndSelection(t *testing.T) {
-	h := newEdit(t, "pixel", 200, pixel.EditorOptions{})
-	h.focus()
-	d := dots{t: t, img: h.tt.Image(), pal: pixel.SummerDay}
-	r, _ := h.tt.Find("field")
-	x0, y0, w := int(r.X/2), int(r.Y/2), int(r.W/2)
-	if d.count(x0, y0, w, 16, pixel.Ink) == 0 {
-		t.Fatal("no text drawn")
-	}
-	if d.count(x0, y0, w, 16, pixel.Accent) != 0 {
-		t.Fatal("selection drawn without a selection")
-	}
-	h.tt.Key(ui.Cmd, ui.KeyA)
-	d = dots{t: t, img: h.tt.Image(), pal: pixel.SummerDay}
-	if d.count(x0, y0, pixel.Measure("pixel"), 16, pixel.Accent) == 0 || d.count(x0, y0, w, 16, pixel.AccentInk) == 0 {
-		t.Fatal("selection not drawn in Accent with AccentInk text")
+	h := openEdit(t, "pixel", 200, pixel.EditorOptions{})
+	h.Click("field")
+	x, y, w, _ := h.Box("field")
+	for _, p := range []*pixel.Palette{pixel.SpringDay, pixel.WinterNight} {
+		uitest.Set(h.Window, h.Palette, p)
+		h.Key(0, ui.KeyEnd)
+		d := h.Dots()
+		d.Keep()
+		if d.Count(x, y, w, 16, pixel.Ink) == 0 {
+			t.Fatal("no text drawn")
+		}
+		if d.Count(x, y, w, 16, pixel.Accent) != 0 {
+			t.Fatal("selection drawn without a selection")
+		}
+		h.Key(ui.Cmd, ui.KeyA)
+		d = h.Dots()
+		if d.Count(x, y, pixel.Measure("pixel"), 16, pixel.Accent) == 0 || d.Count(x, y, w, 16, pixel.AccentInk) == 0 {
+			t.Fatal("selection not drawn in Accent with AccentInk text")
+		}
 	}
 }
 
 func TestEditorOwnsTypingKeys(t *testing.T) {
-	value, shortcuts := "", 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SummerDay, Dot: 2})
-		pixel.Editor(c, &value, pixel.EditorOptions{Label: "field"})
-		if pixel.Typing(c) {
-			return
+	value, shortcuts := ui.NewSignal(""), 0
+	keys := []ui.Key{ui.KeyP, ui.KeySlash, ui.KeyBracketRight, ui.KeySpace}
+	w := uitest.Open(t, 300, 100, uitest.Options{}, func() {
+		pixel.Editor(value, pixel.EditorOptions{Label: "field"})
+		for _, key := range keys {
+			ui.Shortcut(0, key, func() { shortcuts++ })
 		}
-		for _, key := range []ui.Key{ui.KeyP, ui.KeySlash, ui.KeyBracketRight, ui.KeySpace} {
-			if c.Shortcut(0, key) {
-				shortcuts++
-			}
-		}
-	}, 300, 100)
-	if err := tt.Click("field"); err != nil {
-		t.Fatal(err)
+	})
+	w.Click("field")
+	for i, text := range []string{"p", "/", "]", " "} {
+		w.Key(0, keys[i])
+		w.Type(text)
 	}
-	tt.TypeKey(0, ui.KeyP, "p")
-	tt.TypeKey(0, ui.KeySlash, "/")
-	tt.TypeKey(0, ui.KeyBracketRight, "]")
-	tt.TypeKey(0, ui.KeySpace, " ")
-	if value != "p/] " || shortcuts != 0 {
-		t.Fatalf("value %q, shortcuts fired %d times", value, shortcuts)
+	if value.Peek() != "p/] " || shortcuts != 0 {
+		t.Fatalf("value %q, shortcuts fired %d times", value.Peek(), shortcuts)
 	}
-	tt.ClickAt(150, 90)
-	tt.Key(0, ui.KeyP)
+	w.ClickAt(ui.Point{X: 150, Y: 90})
+	w.Key(0, ui.KeyP)
 	if shortcuts != 1 {
 		t.Fatalf("after leaving the field, P fired %d shortcuts", shortcuts)
 	}
 }
 
 func TestEditorSpaceDoesNotScroll(t *testing.T) {
-	value, scroll := "", ui.ScrollState{}
-	tt := ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SummerDay, Dot: 2})
-		ui.Scroll(c).Height(100).TrackScroll(&scroll).Children(func() {
-			pixel.Editor(c, &value, pixel.EditorOptions{Label: "field"})
-			ui.Box(c).Height(1000)
+	value, scroll := ui.NewSignal(""), ui.NewScrollState()
+	w := uitest.Open(t, 300, 100, uitest.Options{}, func() {
+		ui.ScrollView().TrackScroll(scroll).Style(s.Height(100)).Children(func() {
+			pixel.Editor(value, pixel.EditorOptions{Label: "field"})
+			ui.Box().Style(s.Height(1000), s.NoShrink(true))
 		})
-	}, 300, 100)
-	if err := tt.Click("field"); err != nil {
-		t.Fatal(err)
+	})
+	w.Click("field")
+	w.Key(0, ui.KeySpace)
+	w.Type(" ")
+	if y := ui.Untrack(scroll.Y); value.Peek() != " " || y != 0 {
+		t.Fatalf("value %q, scrolled to %v", value.Peek(), y)
 	}
-	tt.TypeKey(0, ui.KeySpace, " ")
-	if value != " " || scroll.Y != 0 {
-		t.Fatalf("value %q, scrolled to %v", value, scroll.Y)
+	w.ClickAt(ui.Point{X: 150, Y: 90})
+	w.Key(0, ui.KeySpace)
+	w.Advance(time.Second)
+	if ui.Untrack(scroll.Y) == 0 {
+		t.Fatal("Space scrolls nothing here even without the field")
 	}
 }
 
 func TestEditorTakesAValueChangedBetweenFrames(t *testing.T) {
-	h := newEdit(t, "help", 200, pixel.EditorOptions{})
-	h.focus()
+	h := openEdit(t, "help", 200, pixel.EditorOptions{})
+	h.Click("field")
 	// The caller clears it; a key lands before a frame.
-	h.value = ""
-	h.tt.Type("x")
+	h.value.Set("")
+	h.Type("x")
 	h.want("x")
 }
 
 func TestEditorVeilKeepsCallersAndClipboard(t *testing.T) {
-	// The caller writes during the build the veil falls in.
-	v, inert, update := "old", false, false
-	tt := ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Inert: inert})
-		if update {
-			v, update = "server", false
-		}
-		pixel.Editor(c, &v, pixel.EditorOptions{Label: "Edit"}).Element.Width(200)
-	}, 400, 100)
-	tt.Key(0, ui.KeyTab)
-	inert, update = true, true
-	tt.Type("x")
-	if v != "server" {
-		t.Fatalf("the caller's write became %q", v)
+	value, busy := ui.NewSignal("SecretValue"), ui.NewSignal(false)
+	w := uitest.Open(t, 400, 100, uitest.Options{}, func() {
+		ui.Column().Disabled(busy).Children(func() {
+			pixel.Scope(pixel.Settings{Inert: busy.Get}, func() { pixel.Editor(value, pixel.EditorOptions{Label: "Edit"}) })
+		})
+	})
+	w.Key(0, ui.KeyTab)
+	w.Key(ui.Cmd, ui.KeyA)
+	w.SetClipboard("original")
+	before := w.Dots()
+	busy.Set(true)
+	// Each lands before the veil's first frame.
+	for _, command := range []string{"copy", "cut", "paste", "delete"} {
+		w.Command(command)
 	}
-	for _, command := range []string{"copy", "cut"} {
-		v, inert := "SecretValue", false
-		tt := ui.NewTester(func(c *ui.Context) {
-			pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Inert: inert})
-			pixel.Editor(c, &v, pixel.EditorOptions{Label: "Edit"}).Element.Width(200)
-		}, 400, 100)
-		tt.Key(0, ui.KeyTab)
-		tt.Key(ui.Cmd, ui.KeyA)
-		tt.SetClipboard("original")
-		inert = true
-		tt.Command(command)
-		if got := tt.Clipboard(); got != "original" || v != "SecretValue" {
-			t.Errorf("%s as the veil fell: clipboard %q, value %q", command, got, v)
-		}
+	w.Type("x")
+	w.Key(0, ui.KeyBackspace)
+	if w.Clipboard() != "original" || value.Peek() != "SecretValue" {
+		t.Fatalf("under the veil: clipboard %q, value %q", w.Clipboard(), value.Peek())
+	}
+	if d := w.Dots(); d.Count(0, 0, 200, 16, pixel.Accent) != before.Count(0, 0, 200, 16, pixel.Accent) || d.Count(0, 0, 200, 16, pixel.Faint) != 0 {
+		t.Fatal("a veil changed the editor's look")
+	}
+	value.Set("server")
+	uitest.Set(w, busy, false)
+	w.Frame()
+	if !w.Focused("Edit") {
+		t.Fatal("the focus did not come back")
+	}
+	w.Type("!")
+	if value.Peek() != "server!" {
+		t.Fatalf("the caller's write became %q", value.Peek())
 	}
 }

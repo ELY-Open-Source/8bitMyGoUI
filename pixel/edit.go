@@ -3,7 +3,6 @@ package pixel
 import (
 	"slices"
 	"strings"
-	"time"
 	"unicode"
 )
 
@@ -17,20 +16,14 @@ type editState struct {
 	text          []rune
 	caret, anchor int
 	compose       []rune
-	composeCaret  int
-	undo, redo    []snapshot
-	changed       bool
-	submitted     bool
-	// kept is the value the last frame ended with.
-	kept string
-	// clip is a copy waiting for an enabled build.
-	clip           string
-	clipped        bool
-	scroll         int
-	dragging       bool
-	pressAt        time.Time
-	pressX, pressY float32
-	clicks         int
+	// composeFrom and composeCaret bound what is selected in compose.
+	composeFrom, composeCaret int
+	undo, redo                []snapshot
+	changed                   bool
+	// kept is the caller's value that text stands for.
+	kept     string
+	scroll   int
+	dragging bool
 }
 
 // reset takes v as the text and the value kept.
@@ -102,6 +95,16 @@ func (s *editState) restore(from, to *[]snapshot) {
 	*from = (*from)[:len(*from)-1]
 	s.text, s.caret, s.anchor = last.text, last.caret, last.anchor
 	s.changed = true
+}
+
+// settle makes what is composed part of the text.
+func (s *editState) settle(multiline bool, maxLen int) {
+	if len(s.compose) == 0 {
+		return
+	}
+	r := clean(string(s.compose), multiline)
+	s.compose, s.composeFrom, s.composeCaret, s.anchor = nil, 0, 0, s.caret
+	s.replace(r, maxLen)
 }
 
 func (s *editState) selected() string {

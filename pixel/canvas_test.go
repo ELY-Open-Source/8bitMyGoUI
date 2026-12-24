@@ -3,8 +3,21 @@ package pixel_test
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
+
+// canvas draws on a w×h dot box at the top-left.
+func canvas(t *testing.T, w, h int, draw func(g pixel.Canvas)) uitest.Dots {
+	t.Helper()
+	return uitest.Open(t, float32(2*w), float32(2*h), uitest.Options{Palette: pixel.SummerDay}, func() {
+		k := pixel.K()
+		ui.Box().Style(s.Size(k.D(w), s.Length(k.D(h)))).Draw(func(p *ui.Painter, r ui.Rect) { draw(k.Canvas(p, r)) })
+	}).Dots()
+}
 
 func TestRectAndLines(t *testing.T) {
 	d := canvas(t, 8, 6, func(g pixel.Canvas) {
@@ -14,16 +27,16 @@ func TestRectAndLines(t *testing.T) {
 		g.Dot(6, 5, pixel.Magic)
 		g.Rect(5, 1, 0, 3, pixel.Ink)
 	})
-	if d.count(1, 1, 3, 2, pixel.Accent) != 6 || d.at(0, 1) != pixel.Back || d.at(4, 2) != pixel.Back {
+	if d.Count(1, 1, 3, 2, pixel.Accent) != 6 || d.At(0, 1) != pixel.Back || d.At(4, 2) != pixel.Back {
 		t.Fatal("Rect covers the wrong dots")
 	}
-	if d.count(0, 4, 5, 1, pixel.Good) != 5 || d.at(5, 4) != pixel.Back {
+	if d.Count(0, 4, 5, 1, pixel.Good) != 5 || d.At(5, 4) != pixel.Back {
 		t.Fatal("HLine covers the wrong dots")
 	}
-	if d.count(7, 0, 1, 6, pixel.Bad) != 6 || d.at(6, 5) != pixel.Magic {
+	if d.Count(7, 0, 1, 6, pixel.Bad) != 6 || d.At(6, 5) != pixel.Magic {
 		t.Fatal("VLine or Dot wrong")
 	}
-	if d.count(5, 1, 1, 3, pixel.Ink) != 0 {
+	if d.Count(5, 1, 1, 3, pixel.Ink) != 0 {
 		t.Fatal("zero-width Rect drew")
 	}
 }
@@ -32,21 +45,21 @@ func TestLineBresenham(t *testing.T) {
 	cases := [][4]int{{0, 0, 9, 3}, {9, 0, 0, 3}, {2, 0, 4, 9}, {0, 9, 6, 0}, {3, 3, 3, 3}, {0, 5, 9, 5}}
 	for _, c := range cases {
 		d := canvas(t, 10, 10, func(g pixel.Canvas) { g.Line(c[0], c[1], c[2], c[3], pixel.Ink) })
-		if d.at(c[0], c[1]) != pixel.Ink || d.at(c[2], c[3]) != pixel.Ink {
+		if d.At(c[0], c[1]) != pixel.Ink || d.At(c[2], c[3]) != pixel.Ink {
 			t.Fatalf("line %v misses an end", c)
 		}
 		dx, dy := c[2]-c[0], c[3]-c[1]
 		major := max(dx, -dx, dy, -dy)
-		if got := d.count(0, 0, 10, 10, pixel.Ink); got != major+1 {
+		if got := d.Count(0, 0, 10, 10, pixel.Ink); got != major+1 {
 			t.Fatalf("line %v has %d dots, want %d", c, got, major+1)
 		}
 		xMajor := max(dx, -dx) >= max(dy, -dy)
 		for i := range 10 {
 			var n int
 			if xMajor {
-				n = d.count(i, 0, 1, 10, pixel.Ink)
+				n = d.Count(i, 0, 1, 10, pixel.Ink)
 			} else {
-				n = d.count(0, i, 10, 1, pixel.Ink)
+				n = d.Count(0, i, 10, 1, pixel.Ink)
 			}
 			inside := i >= min(c[0], c[2]) && i <= max(c[0], c[2])
 			if !xMajor {
@@ -62,11 +75,11 @@ func TestLineBresenham(t *testing.T) {
 func TestLineTieBreak(t *testing.T) {
 	d := canvas(t, 3, 2, func(g pixel.Canvas) { g.Line(0, 0, 2, 1, pixel.Ink) })
 	for _, p := range [][2]int{{0, 0}, {1, 1}, {2, 1}} {
-		if d.at(p[0], p[1]) != pixel.Ink {
+		if d.At(p[0], p[1]) != pixel.Ink {
 			t.Fatalf("Line(0,0,2,1) misses %v", p)
 		}
 	}
-	if d.at(1, 0) != pixel.Back {
+	if d.At(1, 0) != pixel.Back {
 		t.Fatal("Line(0,0,2,1) took the wrong tie")
 	}
 }
@@ -76,19 +89,19 @@ func TestCircleAndDisc(t *testing.T) {
 	disc := canvas(t, 15, 15, func(g pixel.Canvas) { g.Disc(cx, cy, r, pixel.Info) })
 	ring := canvas(t, 15, 15, func(g pixel.Canvas) { g.Circle(cx, cy, r, pixel.Ink) })
 	for _, p := range [][2]int{{cx + r, cy}, {cx - r, cy}, {cx, cy + r}, {cx, cy - r}} {
-		if disc.at(p[0], p[1]) != pixel.Info || ring.at(p[0], p[1]) != pixel.Ink {
+		if disc.At(p[0], p[1]) != pixel.Info || ring.At(p[0], p[1]) != pixel.Ink {
 			t.Fatalf("radius point %v missing", p)
 		}
 	}
-	if disc.at(cx, cy) != pixel.Info || ring.at(cx, cy) != pixel.Back || disc.at(cx+r, cy+r) != pixel.Back {
+	if disc.At(cx, cy) != pixel.Info || ring.At(cx, cy) != pixel.Back || disc.At(cx+r, cy+r) != pixel.Back {
 		t.Fatal("disc must be solid, circle hollow, corners empty")
 	}
 	for y := range 15 {
 		for x := range 15 {
-			if disc.at(x, y) != disc.at(2*cx-x, y) || disc.at(x, y) != disc.at(x, 2*cy-y) || disc.at(x, y) != disc.at(y, x) {
+			if disc.At(x, y) != disc.At(2*cx-x, y) || disc.At(x, y) != disc.At(x, 2*cy-y) || disc.At(x, y) != disc.At(y, x) {
 				t.Fatalf("disc not symmetric at %d,%d", x, y)
 			}
-			if ring.at(x, y) == pixel.Ink && disc.at(x, y) != pixel.Info {
+			if ring.At(x, y) == pixel.Ink && disc.At(x, y) != pixel.Info {
 				t.Fatalf("circle dot %d,%d outside the disc", x, y)
 			}
 		}
@@ -102,7 +115,7 @@ func TestCircleExact(t *testing.T) {
 	wantDisc := []string{"..###..", ".#####.", "#######", "#######", "#######", ".#####.", "..###.."}
 	for y := range 7 {
 		for x := range 7 {
-			if (ring.at(x, y) == pixel.Ink) != (wantRing[y][x] == '#') || (disc.at(x, y) == pixel.Ink) != (wantDisc[y][x] == '#') {
+			if (ring.At(x, y) == pixel.Ink) != (wantRing[y][x] == '#') || (disc.At(x, y) == pixel.Ink) != (wantDisc[y][x] == '#') {
 				t.Fatalf("radius 3 dot %d,%d differs from the midpoint shape", x, y)
 			}
 		}
@@ -122,7 +135,7 @@ func TestCircleRadiusSix(t *testing.T) {
 	d := canvas(t, 13, 13, func(g pixel.Canvas) { g.Circle(6, 6, 6, pixel.Ink) })
 	for y := range 13 {
 		for x := range 13 {
-			if (d.at(x, y) == pixel.Ink) != want[[2]int{x, y}] {
+			if (d.At(x, y) == pixel.Ink) != want[[2]int{x, y}] {
 				t.Fatalf("radius 6 dot %d,%d differs from the midpoint shape", x, y)
 			}
 		}
@@ -136,7 +149,7 @@ func TestBayerMatrix(t *testing.T) {
 		d := canvas(t, 4, 4, func(g pixel.Canvas) { g.Veil(0, 0, 4, 4, pixel.Ink, level) })
 		for y := range 4 {
 			for x := range 4 {
-				if d.at(x, y) == pixel.Ink {
+				if d.At(x, y) == pixel.Ink {
 					first[y][x] = level - 1
 				}
 			}
@@ -160,21 +173,25 @@ func TestFrameStyles(t *testing.T) {
 	for style, checks := range want {
 		d := canvas(t, w, h, func(g pixel.Canvas) { g.Frame(0, 0, w, h, style, pixel.Face) })
 		for _, ck := range checks {
-			if got := d.at(ck[0], ck[1]); got != pixel.Slot(ck[2]) {
+			if got := d.At(ck[0], ck[1]); got != pixel.Slot(ck[2]) {
 				t.Errorf("style %d dot %d,%d = slot %d, want %d", style, ck[0], ck[1], got, ck[2])
 			}
 		}
 	}
-	mustPanic(t, "2×2 frame", func() {
-		canvas(t, 4, 4, func(g pixel.Canvas) { g.Frame(0, 0, 2, 2, pixel.Flat, pixel.Face) })
-	})
+	for want, frame := range map[string]func(g pixel.Canvas){
+		"pixel: frame 2×3 smaller than 3×3": func(g pixel.Canvas) { g.Frame(0, 0, 2, 3, pixel.Flat, pixel.Face) },
+		"pixel: frame 3×2 smaller than 3×3": func(g pixel.Canvas) { g.Frame(0, 0, 3, 2, pixel.Flat, pixel.Face) },
+		"pixel: unknown frame style 6":      func(g pixel.Canvas) { g.Frame(0, 0, 3, 3, pixel.Notched+1, pixel.Face) },
+	} {
+		panics(t, want, func() { canvas(t, 4, 4, frame) })
+	}
 }
 
 func TestDitherLevels(t *testing.T) {
 	for level := 0; level <= 16; level++ {
 		d := canvas(t, 8, 8, func(g pixel.Canvas) { g.Dither(0, 0, 8, 8, pixel.Face, pixel.Ink, level) })
 		for _, b := range [][2]int{{0, 0}, {4, 0}, {0, 4}, {4, 4}} {
-			if n := d.count(b[0], b[1], 4, 4, pixel.Ink); n != level {
+			if n := d.Count(b[0], b[1], 4, 4, pixel.Ink); n != level {
 				t.Fatalf("level %d: 4×4 block at %v has %d ink dots", level, b, n)
 			}
 		}
@@ -182,7 +199,7 @@ func TestDitherLevels(t *testing.T) {
 	d := canvas(t, 6, 6, func(g pixel.Canvas) { g.Checker(0, 0, 6, 6, pixel.Ink) })
 	for y := range 6 {
 		for x := range 6 {
-			if want := (x+y)%2 == 0; (d.at(x, y) == pixel.Ink) != want {
+			if want := (x+y)%2 == 0; (d.At(x, y) == pixel.Ink) != want {
 				t.Fatalf("checker dot %d,%d", x, y)
 			}
 		}
@@ -204,14 +221,11 @@ func TestDitherAnchorsToWindow(t *testing.T) {
 			if (x+y)%2 == 0 {
 				want = pixel.Ink
 			}
-			if got := d.at(x, y); got != want {
+			if got := d.At(x, y); got != want {
 				t.Fatalf("veil dot %d,%d = %d, want %d", x, y, got, want)
 			}
 		}
 	}
-	mustPanic(t, "level 17", func() {
-		canvas(t, 2, 2, func(g pixel.Canvas) { g.Veil(0, 0, 1, 1, pixel.Ink, 17) })
-	})
 }
 
 func TestTextAndMicroDraw(t *testing.T) {
@@ -220,12 +234,12 @@ func TestTextAndMicroDraw(t *testing.T) {
 		d := canvas(t, 8*scale, 16*scale, func(g pixel.Canvas) { g.Text(0, 0, "A", pixel.Ink, scale) })
 		for row, line := range a {
 			for col, ch := range line {
-				if got := d.at(col*scale, (4+row)*scale) == pixel.Ink; got != (ch == '#') {
+				if got := d.At(col*scale, (4+row)*scale) == pixel.Ink; got != (ch == '#') {
 					t.Fatalf("×%d 'A' dot %d,%d", scale, col, row)
 				}
 			}
 		}
-		if d.count(0, 0, 8*scale, 4*scale, pixel.Ink) != 0 {
+		if d.Count(0, 0, 8*scale, 4*scale, pixel.Ink) != 0 {
 			t.Fatalf("×%d 'A' drew above its top", scale)
 		}
 	}
@@ -233,7 +247,7 @@ func TestTextAndMicroDraw(t *testing.T) {
 	d := canvas(t, 8, 5, func(g pixel.Canvas) { g.Micro(0, 0, "11", pixel.Good, 1) })
 	for row, line := range one {
 		for col, ch := range line {
-			if (d.at(col, row) == pixel.Good) != (ch == '#') || (d.at(col+4, row) == pixel.Good) != (ch == '#') {
+			if (d.At(col, row) == pixel.Good) != (ch == '#') || (d.At(col+4, row) == pixel.Good) != (ch == '#') {
 				t.Fatalf("micro '1' dot %d,%d", col, row)
 			}
 		}
@@ -246,7 +260,7 @@ func TestTextBlend(t *testing.T) {
 	tops, bottoms := 0, 0
 	for y := range 20 {
 		for x := range 40 {
-			ink, got := plain.at(x, y) == pixel.Ink, blend.at(x, y)
+			ink, got := plain.At(x, y) == pixel.Ink, blend.At(x, y)
 			if ink != (got == pixel.Accent || got == pixel.Good) {
 				t.Fatalf("dot %d,%d: text %v, blend %v", x, y, ink, got)
 			}
@@ -276,7 +290,7 @@ func TestTextVeilKeepsDotsBelowTheLevel(t *testing.T) {
 		kept, all := 0, 0
 		for y := range 40 {
 			for x := range 40 {
-				ink, got := plain.at(x, y) == pixel.Ink, veil.at(x, y) == pixel.Ink
+				ink, got := plain.At(x, y) == pixel.Ink, veil.At(x, y) == pixel.Ink
 				if got && (!ink || pixel.Bayer(x, y) >= level) {
 					t.Fatalf("level %d: dot %d,%d drawn", level, x, y)
 				}

@@ -10,9 +10,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
@@ -72,16 +74,34 @@ func build(t *testing.T, ds map[string]decl, name string) *pixel.Sprite {
 	return nil
 }
 
-func render(sp *pixel.Sprite, ink pixel.Slot) []byte {
-	return ui.Render(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SummerDay, Dot: 1})
-		k := pixel.K(c)
-		ui.Box(c).Size(12, 12).Draw(func(p *ui.Painter, r ui.Rect) { k.Canvas(p, r).Sprite(0, 0, sp, 0, ink, 1) })
-	}, 12, 12, 1).Pix
+// renderer draws icons in one window, as 144 slots each.
+func renderer(t *testing.T) func(sp *pixel.Sprite, ink pixel.Slot) string {
+	type shown struct {
+		sp  *pixel.Sprite
+		ink pixel.Slot
+	}
+	now := ui.NewSignal(shown{icon.All[0].Sprite, pixel.Ink})
+	w := uitest.Open(t, 24, 24, uitest.Options{Palette: pixel.SummerDay}, func() {
+		k := pixel.K()
+		el := ui.Box().Style(style.Size(24, 24)).Draw(func(p *ui.Painter, r ui.Rect) {
+			k.Canvas(p, r).Sprite(0, 0, now.Peek().sp, 0, now.Peek().ink, 1)
+		})
+		k.Follow(el, func() { now.Get() })
+	})
+	return func(sp *pixel.Sprite, ink pixel.Slot) string {
+		uitest.Set(w, now, shown{sp, ink})
+		d, slots := w.Dots(), make([]byte, 0, 144)
+		for y := range 12 {
+			for x := range 12 {
+				slots = append(slots, byte(d.At(x, y)))
+			}
+		}
+		return string(slots)
+	}
 }
 
 func TestEveryIconIsListedWithItsArt(t *testing.T) {
-	ds := decls(t)
+	ds, render := decls(t), renderer(t)
 	listed := map[string]bool{}
 	for _, n := range icon.All {
 		if listed[n.Name] {
@@ -91,7 +111,7 @@ func TestEveryIconIsListedWithItsArt(t *testing.T) {
 		if _, ok := ds[n.Name]; !ok {
 			t.Fatalf("listed icon %q has no declaration", n.Name)
 		}
-		if string(render(n.Sprite, pixel.Magic)) != string(render(build(t, ds, n.Name), pixel.Magic)) {
+		if render(n.Sprite, pixel.Magic) != render(build(t, ds, n.Name), pixel.Magic) {
 			t.Errorf("icon %q is bound to another icon's art", n.Name)
 		}
 	}
@@ -106,21 +126,15 @@ func TestEveryIconIsListedWithItsArt(t *testing.T) {
 }
 
 func TestOneBitIconsTakeTheInk(t *testing.T) {
-	ds := decls(t)
-	back, ink := pixel.SummerDay.C(pixel.Back), pixel.SummerDay.C(pixel.Magic)
+	ds, render := decls(t), renderer(t)
 	for _, n := range icon.All {
 		if ds[n.Name].file == "items.go" {
 			continue
 		}
-		pix, drawn := render(n.Sprite, pixel.Magic), 0
-		for i := 0; i < len(pix); i += 4 {
-			switch {
-			case pix[i] == back.R && pix[i+1] == back.G && pix[i+2] == back.B:
-			case pix[i] == ink.R && pix[i+1] == ink.G && pix[i+2] == ink.B:
-				drawn++
-			default:
-				t.Fatalf("%s draws a color other than the ink", n.Name)
-			}
+		dots := render(n.Sprite, pixel.Magic)
+		drawn := strings.Count(dots, string([]byte{byte(pixel.Magic)}))
+		if drawn+strings.Count(dots, string([]byte{byte(pixel.Back)})) != len(dots) {
+			t.Fatalf("%s draws a color other than the ink", n.Name)
 		}
 		if drawn == 0 {
 			t.Fatalf("%s draws nothing in the ink", n.Name)
@@ -129,33 +143,29 @@ func TestOneBitIconsTakeTheInk(t *testing.T) {
 }
 
 func TestIconsAreDistinctTwelveByTwelve(t *testing.T) {
-	seen := map[string]string{}
+	seen, render := map[string]string{}, renderer(t)
 	for _, n := range icon.All {
 		if n.Sprite.W != 12 || n.Sprite.H != 12 || n.Sprite.Frames() != 1 {
 			t.Fatalf("%s is %d×%d with %d frames", n.Name, n.Sprite.W, n.Sprite.H, n.Sprite.Frames())
 		}
-		pix, back, drawn := render(n.Sprite, pixel.Ink), pixel.SummerDay.C(pixel.Back), 0
-		for i := 0; i < len(pix); i += 4 {
-			if pix[i] != back.R || pix[i+1] != back.G || pix[i+2] != back.B {
-				drawn++
-			}
-		}
-		if drawn == 0 {
+		dots := render(n.Sprite, pixel.Ink)
+		if strings.Count(dots, string([]byte{byte(pixel.Back)})) == len(dots) {
 			t.Fatalf("%s draws nothing", n.Name)
 		}
-		key := string(pix)
-		if other, ok := seen[key]; ok {
+		if other, ok := seen[dots]; ok {
 			t.Fatalf("%s and %s are the same picture", n.Name, other)
 		}
-		seen[key] = n.Name
+		seen[dots] = n.Name
 	}
 }
 
 func TestItemsAreOutlined(t *testing.T) {
+	seen := 0
 	for name, d := range decls(t) {
 		if d.file != "items.go" {
 			continue
 		}
+		seen++
 		art, _ := strconv.Unquote(d.expr.(*ast.CallExpr).Args[0].(*ast.BasicLit).Value)
 		var rows []string
 		for _, r := range strings.Split(strings.TrimSpace(art), "\n") {
@@ -173,5 +183,8 @@ func TestItemsAreOutlined(t *testing.T) {
 				}
 			}
 		}
+	}
+	if seen == 0 {
+		t.Fatal("items.go: the check matched nothing")
 	}
 }

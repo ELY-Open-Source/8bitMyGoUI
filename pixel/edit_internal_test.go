@@ -3,6 +3,8 @@ package pixel
 import (
 	"slices"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestEditModel(t *testing.T) {
@@ -130,5 +132,37 @@ func TestMultilineLeavesRoomForCaret(t *testing.T) {
 	rs := []rune("ab")
 	if lines := editLayout(rs, Measure("ab"), true); len(lines) != 2 {
 		t.Fatalf("text as wide as the field: %v, want a wrap before the caret column", lines)
+	}
+}
+
+func TestEditMenuEnablesWhatWouldAct(t *testing.T) {
+	names := []string{"copy", "cut", "delete", "undo", "redo", "paste", "selectAll", "bold"}
+	for _, c := range []struct {
+		what   string
+		choose bool
+		mask   rune
+		want   []string
+	}{
+		{"nothing chosen", false, 0, []string{"undo", "paste", "selectAll"}},
+		{"chosen", true, 0, []string{"copy", "cut", "delete", "undo", "paste", "selectAll"}},
+		{"masked", true, '*', []string{"delete", "undo", "paste", "selectAll"}},
+	} {
+		e := &editor{mask: ui.NewMemo(func() rune { return c.mask })}
+		e.replace([]rune("ab"), 0)
+		if c.choose {
+			e.anchor = 0
+		}
+		var got []string
+		for _, name := range names {
+			if e.Command(name, false) {
+				got = append(got, name)
+			}
+		}
+		if !slices.Equal(got, c.want) || string(e.text) != "ab" {
+			t.Errorf("%s: %q enabled over %q, want %q", c.what, got, string(e.text), c.want)
+		}
+		if primary := e.PrimarySelectionText(); (primary == "ab") != (c.choose && c.mask == 0) {
+			t.Errorf("%s: a middle click elsewhere pastes %q", c.what, primary)
+		}
 	}
 }

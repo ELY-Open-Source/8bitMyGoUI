@@ -2,11 +2,14 @@ package pixel_test
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
@@ -26,7 +29,7 @@ func TestCycledRemapsTheBand(t *testing.T) {
 	} {
 		d := canvas(t, 4, 1, func(g pixel.Canvas) { tc.draw(g).Sprite(0, 0, sp, 0, pixel.Ink, 1) })
 		for i, want := range tc.want {
-			if got := d.at(i, 0); got != want {
+			if got := d.At(i, 0); got != want {
 				t.Fatalf("dot %d drew %v, want %v", i, got, want)
 			}
 		}
@@ -36,11 +39,13 @@ func TestCycledRemapsTheBand(t *testing.T) {
 		g.Cycled(band, 1)
 		g.Sprite(0, 0, sp, 0, pixel.Ink, 1)
 	})
-	if d.at(0, 0) != pixel.Accent {
+	if d.At(0, 0) != pixel.Accent {
 		t.Fatal("Cycled changed the canvas it came from")
 	}
-	for name, band := range map[string][]pixel.Slot{"repeat": {pixel.Good, pixel.Good}, "overflow": {pixel.Good, pixel.Slots}, "empty": nil} {
-		mustPanic(t, name, func() { canvas(t, 1, 1, func(g pixel.Canvas) { g.Cycled(band, 1) }) })
+	for list, band := range map[string][]pixel.Slot{"[11 11]": {pixel.Good, pixel.Good}, "[11 16]": {pixel.Good, pixel.Slots}, "[]": nil} {
+		panics(t, "pixel: Cycled invalid band "+list+" (1 to 16 distinct slots, 0 to 15)", func() {
+			canvas(t, 1, 1, func(g pixel.Canvas) { g.Cycled(band, 1) })
+		})
 	}
 }
 
@@ -55,178 +60,325 @@ func TestSpriteAtAndSpriteOf(t *testing.T) {
 			t.Fatalf("At(%d, %d, %d) = %v %v, want %v %v", tc.frame, tc.x, tc.y, got, ok, tc.want, tc.ok)
 		}
 	}
-	mustPanic(t, "At outside", func() { sp.At(0, 3, 0, pixel.Ink) })
+	for _, p := range [][2]int{{3, 0}, {-1, 0}, {0, 2}, {0, -1}} {
+		panics(t, fmt.Sprintf("pixel: sprite dot %d,%d outside 3×2", p[0], p[1]), func() { sp.At(0, p[0], p[1], pixel.Ink) })
+	}
 	of := pixel.SpriteOf(3, 1, func(x, y int) (pixel.Slot, bool) { return pixel.Slot(x + 11), x != 1 })
 	d := canvas(t, 3, 1, func(g pixel.Canvas) { g.Sprite(0, 0, of, 0, pixel.Ink, 1) })
-	if d.at(0, 0) != pixel.Good || d.at(1, 0) != pixel.Back || d.at(2, 0) != pixel.Bad {
+	if d.At(0, 0) != pixel.Good || d.At(1, 0) != pixel.Back || d.At(2, 0) != pixel.Bad {
 		t.Fatal("SpriteOf drew the wrong dots")
 	}
-	mustPanic(t, "SpriteOf empty", func() { pixel.SpriteOf(0, 1, func(x, y int) (pixel.Slot, bool) { return 0, true }) })
-	mustPanic(t, "SpriteOf slot", func() { pixel.SpriteOf(1, 1, func(x, y int) (pixel.Slot, bool) { return pixel.Slots, true }) })
+	panics(t, "pixel: sprite of 0×1", func() { pixel.SpriteOf(0, 1, func(x, y int) (pixel.Slot, bool) { return 0, true }) })
+	panics(t, "pixel: sprite of 1×0", func() { pixel.SpriteOf(1, 0, func(x, y int) (pixel.Slot, bool) { return 0, true }) })
+	panics(t, "pixel: sprite slot 16 at 0,0", func() { pixel.SpriteOf(1, 1, func(x, y int) (pixel.Slot, bool) { return pixel.Slots, true }) })
+}
+
+// drawn opens a box whose Draw notes what fn reads.
+func drawn(t *testing.T, o uitest.Options, fn func(el ui.Element) func(g pixel.Canvas) int) (*uitest.Window, *[]int) {
+	t.Helper()
+	var steps []int
+	w := uitest.Open(t, 40, 40, o, func() {
+		k := pixel.K()
+		el := ui.Box().Style(s.Size(8, 8))
+		read := fn(el)
+		el.Draw(func(p *ui.Painter, r ui.Rect) { steps = append(steps, read(k.Canvas(p, r))) })
+	})
+	return w, &steps
+}
+
+func rests(t *testing.T, w *uitest.Window) {
+	t.Helper()
+	if w.Timers() != 0 || w.FrameRequested() {
+		t.Fatalf("at rest with %d timers, a frame asked %v", w.Timers(), w.FrameRequested())
+	}
+}
+
+func TestClockStepsOnTheFrameGrid(t *testing.T) {
+	for _, reduce := range []bool{false, true} {
+		var busy, tick int
+		w, steps := drawn(t, uitest.Options{Reduce: reduce, Now: time.Unix(1_700_000_001, 300_000_000)}, func(ui.Element) func(g pixel.Canvas) int {
+			n := pixel.Tick(8)
+			ui.Effect(func() { tick = n.Get() })
+			return func(g pixel.Canvas) int {
+				busy = g.Busy(4)
+				return g.Step(4)
+			}
+		})
+		for range 10 {
+			at := w.Now().UnixNano()
+			four, eight := int(at/int64(time.Second/4)), int(at/int64(time.Second/8))
+			step := (*steps)[len(*steps)-1]
+			if busy != four || tick != eight || !reduce && step != four || reduce && step != 0 {
+				t.Fatalf("reduce %v: Step %d, Busy %d, Tick %d; want %d and %d", reduce, step, busy, tick, four, eight)
+			}
+			if d, ok := w.NextTimer(); !ok || d <= 0 || d > 125*time.Millisecond {
+				t.Fatalf("the next timer in %v, %v", d, ok)
+			}
+			w.Advance(100 * time.Millisecond)
+		}
+	}
+}
+
+func TestStepAloneRestsUnderReduceMotion(t *testing.T) {
+	w, steps := drawn(t, uitest.Options{Reduce: true}, func(ui.Element) func(g pixel.Canvas) int {
+		return func(g pixel.Canvas) int { return g.Step(8) }
+	})
+	n := len(*steps)
+	w.Advance(time.Second)
+	if len(*steps) != n {
+		t.Fatalf("painted %d times more", len(*steps)-n)
+	}
+	rests(t, w)
+}
+
+func TestTickGoesWithItsBranch(t *testing.T) {
+	show := ui.NewSignal(true)
+	w := uitest.Open(t, 100, 40, uitest.Options{}, func() {
+		pixel.Show(show, func() {
+			n := pixel.Tick(4)
+			pixel.Text(func() string { return fmt.Sprint(n.Get() % 10) }, pixel.TextOptions{})
+		})
+	})
+	seen := map[string]bool{}
+	for range 4 {
+		seen[w.Texts()[0]] = true
+		w.Advance(250 * time.Millisecond)
+	}
+	if len(seen) != 4 {
+		t.Fatalf("a second at 4 fps showed %v", seen)
+	}
+	uitest.Set(w, show, false)
+	rests(t, w)
+}
+
+func TestAtMovesAtEachMomentAhead(t *testing.T) {
+	until, asked := ui.NewSignal(time.Time{}), 0
+	var now ui.Reader[time.Time]
+	w := uitest.Open(t, 10, 10, uitest.Options{}, func() {
+		now = pixel.At(func(time.Time) time.Time {
+			// MyGo runs due timers in a loop, which must end.
+			if asked++; asked > 100 {
+				panic("At asks again and again")
+			}
+			return until.Get()
+		})
+	})
+	first := now.Peek()
+	w.Advance(time.Hour)
+	if !now.Peek().Equal(first) {
+		t.Fatal("no moment was named, yet the time moved")
+	}
+	rests(t, w)
+	// A new moment updates the time at once.
+	at := w.Now().Add(time.Second)
+	uitest.Set(w, until, at)
+	if d := now.Peek().Sub(first); d < time.Hour {
+		t.Fatalf("a new moment left the time %v on", d)
+	}
+	before := now.Peek()
+	w.Advance(500 * time.Millisecond)
+	if !now.Peek().Equal(before) {
+		t.Fatal("the time moved before the moment")
+	}
+	w.Advance(500 * time.Millisecond)
+	if now.Peek().Before(at) {
+		t.Fatalf("at the moment the time is %v short", at.Sub(now.Peek()))
+	}
+	rests(t, w)
+	// A moment past asks for nothing.
+	uitest.Set(w, until, at.Add(-time.Minute))
+	rests(t, w)
+}
+
+func TestAtOutlivesAMomentPassedWhileAsked(t *testing.T) {
+	var w *uitest.Window
+	var now ui.Reader[time.Time]
+	late, runs, last := false, 0, time.Time{}
+	w = uitest.Open(t, 10, 10, uitest.Options{}, func() {
+		now = pixel.At(func(now time.Time) time.Time {
+			at := now.Add(time.Second)
+			if late {
+				late = false
+				w.Advance(time.Second + time.Millisecond)
+			}
+			return at
+		})
+		ui.Effect(func() {
+			if now.Get().Before(last) {
+				t.Errorf("the time went back %v", last.Sub(now.Get()))
+			}
+			last = now.Get()
+			runs++
+		})
+	})
+	late = true
+	w.Advance(time.Second)
+	if late {
+		t.Fatal("no moment passed while next was asked")
+	}
+	runs = 0
+	w.Advance(10 * time.Second)
+	if behind := w.Now().Sub(now.Peek()); runs < 9 || w.Timers() != 1 || behind > time.Second {
+		t.Fatalf("10 s on: %d runs, %d timers, the time %v behind", runs, w.Timers(), behind)
+	}
+}
+
+func TestAtTurnsEveryMinute(t *testing.T) {
+	w := uitest.Open(t, 100, 40, uitest.Options{}, func() {
+		now := pixel.At(func(now time.Time) time.Time { return now.Truncate(time.Minute).Add(time.Minute) })
+		pixel.Text(func() string { return now.Get().Format("15:04") }, pixel.TextOptions{})
+	})
+	for _, want := range []string{"10:30", "10:31", "10:32"} {
+		if !w.Shows(want) {
+			t.Fatalf("want %s, texts %q", want, w.Texts())
+		}
+		w.Advance(time.Minute)
+	}
 }
 
 func TestShotSpendsCuesUnderReduceMotion(t *testing.T) {
-	at := time.Unix(1_700_000_000, 0)
-	cue, step := 0, -1
-	tt := ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Now: func() time.Time { return at }})
-		step = pixel.K(c).Shot(c, ui.Box(c), cue, 10, 5)
-	}, 10, 10)
-	frame := func(want int) {
+	cue := ui.NewSignal(3)
+	w, steps := drawn(t, uitest.Options{}, func(el ui.Element) func(g pixel.Canvas) int {
+		m := pixel.Cued(el, cue.Get, 10, 5)
+		return func(g pixel.Canvas) int { return g.Shot(m) }
+	})
+	plays := func(what string, want ...int) {
 		t.Helper()
-		tt.Frame()
-		if step != want {
-			t.Fatalf("cue %d: step %d, want %d", cue, step, want)
+		w.Advance(time.Second)
+		if got := slices.Compact(slices.Clone(*steps)); !slices.Equal(got, want) {
+			t.Fatalf("%s: steps %v, want %v", what, got, want)
 		}
+		rests(t, w)
+		*steps = nil
 	}
-	// No cue yet: the shot is over.
-	frame(5)
-	cue = 1
-	frame(0)
-	at = at.Add(200 * time.Millisecond)
-	frame(2)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	cue = 2
-	frame(5)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: false, TextScale: 1})
-	frame(5)
-	cue = 3
-	frame(0)
-}
-
-func TestTowardSettlesUnderReduceMotion(t *testing.T) {
-	at := time.Unix(1_700_000_000, 0)
-	on, step := false, -1
-	tt := ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Now: func() time.Time { return at }})
-		step = pixel.K(c).Toward(c, ui.Box(c), on, 8, 4)
-	}, 10, 10)
-	on = true
-	tt.Frame()
-	at = at.Add(125 * time.Millisecond)
-	tt.Frame()
-	// Reduce Motion jumps to the end, and the end stays.
-	for _, reduce := range []bool{true, false} {
-		tt.SetPreferences(ui.Preferences{ReduceMotion: reduce, TextScale: 1})
-		tt.Frame()
-		if step != 4 {
-			t.Fatalf("reduce %v: step %d, want 4", reduce, step)
-		}
-	}
+	plays("no cue yet, the shot is over", 5)
+	cue.Set(4)
+	plays("a cue", 0, 1, 2, 3, 4, 5)
+	w.SetReduceMotion(true)
+	cue.Set(5)
+	plays("a cue under Reduce Motion", 5)
+	w.SetReduceMotion(false)
+	plays("Reduce Motion ends", 5)
+	uitest.Set(w, cue, 6)
+	w.SetReduceMotion(true)
+	plays("Reduce Motion comes midway", 0, 5)
+	w.SetReduceMotion(false)
+	plays("and spends the shot", 5)
+	// No frame paints between: the cue itself is spent.
+	w.SetReduceMotion(true)
+	cue.Set(7)
+	w.SetReduceMotion(false)
+	plays("a cue with no frame under Reduce Motion", 5)
 }
 
 func TestTowardStepsAndTurnsWhereItIs(t *testing.T) {
-	for _, reduce := range []bool{false, true} {
-		at := time.Unix(1_700_000_000, 0)
-		on, step := true, -1
-		tt := ui.NewTester(func(c *ui.Context) {
-			pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Now: func() time.Time { return at }})
-			e := ui.Box(c)
-			step = pixel.K(c).Toward(c, e, on, 8, 4)
-		}, 10, 10)
-		if reduce {
-			tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	on := ui.NewSignal(true)
+	w, steps := drawn(t, uitest.Options{}, func(el ui.Element) func(g pixel.Canvas) int {
+		m := pixel.Toward(el, on.Get, 8, 4)
+		return func(g pixel.Canvas) int { return g.Slide(m) }
+	})
+	bindings := w.Stats().Bindings
+	plays := func(what string, d time.Duration, want ...int) {
+		t.Helper()
+		w.Advance(d)
+		if got := slices.Compact(slices.Clone(*steps)); !slices.Equal(got, want) {
+			t.Fatalf("%s: steps %v, want %v", what, got, want)
 		}
-		frame := func(d time.Duration, want int) {
-			t.Helper()
-			at = at.Add(d)
-			tt.Frame()
-			if !reduce && step != want || reduce && step != 4*boolInt(on) {
-				t.Fatalf("reduce %v, on %v: step %d, want %d", reduce, on, step, want)
-			}
-		}
-		// Shown first, it is already at its end.
-		frame(0, 4)
-		on = false
-		frame(0, 4)
-		frame(125*time.Millisecond, 3)
-		frame(125*time.Millisecond, 2)
-		// Turned at 2, it climbs back from 2.
-		on = true
-		frame(0, 2)
-		frame(125*time.Millisecond, 3)
-		frame(time.Second, 4)
+		*steps = nil
 	}
-	mustPanic(t, "no steps", func() {
-		ui.NewTester(func(c *ui.Context) {
-			pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay})
-			pixel.K(c).Toward(c, ui.Box(c), true, 8, 0)
-		}, 10, 10)
+	plays("shown first, it is already at its end", time.Second, 4)
+	rests(t, w)
+	on.Set(false)
+	plays("half way off", 260*time.Millisecond, 4, 3, 2)
+	on.Set(true)
+	plays("turned at 2, it climbs back", time.Second, 2, 3, 4)
+	rests(t, w)
+	if n := w.Stats().Bindings - bindings; n > 2 {
+		t.Errorf("%d bindings ran for two turns", n)
+	}
+}
+
+func TestTowardSettlesUnderReduceMotion(t *testing.T) {
+	on := ui.NewSignal(false)
+	w, steps := drawn(t, uitest.Options{}, func(el ui.Element) func(g pixel.Canvas) int {
+		m := pixel.Toward(el, on.Get, 8, 4)
+		return func(g pixel.Canvas) int { return g.Slide(m) }
+	})
+	last := func() int { return (*steps)[len(*steps)-1] }
+	uitest.Set(w, on, true)
+	w.Advance(125 * time.Millisecond)
+	if last() != 1 {
+		t.Fatalf("under way: step %d", last())
+	}
+	// Reduce Motion jumps to the end, and the end stays.
+	for _, reduce := range []bool{true, false} {
+		w.SetReduceMotion(reduce)
+		w.Frame()
+		if last() != 4 {
+			t.Fatalf("reduce %v: step %d, want 4", reduce, last())
+		}
+		// The repaint asked for before it comes once more.
+		w.Advance(time.Second)
+		if last() != 4 {
+			t.Fatalf("reduce %v, later: step %d, want 4", reduce, last())
+		}
+		rests(t, w)
+	}
+	w.SetReduceMotion(true)
+	uitest.Set(w, on, false)
+	w.SetReduceMotion(false)
+	w.Frame()
+	if last() != 0 {
+		t.Fatalf("turned under Reduce Motion: step %d", last())
+	}
+	// No frame paints between: the turn itself settles.
+	w.SetReduceMotion(true)
+	on.Set(true)
+	w.SetReduceMotion(false)
+	w.Frame()
+	if last() != 4 {
+		t.Fatalf("turned with no frame under Reduce Motion: step %d", last())
+	}
+	rests(t, w)
+	panics(t, "pixel: Toward needs steps, got 0", func() {
+		uitest.Open(t, 10, 10, uitest.Options{}, func() { pixel.Toward(ui.Box(), on.Get, 8, 0) })
 	})
 }
 
 func TestMotionStepsAtFourToFifteen(t *testing.T) {
-	at := time.Unix(1_700_000_000, 0)
-	run := func(fn func(c *ui.Context, k pixel.Kit)) {
-		ui.NewTester(func(c *ui.Context) {
-			pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Now: func() time.Time { return at }})
-			fn(c, pixel.K(c))
-		}, 10, 10)
+	on, cue := ui.NewSignal(true), ui.NewSignal(0)
+	clocks := map[string]func(fps int) func(g pixel.Canvas){
+		"Tick":   func(fps int) func(g pixel.Canvas) { pixel.Tick(fps); return nil },
+		"Toward": func(fps int) func(g pixel.Canvas) { pixel.Toward(ui.Box(), on.Get, fps, 2); return nil },
+		"Cued":   func(fps int) func(g pixel.Canvas) { pixel.Cued(ui.Box(), cue.Get, fps, 9); return nil },
+		"Step":   func(fps int) func(g pixel.Canvas) { return func(g pixel.Canvas) { g.Step(fps) } },
+		"Busy":   func(fps int) func(g pixel.Canvas) { return func(g pixel.Canvas) { g.Busy(fps) } },
 	}
+	ran := 0
 	// S5: whole frames at 4–15 fps, for every clock.
-	for _, fps := range []int{1, 2, 3, 16, 30} {
-		mustPanic(t, fmt.Sprint("Tick at ", fps), func() { run(func(c *ui.Context, k pixel.Kit) { k.Tick(c, fps) }) })
-		mustPanic(t, fmt.Sprint("Since at ", fps), func() { run(func(c *ui.Context, k pixel.Kit) { k.Since(c, at, fps, 9) }) })
-		mustPanic(t, fmt.Sprint("Toward at ", fps), func() { run(func(c *ui.Context, k pixel.Kit) { k.Toward(c, ui.Box(c), true, fps, 2) }) })
-		mustPanic(t, fmt.Sprint("Since from zero at ", fps), func() { run(func(c *ui.Context, k pixel.Kit) { k.Since(c, time.Time{}, fps, 9) }) })
-		mustPanic(t, fmt.Sprint("Shot at ", fps), func() { run(func(c *ui.Context, k pixel.Kit) { k.Shot(c, ui.Box(c), 0, fps, 9) }) })
-		// Reduce Motion spends a shot without counting.
-		mustPanic(t, fmt.Sprint("a reduced Shot at ", fps), func() {
-			ui.NewTester(func(c *ui.Context) {
-				pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Now: func() time.Time { return at }, Reduce: true})
-				pixel.K(c).Shot(c, ui.Box(c), 0, fps, 9)
-			}, 10, 10)
-		})
-		mustPanic(t, fmt.Sprint("Step at ", fps), func() {
-			run(func(c *ui.Context, k pixel.Kit) {
-				ui.Box(c).Size(4, 4).Draw(func(p *ui.Painter, r ui.Rect) { k.Canvas(p, r).Step(fps) })
-			})
-		})
+	for name, clock := range clocks {
+		for _, reduce := range []bool{false, true} {
+			run := func(fps int) {
+				uitest.Open(t, 10, 10, uitest.Options{Reduce: reduce}, func() {
+					k, draw := pixel.K(), clock(fps)
+					ui.Box().Style(s.Size(4, 4)).Draw(func(p *ui.Painter, r ui.Rect) {
+						if draw != nil {
+							draw(k.Canvas(p, r))
+						}
+					})
+				})
+			}
+			for _, fps := range []int{0, 1, 2, 3, 16, 30} {
+				t.Run(fmt.Sprintf("%s at %d, reduce %v", name, fps, reduce), func(t *testing.T) {
+					ran++
+					panics(t, fmt.Sprintf("pixel: %s invalid fps %d (4 to 15)", name, fps), func() { run(fps) })
+				})
+			}
+			run(4)
+			run(15)
+		}
 	}
-	for _, fps := range []int{4, 15} {
-		run(func(c *ui.Context, k pixel.Kit) {
-			k.Tick(c, fps)
-			k.Since(c, at, fps, 9)
-			k.Toward(c, ui.Box(c), true, fps, 2)
-		})
-	}
-}
-
-func TestSinceHoldsAtZeroWhenTheClockStepsBack(t *testing.T) {
-	at := time.Unix(1_700_000_000, 0)
-	got := -1
-	ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Now: func() time.Time { return at }})
-		got = pixel.K(c).Since(c, at.Add(time.Hour), 8, 5)
-	}, 10, 10)
-	if got != 0 {
-		t.Fatalf("a start an hour ahead counted %d steps", got)
-	}
-	// Thirty years ahead must not overflow into a full count.
-	ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Now: func() time.Time { return at }})
-		got = pixel.K(c).Since(c, at.AddDate(30, 0, 0), 15, 5)
-	}, 10, 10)
-	if got != 0 {
-		t.Fatalf("a start thirty years ahead counted %d steps", got)
-	}
-	ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Now: func() time.Time { return at }})
-		got = pixel.K(c).Since(c, at.AddDate(-30, 0, 0), 15, 5)
-	}, 10, 10)
-	if got != 5 {
-		t.Fatalf("a start thirty years back counted %d of 5 steps", got)
-	}
-}
-
-func TestElapsedRebasesWhenTheClockStepsBack(t *testing.T) {
-	at := time.Unix(1_700_000_000, 0)
-	start, got := at.Add(time.Hour), time.Duration(-1)
-	ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Now: func() time.Time { return at }})
-		got = pixel.K(c).Elapsed(&start)
-	}, 10, 10)
-	if got != 0 || !start.Equal(at) {
-		t.Fatalf("elapsed %v, start moved to %v", got, start)
+	if ran == 0 {
+		t.Errorf("%s: the check matched nothing", t.Name())
 	}
 }

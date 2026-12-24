@@ -163,11 +163,11 @@ var messages = map[Locale]map[string]string{
 	},
 }
 
-// Msg is built-in copy in the frame's locale.
+// Msg is built-in copy in the view's locale.
 func (k Kit) Msg(key string) string {
-	s, ok := messages[k.locale][key]
+	s, ok := messages[k.e.locale][key]
 	if !ok {
-		panic(fmt.Sprintf("pixel: no message %q for locale %d", key, k.locale))
+		panic(fmt.Sprintf("pixel: no message %q for locale %d", key, k.e.locale))
 	}
 	return s
 }

@@ -5,12 +5,12 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-func luminance(c ui.Color) float64 {
+func luminance(c style.Color) float64 {
 	lin := func(v uint8) float64 {
 		s := float64(v) / 255
 		if s <= 0.04045 {
@@ -21,7 +21,7 @@ func luminance(c ui.Color) float64 {
 	return 0.2126*lin(c.R) + 0.7152*lin(c.G) + 0.0722*lin(c.B)
 }
 
-func contrast(a, b ui.Color) float64 {
+func contrast(a, b style.Color) float64 {
 	la, lb := luminance(a), luminance(b)
 	return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
 }
@@ -52,7 +52,7 @@ func TestPaletteColorsDistinctAndOpaque(t *testing.T) {
 		t.Fatalf("got %d palettes, want 8", len(pixel.Palettes))
 	}
 	for _, p := range pixel.Palettes {
-		seen := map[ui.Color]pixel.Slot{}
+		seen := map[style.Color]pixel.Slot{}
 		for s, c := range p.Colors {
 			if c.A != 255 {
 				t.Errorf("%s slot %d alpha %d", p.Name, s, c.A)
@@ -91,6 +91,7 @@ func TestFind(t *testing.T) {
 	if len(seen) != 8 {
 		t.Fatalf("Find reached %d palettes, want 8", len(seen))
 	}
+	panics(t, "pixel: no palette for season", func() { pixel.Find(pixel.Winter+1, false) })
 }
 
 func TestCycle(t *testing.T) {
@@ -114,4 +115,5 @@ func TestCycle(t *testing.T) {
 	if !slices.Equal(band, []pixel.Slot{pixel.Info, pixel.Accent, pixel.Lit}) {
 		t.Fatalf("Cycle changed its input: %v", band)
 	}
+	panics(t, "pixel: Cycle needs a band", func() { pixel.Cycle(nil, 1) })
 }

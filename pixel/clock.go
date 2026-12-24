@@ -2,38 +2,21 @@ package pixel
 
 import (
 	"fmt"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 )
 
-var due atomic.Int64
+// Now is the window's time as this frame paints.
+func (g Canvas) Now() time.Time { return g.p.Now() }
 
-// Due is the earliest repaint asked for since ResetDue.
-func Due() time.Time {
-	n := due.Load()
-	if n == 0 {
-		return time.Time{}
-	}
-	return time.Unix(0, n)
-}
-
-func ResetDue() { due.Store(0) }
-
-func ask(at int64) {
-	for {
-		cur := due.Load()
-		if cur != 0 && cur <= at || due.CompareAndSwap(cur, at) {
-			return
-		}
-	}
-}
+// Reduce reports whether motion rests.
+func (g Canvas) Reduce() bool { return g.k.e.reduce.Peek() }
 
 // Step is the frame at fps, frozen under Reduce Motion.
 func (g Canvas) Step(fps int) int {
-	checkFPS(fps)
-	if g.k.reduce {
+	checkFPS("Step", fps)
+	if g.Reduce() {
 		return 0
 	}
 	return g.Busy(fps)
@@ -41,147 +24,191 @@ func (g Canvas) Step(fps int) int {
 
 // Busy is the frame at fps, ignoring Reduce Motion.
 func (g Canvas) Busy(fps int) int {
-	n, d := frameAt(g.now(), fps)
-	g.p.After(d)
-	ask(g.p.Now().Add(d).UnixNano())
+	checkFPS("Busy", fps)
+	n, d := frameAt(g.Now(), fps)
+	g.p.RepaintAfter(d)
 	return n
 }
 
-// Tick is the frame at fps, rebuilding the view.
-func (k Kit) Tick(c *ui.Context, fps int) int {
-	n, d := frameAt(k.now, fps)
-	c.After(d)
-	ask(c.Now().Add(d).UnixNano())
-	return n
+// Tick is Busy's frame as a signal, outside Draw.
+func Tick(fps int) ui.Reader[int] {
+	checkFPS("Tick", fps)
+	now := At(func(now time.Time) time.Time {
+		_, d := frameAt(now, fps)
+		return now.Add(d)
+	})
+	return ui.NewMemo(func() int {
+		n, _ := frameAt(now.Get(), fps)
+		return n
+	})
 }
 
-// At builds the view again at t.
-func (k Kit) At(c *ui.Context, t time.Time) {
-	d := max(0, t.Sub(k.now))
-	c.After(d)
-	ask(c.Now().Add(d).UnixNano())
-}
-
-// Elapsed: time since *t; clock steps back, *t becomes now.
-func (k Kit) Elapsed(t *time.Time) time.Duration {
-	if k.now.Before(*t) {
-		*t = k.now
+// At is the time, moving at each moment next names.
+func At(next func(now time.Time) time.Time) ui.Reader[time.Time] {
+	if next == nil {
+		panic("pixel: At requires non-nil next")
 	}
-	return k.now.Sub(*t)
+	c := ui.Current()
+	now, turn := ui.NewSignal(c.Now()), ui.NewSignal(0)
+	stop := func() {}
+	ui.OnCleanup(func() { stop() })
+	type moment struct{ asked, at time.Time }
+	ui.WatchFunc(func() moment {
+		turn.Get()
+		asked := c.Now()
+		return moment{asked, next(asked)}
+	}, func(m, _ moment) {
+		stop()
+		now.Set(c.Now())
+		// The moment may have passed since next was asked.
+		if m.at.After(m.asked) {
+			stop = c.After(max(0, m.at.Sub(now.Peek())), func() { turn.Set(turn.Peek() + 1) })
+		}
+	}, nil)
+	return now
 }
 
-// Since counts steps from t at fps, up to done.
-func (k Kit) Since(c *ui.Context, t time.Time, fps, done int) int {
-	checkFPS(fps)
-	if t.IsZero() {
-		return done
-	}
-	// A clock stepping back holds at zero; division cannot overflow.
-	n := 0
-	if d := k.now.Sub(t); d > 0 {
-		n = int(min(d/(time.Second/time.Duration(fps)), time.Duration(done)))
-	}
-	if n < done {
-		k.Tick(c, fps)
-	}
-	return min(n, done)
+// Slide steps 0–n toward on, turning from where it is.
+type Slide struct {
+	on     bool
+	at     time.Time
+	from   int
+	fps, n int
 }
 
-type towardKey struct{}
-
-// heading is a Toward's target, last turn and step then.
-type heading struct {
-	on   bool
-	at   time.Time
-	from int
-}
-
-// Toward steps 0–n toward on, turning from where it is.
-func (k Kit) Toward(c *ui.Context, e ui.Element, on bool, fps, n int) int {
-	checkFPS(fps)
+// Toward makes el's slide; Canvas.Slide steps it.
+func Toward(el ui.Element, on func() bool, fps, n int) *Slide {
+	switch {
+	case !el.Valid():
+		panic("pixel: Toward requires live el element")
+	case on == nil:
+		panic("pixel: Toward requires non-nil on")
+	}
+	checkFPS("Toward", fps)
 	if n < 1 {
 		panic(fmt.Sprintf("pixel: Toward needs steps, got %d", n))
 	}
-	end := func(on bool) int {
-		if on {
-			return n
+	c, reduce := ui.Current(), current().reduce
+	m, first := &Slide{fps: fps, n: n}, true
+	ui.Watch(on, func(on, _ bool) {
+		m.turn(on, c.Now())
+		// First shown, it already sits where on puts it.
+		if first || reduce.Peek() {
+			m.from = m.end()
 		}
-		return 0
+		first = false
+		el.Repaint()
+	})
+	return m
+}
+
+func (m *Slide) turn(on bool, now time.Time) { m.from, m.on, m.at = m.step(now), on, now }
+
+func (m *Slide) end() int {
+	if m.on {
+		return m.n
 	}
-	// First shown, it already sits where on puts it.
-	s := ui.Local(e, towardKey{}, func() heading { return heading{on: on, from: end(on)} })
+	return 0
+}
+
+func (m *Slide) step(now time.Time) int {
+	if m.on {
+		return m.from + stepsSince(m.at, now, m.fps, m.n-m.from)
+	}
+	return m.from - stepsSince(m.at, now, m.fps, m.from)
+}
+
+// Slide is m's step now, repainting until its end.
+func (g Canvas) Slide(m *Slide) int {
 	// Reduce Motion settles at the end, so nothing resumes later.
-	if k.reduce {
-		*s = heading{on: on, from: end(on)}
-		return s.from
+	if g.Reduce() {
+		m.from = m.end()
 	}
-	shown := func() int {
-		if s.on {
-			return s.from + k.Since(c, s.at, fps, n-s.from)
+	n := m.step(g.Now())
+	if n != m.end() {
+		g.p.RepaintAfter(waitSince(m.at, g.Now(), m.fps))
+	}
+	return n
+}
+
+// Shot plays once as its cue changes, never on mount.
+type Shot struct {
+	// at is zero before any cue and once spent.
+	at        time.Time
+	fps, done int
+}
+
+// Cued makes el's one-shot; Canvas.Shot steps it.
+func Cued(el ui.Element, cue func() int, fps, done int) *Shot {
+	switch {
+	case !el.Valid():
+		panic("pixel: Cued requires live el element")
+	case cue == nil:
+		panic("pixel: Cued requires non-nil cue")
+	}
+	checkFPS("Cued", fps)
+	if done < 0 {
+		panic(fmt.Sprintf("pixel: Cued invalid done %d (>=0)", done))
+	}
+	c, reduce := ui.Current(), current().reduce
+	m, first := &Shot{fps: fps, done: done}, true
+	ui.Watch(cue, func(_, _ int) {
+		if !first {
+			m.at = c.Now()
+			if reduce.Peek() {
+				m.at = time.Time{}
+			}
+			el.Repaint()
 		}
-		return s.from - k.Since(c, s.at, fps, s.from)
-	}
-	if on != s.on {
-		s.from, s.on, s.at = shown(), on, k.now
-	}
-	return shown()
+		first = false
+	})
+	return m
 }
 
-type shotKey struct{}
-
-// shot is a one-shot's cue, start, and spent mark.
-type shot struct {
-	cue   int
-	at    time.Time
-	spent bool
+func (m *Shot) step(now time.Time) int {
+	if m.at.IsZero() {
+		return m.done
+	}
+	return stepsSince(m.at, now, m.fps, m.done)
 }
 
-// Shot steps a cued one-shot; Reduce Motion spends it whole.
-func (k Kit) Shot(c *ui.Context, e ui.Element, cue, fps, done int) int {
-	checkFPS(fps)
-	// Before any change the zero start reads as done.
-	s := ui.Local(e, shotKey{}, func() shot { return shot{cue: cue} })
-	if cue != s.cue {
-		s.cue, s.at, s.spent = cue, k.now, false
+// Shot is m's step now; Reduce Motion spends it whole.
+func (g Canvas) Shot(m *Shot) int {
+	if g.Reduce() {
+		m.at = time.Time{}
 	}
-	if k.reduce {
-		s.spent = true
+	n := m.step(g.Now())
+	if n < m.done {
+		g.p.RepaintAfter(waitSince(m.at, g.Now(), m.fps))
 	}
-	if s.spent {
-		return done
-	}
-	return k.Since(c, s.at, fps, done)
+	return n
 }
 
-type cueKey struct{}
-
-// cued is a cue's last value and when it changed.
-type cued struct {
-	n  int
-	at time.Time
+// stepsSince counts steps from t, up to done.
+func stepsSince(t, now time.Time, fps, done int) int {
+	// A clock stepping back holds at zero; division cannot overflow.
+	return int(min(max(0, now.Sub(t))/period(fps), time.Duration(done)))
 }
 
-// Cue is when n last changed on e, zero before.
-func (k Kit) Cue(e ui.Element, n int) time.Time {
-	s := ui.Local(e, cueKey{}, func() cued { return cued{n: n} })
-	if s.n != n {
-		s.n, s.at = n, k.now
-	}
-	return s.at
+// waitSince is how long until the next step from t.
+func waitSince(t, now time.Time, fps int) time.Duration {
+	p := period(fps)
+	return p - max(0, now.Sub(t))%p
 }
 
 // frameAt is the frame at t and the next wait.
 func frameAt(t time.Time, fps int) (int, time.Duration) {
-	checkFPS(fps)
-	period := int64(time.Second) / int64(fps)
+	p := int64(period(fps))
 	ns := t.UnixNano()
-	n := ns / period
-	return int(n), time.Duration((n+1)*period - ns)
+	n := ns / p
+	return int(n), time.Duration((n+1)*p - ns)
 }
 
+func period(fps int) time.Duration { return time.Second / time.Duration(fps) }
+
 // checkFPS holds every clock to S5's 4–15 fps.
-func checkFPS(fps int) {
+func checkFPS(name string, fps int) {
 	if fps < 4 || fps > 15 {
-		panic(fmt.Sprintf("pixel: fps %d outside 4–15", fps))
+		panic(fmt.Sprintf("pixel: %s invalid fps %d (4 to 15)", name, fps))
 	}
 }
