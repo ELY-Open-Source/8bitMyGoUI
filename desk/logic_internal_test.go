@@ -4,8 +4,6 @@ import (
 	"slices"
 	"testing"
 	"time"
-
-	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 func TestCalcPrintsAndPresses(t *testing.T) {
@@ -85,7 +83,7 @@ func TestSwapsSortTheDisk(t *testing.T) {
 
 func TestFieldTimeNeverGoesBelowZero(t *testing.T) {
 	f := field{laid: true, over: true, start: time.Unix(100, 0), end: time.Unix(95, 0)}
-	if s := f.seconds(nil, pixel.Kit{}); s != 0 {
+	if s := f.seconds(time.Unix(0, 0)); s != 0 {
 		t.Fatalf("an end before the start shows %d", s)
 	}
 }

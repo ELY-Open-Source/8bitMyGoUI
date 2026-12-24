@@ -56,6 +56,10 @@ func TestMemoryCardChoosesAndDeletes(t *testing.T) {
 		}
 		view(t, 400, 400, newWorld(), func() { files.MemoryCard("C", full, b, files.MemoryCardOptions{}) })
 	})
+	mustPanic(t, "twin save IDs", func() {
+		twins := []files.Save{{ID: "q", Title: "A", Icon: icon.Star}, {ID: "q", Title: "B", Icon: icon.Star}}
+		view(t, 400, 400, newWorld(), func() { files.MemoryCard("C", twins, ui.NewSignal(0), files.MemoryCardOptions{}) })
+	})
 }
 
 func TestDiskUsageSharesTheBar(t *testing.T) {
@@ -141,6 +145,13 @@ func TestFilePreviewShowsPictureTextOrNothing(t *testing.T) {
 	if !tt.HasText("LINE ONE") || find(t, tt, "PREVIEW").H != 2*60 {
 		t.Fatalf("the text pane %v: %q", find(t, tt, "PREVIEW"), tt.Texts())
 	}
+	// New text keeps the pane, so the focus stays.
+	tt.Key(0, ui.KeyTab)
+	uitest.Set(tt, pv, files.Preview{Text: "LINE TWO"})
+	if !tt.HasText("LINE TWO") || !tt.Focused("PREVIEW") {
+		t.Fatalf("after new text: focused %v, texts %q", tt.Focused("PREVIEW"), tt.Texts())
+	}
+	uitest.Set(tt, pv, files.Preview{Picture: img})
 	uitest.Set(tt, pv, files.Preview{})
 	if !tt.HasText("NO PREVIEW") {
 		t.Fatalf("texts %q", tt.Texts())

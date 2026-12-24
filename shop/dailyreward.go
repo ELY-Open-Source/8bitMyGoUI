@@ -3,23 +3,16 @@ package shop
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
-
-type DailyRewardOptions struct {
-	Disabled bool
-}
-
-type DailyRewardResult struct {
-	Element ui.Element
-	Claimed bool
-}
 
 // An open chest, its lid up and its gold showing.
 var openChest = pixel.MustSprite(`
@@ -39,31 +32,48 @@ var openChest = pixel.MustSprite(`
 const dayW, dayH = 44, 2*pixel.LineHeight + 28
 
 // DailyReward lines up seven chests; today's can be claimed.
-func DailyReward(c *ui.Context, text string, today int, claimed []bool, o DailyRewardOptions) DailyRewardResult {
-	k := pixel.K(c)
-	if today < 1 || today > 7 || len(claimed) != 7 {
-		panic(fmt.Sprintf("shop: DailyReward day %d of %d marks", today, len(claimed)))
+func DailyReward(text string, today int, claimed *ui.Signal[[]bool]) ui.Element {
+	need("DailyReward", text, claimed != nil, "claimed")
+	k := pixel.K()
+	if today < 1 || today > 7 {
+		panic(fmt.Sprintf("shop: DailyReward day %d of %d marks", today, len(claimed.Peek())))
 	}
-	said := make([]string, 7)
-	for i, got := range claimed {
-		state := k.Msg("locked")
-		switch {
-		case i >= today && got:
-			panic(fmt.Sprintf("shop: DailyReward day %d is claimed before it came", i+1))
-		case got:
-			state = k.Msg("claimed")
-		case i < today-1:
-			state = k.Msg("missed")
-		case i == today-1:
-			state = k.Msg("today")
+	marks := ui.NewMemo(func() (marks [7]bool) {
+		got := claimed.Get()
+		if len(got) != 7 {
+			panic(fmt.Sprintf("shop: DailyReward day %d of %d marks", today, len(got)))
 		}
-		said[i] = fmt.Sprintf(k.Msg("day_n"), i+1) + " " + state
+		for i := today; i < 7; i++ {
+			if got[i] {
+				panic(fmt.Sprintf("shop: DailyReward day %d is claimed before it came", i+1))
+			}
+		}
+		copy(marks[:], got)
+		return marks
+	})
+	said := func() string {
+		out := make([]string, 7)
+		for i, got := range marks.Get() {
+			state := k.Msg("locked")
+			switch {
+			case got:
+				state = k.Msg("claimed")
+			case i < today-1:
+				state = k.Msg("missed")
+			case i == today-1:
+				state = k.Msg("today")
+			}
+			out[i] = fmt.Sprintf(k.Msg("day_n"), i+1) + " " + state
+		}
+		return strings.Join(out, ", ")
 	}
-	marks := append([]bool(nil), claimed...)
-	var res DailyRewardResult
-	res.Element = ui.Column(c).Gap(k.D(6)).AlignItems(ui.Center).Role(ui.RoleGroup).Label(text).Description(strings.Join(said, ", ")).Children(func() {
-		ui.Box(c).Size(k.D(7*dayW+6*4), k.D(dayH)).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+	done := func() bool { return marks.Get()[today-1] }
+	root := ui.Column().Role(ui.RoleGroup).Label(text).Description(said)
+	root.Style(style.Gap(k.D(6)), style.Align(style.Center))
+	return root.Children(func() {
+		week := ui.Box().Style(style.Width(k.D(7*dayW+6*4)), style.Height(k.D(dayH)))
+		pixel.Paint(k, week, func(g pixel.Canvas) {
+			marks := marks.Peek()
 			for i := range 7 {
 				x, day := i*(dayW+4), fmt.Sprintf(k.Msg("day_n"), i+1)
 				g.Frame(x, 0, dayW, dayH, pixel.Raised, pixel.Face)
@@ -90,15 +100,20 @@ func DailyReward(c *ui.Context, text string, today int, claimed []bool, o DailyR
 					}
 				}
 			}
-		})
-		done := claimed[today-1]
-		if input.Button(c, k.Msg("claim"), input.ButtonOptions{Variant: input.Primary, Disabled: o.Disabled || done}).Clicked {
-			claimed[today-1], res.Claimed = true, true
+		}, func() { marks.Get() })
+		claim := input.Button(k.Msg("claim"), func() {
+			if marks.Peek()[today-1] {
+				return
+			}
+			next := slices.Clone(claimed.Peek())
+			next[today-1] = true
+			claimed.Set(next)
 			slog.Debug("8bit: daily reward", "label", text, "day", today)
-		}
-		if done {
-			pixel.Text(c, k.Msg("see_you"), pixel.TextOptions{Slot: pixel.Faint})
-		}
+			root.SetChanged()
+		}, input.ButtonOptions{Variant: pixel.Fixed(input.Primary)}).Disabled(done)
+		pixel.Park(claim, done)
+		pixel.Show(done, func() {
+			pixel.Text(k.Msg("see_you"), pixel.TextOptions{Slot: pixel.Faint})
+		})
 	})
-	return res
 }

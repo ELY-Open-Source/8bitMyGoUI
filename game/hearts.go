@@ -17,17 +17,27 @@ type HeartsOptions struct {
 }
 
 // Hearts shows hp of full hearts, in quarters.
-func Hearts(c *ui.Context, text string, hp, full float64, o HeartsOptions) ui.Element {
-	k := pixel.K(c)
-	if full < 1 || full != math.Trunc(full) || !(hp >= 0 && hp <= full) || hp*4 != math.Trunc(hp*4) {
-		panic(fmt.Sprintf("game: Hearts %v of %v; hearts are whole, health in quarters", hp, full))
-	}
+func Hearts(text string, hp, full func() float64, o HeartsOptions) ui.Element {
+	k := pixel.K()
+	need("Hearts", text, "non-nil hp", hp)
+	need("Hearts", text, "non-nil full", full)
 	per := pixel.Or("Hearts PerRow", o.PerRow, 10)
-	n := int(full)
-	cols, rows := min(n, per), (n+per-1)/per
-	shown := strconv.FormatFloat(hp, 'f', -1, 64) + "/" + strconv.Itoa(n)
-	return ui.Box(c).Role(ui.RoleMeter).Label(text).Description(shown).Size(k.D(cols*11+1), k.D(rows*10+2)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	read := ui.NewMemo(func() [2]float64 {
+		hp, full := hp(), full()
+		if full < 1 || full != math.Trunc(full) || !(hp >= 0 && hp <= full) || hp*4 != math.Trunc(hp*4) {
+			panic(fmt.Sprintf("game: Hearts %v of %v; hearts are whole, health in quarters", hp, full))
+		}
+		return [2]float64{hp, full}
+	})
+	read.Peek()
+	el := ui.Box().Role(ui.RoleMeter).Label(text).Description(func() string {
+		now := read.Get()
+		return strconv.FormatFloat(now[0], 'f', -1, 64) + "/" + strconv.Itoa(int(now[1]))
+	})
+	sized(k, el, func() int { return min(int(read.Get()[1]), per)*11 + 1 },
+		func() int { return (int(read.Get()[1])+per-1)/per*10 + 2 })
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		hp, n := read.Peek()[0], int(read.Peek()[1])
 		for i := range n {
 			x, y := i%per*11, i/per*10
 			// Quarters fill from the bottom left, clockwise.
@@ -39,5 +49,6 @@ func Hearts(c *ui.Context, text string, hp, full float64, o HeartsOptions) ui.El
 			}
 			g.Sprite(x, y, icon.HeartEmpty, 0, pixel.Edge, 1)
 		}
-	})
+	}, func() { read.Get() })
+	return el
 }

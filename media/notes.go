@@ -4,8 +4,6 @@ import (
 	"fmt"
 
 	"github.com/egoist/mygo/ui"
-
-	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 // keyboard plays C4–C5: A–K white, WETYU black.
@@ -24,13 +22,12 @@ func note(semi int) string {
 	return fmt.Sprintf("%s%d", names[semi%12], 4+semi/12)
 }
 
-// played are the semitones whose letters e heard this frame.
-func played(e ui.Element) []int {
-	var out []int
+// played is the semitone whose letter was typed alone.
+func played(ev ui.KeyEvent) (int, bool) {
 	for semi, kb := range keyboard {
-		if pixel.Shortcut(e, 0, kb.key) {
-			out = append(out, semi)
+		if ev.Mods == 0 && ev.Key == kb.key {
+			return semi, true
 		}
 	}
-	return out
+	return 0, false
 }

@@ -1,6 +1,7 @@
 package overlay
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -11,31 +12,35 @@ type HoverCardOptions struct {
 	Width int
 }
 
-type hoverKey struct{}
-
 // HoverCard shows card below trigger while either is hovered.
-func HoverCard(c *ui.Context, text string, o HoverCardOptions, trigger func(), card func()) ui.Element {
-	k := pixel.K(c)
+func HoverCard(text string, o HoverCardOptions, trigger func(), card func()) ui.Element {
+	who := named("HoverCard", text)
+	need(who, "trigger", trigger)
+	need(who, "card", card)
+	k := pixel.K()
 	w := pixel.Or("HoverCard Width", o.Width, 160)
-	wrap := ui.Box(c)
-	last := ui.Local(wrap, hoverKey{}, func() ui.Rect { return ui.Rect{} })
-	b := wrap.Bounds()
-	px, py, _ := wrap.PointerPosition()
-	show := hint(c, wrap, 0) || last.Contains(b.X+px, b.Y+py)
+	c, onCard := ui.Current(), ui.NewSignal(false)
+	wrap := ui.Box()
 	wrap.Children(trigger)
-	*last = ui.Rect{}
-	if !show {
-		return wrap
+	held := hint(wrap, 0)
+	// A leave waits: the pointer may enter the other part.
+	enter := func(in bool) {
+		if in {
+			onCard.Set(true)
+		} else {
+			c.Post(func() { onCard.Set(false) })
+		}
 	}
-	ww, _ := c.Size()
-	ui.Overlay(c, func() {
-		e := ui.Column(c).Absolute().Left(max(0, min(b.X, ww-k.D(w)))).Top(b.Y + b.H).Width(k.D(w)).
-			Padding(k.D(6)).Role(ui.RoleGroup).Label(text)
-		*last = e.Bounds()
-		e.Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
-			g.Frame(0, 0, g.W, g.H, pixel.Window, pixel.Face)
-		}).Children(card)
+	pixel.Show(func() bool { return held.Get() || onCard.Get() }, func() {
+		in := pixel.Keep()
+		ui.AttachTo(wrap, ui.Placement{Side: ui.SideBottom, EdgeMargin: -1}, func(panel ui.Element) {
+			in(func() {
+				ui.OnCleanup(func() { onCard.Set(false) })
+				e := ui.Column().OnHover(enter).Role(ui.RoleGroup).Label(text).Style(s.Width(k.D(w)), s.Padding(k.D(6)))
+				frame(e)
+				e.Children(card)
+			})
+		})
 	})
 	return wrap
 }

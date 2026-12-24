@@ -11,16 +11,15 @@ import (
 
 func TestStartMenuGetsFocusBackAfterAVeil(t *testing.T) {
 	wd := newWorld()
-	programs := []desk.Program{{Name: "Paint", Icon: icon.File}, {Name: "Notes", Icon: icon.File}}
-	tt := view(400, 300, wd, func(c *ui.Context) { desk.StartMenu(c, "Start", programs, desk.StartMenuOptions{}) })
+	programs := []desk.Program{{ID: "Paint", Name: "Paint", Icon: icon.File}, {ID: "Notes", Name: "Notes", Icon: icon.File}}
+	tt := view(t, 400, 300, wd, func() { desk.StartMenu("Start", programs, func(string) {}) })
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyUp)
 	if !tt.HasText("Notes") {
 		t.Fatalf("the menu did not open: %q", tt.Texts())
 	}
-	wd.inert = true
-	tt.Frame()
-	wd.inert = false
+	set(tt, wd.inert, true)
+	set(tt, wd.inert, false)
 	tt.Frame()
 	tt.Key(0, ui.KeyUp)
 	if !tt.HasText("Notes") {

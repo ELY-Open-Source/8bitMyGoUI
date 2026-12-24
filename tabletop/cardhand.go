@@ -3,118 +3,169 @@ package tabletop
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 type CardHandOptions struct {
-	Disabled bool
+	// OnPlay hears the played card's place in the hand.
+	OnPlay func(i int)
 }
 
-type CardHandResult struct {
-	Element ui.Element
-	// Played is the card played this frame, else -1.
-	Played int
-}
-
-type handKey struct{}
-
-// hand is the cursor, and each card's last drawn rise.
-type hand struct {
-	cur  int
-	rise []int
+// pointer is where the pointer is over a hand.
+type pointer struct {
+	x, y float32
+	over bool
 }
 
 // fan is how far apart a hand's cards sit.
 const fan = 18
 
 // CardHand fans cards; the pointed or chosen lifts; clicks play.
-func CardHand(c *ui.Context, text string, cards []Card, o CardHandOptions) CardHandResult {
-	k := pixel.K(c)
-	seen := map[Card]bool{}
-	for _, cd := range cards {
-		cd.check("CardHand")
-		if seen[cd] {
-			panic(fmt.Sprintf("tabletop: CardHand holds %+v twice", cd))
+func CardHand[V ui.ListValue[Card]](text string, cards V, o CardHandOptions) ui.Element {
+	need("CardHand", text, "cards", cards)
+	k, read := pixel.K(), items[Card](cards)
+	// hand is the cards, checked at each change.
+	hand := ui.NewMemoFunc(func() []Card {
+		list := read()
+		seen := map[Card]bool{}
+		for _, cd := range list {
+			cd.check("CardHand")
+			if seen[cd] {
+				panic(fmt.Sprintf("tabletop: CardHand holds %+v twice", cd))
+			}
+			seen[cd] = true
 		}
-		seen[cd] = true
-	}
-	col := ui.Column(c)
-	h := ui.Local(col, handKey{}, func() hand { return hand{} })
-	cur := &h.cur
-	res := CardHandResult{Played: -1}
-	n := len(cards)
-	w := max(cardW, fan*(n-1)+cardW)
-	res.Element = col.Children(func() {
-		shell, base, st := pixel.Shell(c, func() ui.Element {
-			return ui.Box(c).Focusable().Role(ui.RoleGroup).Label(text).Disabled(o.Disabled)
-		})
-		*cur = max(0, min(*cur, n-1))
+		return slices.Clone(list)
+	}, nil)
+	ui.Untrack(hand.Get)
+	ui.Effect(func() { hand.Get() })
+	cur, ptr := ui.NewSignal(0), ui.NewSignal(pointer{})
+	// A shrunk hand pulls the cursor in.
+	ui.Watch(func() int { return len(hand.Get()) }, func(n, _ int) {
+		if at := max(0, min(cur.Peek(), n-1)); at != cur.Peek() {
+			cur.Set(at)
+		}
+	})
+	// slides lift the cards; rise is as last drawn.
+	slides, rise := map[Card]*pixel.Slide{}, map[Card]int{}
+	col := ui.Column()
+	return col.Children(func() {
+		el := pixel.Shell(ui.Box().Focusable().Role(ui.RoleGroup).Label(text))
+		el.Style(
+			s.Width(func() float32 { return k.D(max(cardW, fan*(len(hand.Get())-1)+cardW)) }),
+			s.Height(k.D(cardH+8)),
+		)
 		// hit is the top card drawn at a point.
 		hit := func(x, y float32) int {
+			list := ui.Untrack(hand.Get)
 			dx, dy := int(x/k.Dot()), int(y/k.Dot())
-			for i := n - 1; i >= 0; i-- {
-				top := 8
-				if i < len(h.rise) {
-					top -= h.rise[i]
-				}
-				if dx >= i*fan && dx < i*fan+cardW && dy >= top && dy < top+cardH {
+			for i := len(list) - 1; i >= 0; i-- {
+				top := 8 - rise[list[i]]
+				if x >= 0 && dx >= i*fan && dx < i*fan+cardW && dy >= top && dy < top+cardH {
 					return i
 				}
 			}
 			return -1
 		}
-		lit := -1
-		if !base.IsDisabled() && n > 0 {
-			for _, m := range []struct {
-				key ui.Key
-				to  int
-			}{{ui.KeyLeft, *cur - 1}, {ui.KeyRight, *cur + 1}, {ui.KeyHome, 0}, {ui.KeyEnd, n - 1}} {
-				if pixel.Shortcut(base, 0, m.key) {
-					*cur = max(0, min(n-1, m.to))
-				}
-			}
-			// Enter and Space are taken, so clicks come from pointers.
-			if pixel.Shortcut(base, 0, ui.KeyEnter) || pixel.Shortcut(base, 0, ui.KeySpace) {
-				res.Played = *cur
-			}
-			x, y, over := base.PointerPosition()
-			if i := hit(x, y); base.Clicked() && i >= 0 {
-				*cur, res.Played = i, i
-			}
+		lit := ui.NewMemo(func() int {
+			n, p, at := len(hand.Get()), ptr.Get(), cur.Get()
+			focus := el.FocusVisible()
 			switch {
-			case over && st.Hover:
-				lit = hit(x, y)
-			case st.Focus:
-				lit = *cur
+			case n == 0:
+				return -1
+			case p.over:
+				return hit(p.x, p.y)
+			case focus:
+				return min(at, n-1)
+			}
+			return -1
+		})
+		play := func(i int) {
+			slog.Debug("8bit: card played", "label", text, "card", hand.Peek()[i].name(k))
+			if o.OnPlay != nil {
+				o.OnPlay(i)
 			}
 		}
-		said := make([]string, n)
-		for i, cd := range cards {
-			said[i] = cd.name(k)
-		}
-		if n > 0 {
-			base.Description(said[*cur] + "; " + strings.Join(said, ", "))
-		}
+		el.OnKey(func(ev ui.KeyEvent) bool {
+			n := len(hand.Peek())
+			if ev.Mods != 0 || n == 0 {
+				return false
+			}
+			to := cur.Peek()
+			switch ev.Key {
+			case ui.KeyLeft:
+				to--
+			case ui.KeyRight:
+				to++
+			case ui.KeyHome:
+				to = 0
+			case ui.KeyEnd:
+				to = n - 1
+			case ui.KeyEnter, ui.KeySpace:
+				play(min(to, n-1))
+				return true
+			default:
+				return false
+			}
+			cur.Set(max(0, min(n-1, to)))
+			return true
+		})
+		// The pointer's place picks the card, so no OnClick.
+		el.OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind != ui.PointerRelease || ev.Button != 0 {
+				return
+			}
+			if i := hit(ev.X, ev.Y); i >= 0 {
+				cur.Set(i)
+				play(i)
+			}
+		})
+		el.OnPointerMove(func(x, y float32) { ptr.Set(pointer{x, y, true}) })
+		el.OnHover(func(in bool) {
+			p := ptr.Peek()
+			p.over = in
+			ptr.Set(p)
+		})
+		el.Description(func() string {
+			list := hand.Get()
+			if len(list) == 0 {
+				return ""
+			}
+			said := make([]string, len(list))
+			for i, cd := range list {
+				said[i] = cd.name(k)
+			}
+			return said[max(0, min(cur.Get(), len(list)-1))] + "; " + strings.Join(said, ", ")
+		})
 		// Cards rise in three steps, keyed: cards come and go.
-		rise := make([]int, n)
-		for i, cd := range cards {
-			rise[i] = 2 * k.Toward(c, ui.Box(c).Key(cd).Size(0, 0), i == lit, 15, 3)
-		}
-		h.rise = rise
-		shell.Size(k.D(w), k.D(cardH+8)).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
-			for i, cd := range cards {
-				drawCard(g, i*fan, 8-rise[i], cd, false)
+		pixel.For(hand, func(cd Card) Card { return cd }, func(cd Card) {
+			slides[cd] = pixel.Toward(el, func() bool {
+				i, list := lit.Get(), hand.Get()
+				return i >= 0 && i < len(list) && list[i] == cd
+			}, 15, 3)
+			ui.OnCleanup(func() {
+				delete(slides, cd)
+				delete(rise, cd)
+			})
+		})
+		pixel.Paint(k, el, func(g pixel.Canvas) {
+			st := g.State(el)
+			// A hand that takes no input holds no card up.
+			off := st.Disabled || k.Inert().Peek()
+			for i, cd := range hand.Peek() {
+				rise[cd] = 2 * g.Slide(slides[cd])
+				if off {
+					rise[cd] = 0
+				}
+				drawCard(g, i*fan, 8-rise[cd], cd, false)
 			}
 			g.Finish(st)
-		})
+		}, func() { hand.Get() })
 	})
-	if res.Played >= 0 {
-		slog.Debug("8bit: card played", "label", text, "card", cards[res.Played].name(k))
-	}
-	return res
 }

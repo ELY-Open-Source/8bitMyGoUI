@@ -6,29 +6,17 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
-
-type CalculatorOptions struct {
-	Disabled bool
-}
-
-type CalculatorResult struct {
-	Element ui.Element
-	// Changed is a key pressed this frame.
-	Changed bool
-}
-
-type calcKey struct{}
 
 // calc is the entry, total, waiting sign and cursor.
 type calc struct {
 	entry, op string
 	acc       float64
 	over      bool
-	cur       int
 }
 
 var calcKeys = []string{"7", "8", "9", "÷", "4", "5", "6", "×", "1", "2", "3", "-", "C", "0", "=", "+"}
@@ -43,64 +31,78 @@ var signs = []struct {
 const keyW, keyH = 24, 20
 
 // Calculator works: digits, signs, = and C; ÷0 ends it.
-func Calculator(c *ui.Context, text string, o CalculatorOptions) CalculatorResult {
-	k := pixel.K(c)
-	col := ui.Column(c).Gap(k.D(4))
-	cl := ui.Local(col, calcKey{}, func() calc { return calc{} })
-	res := CalculatorResult{}
-	res.Element = col.Children(func() {
-		screen := ui.Box(c).Size(k.D(4*keyW), k.D(pixel.LineHeight+6)).Role(ui.RoleStatus)
-		shell, base, st, picked := pixel.Pad(c, text, 4, len(calcKeys), keyW, keyH, &cl.cur, o.Disabled)
-		// Digits and signs typed on the keyboard press their keys.
-		if picked < 0 && !base.IsDisabled() && !pixel.Typing(c) {
-			for i := range 10 {
-				if pixel.Shortcut(base, 0, ui.Key0+ui.Key(i)) {
-					picked = indexOf(strconv.Itoa(i))
-				}
-			}
-			for _, s := range signs {
-				if pixel.Shortcut(base, s.mods, s.key) {
-					picked = indexOf(s.sign)
-				}
-			}
-		}
-		if picked >= 0 {
-			cl.press(calcKeys[picked])
-			res.Changed = true
-			slog.Debug("8bit: calculator", "label", text, "key", calcKeys[picked])
-		}
-		shown, ink := cl.display(), pixel.Ink
+func Calculator(text string) ui.Element {
+	k := pixel.K()
+	col := ui.Column().Style(style.Gap(k.D(4)))
+	var cl calc
+	cur, ver := ui.NewSignal(0), ui.NewSignal(0)
+	press := func(i int) {
+		cl.press(calcKeys[i])
+		ver.Set(ver.Peek() + 1)
+		slog.Debug("8bit: calculator", "label", text, "key", calcKeys[i])
+		col.SetChanged()
+	}
+	shown := ui.NewMemo(func() string {
+		ver.Get()
 		if cl.over {
-			shown, ink = k.Msg("game_over"), pixel.Bad
+			return k.Msg("game_over")
 		}
-		screen.Label(shown).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+		return cl.display()
+	})
+	// Digits and signs typed on the keyboard press their keys.
+	col.OnKey(func(ev ui.KeyEvent) bool {
+		for i := range 10 {
+			if ev.Mods == 0 && ev.Key == ui.Key0+ui.Key(i) {
+				press(indexOf(strconv.Itoa(i)))
+				return true
+			}
+		}
+		for _, s := range signs {
+			if ev.Mods == s.mods && ev.Key == s.key {
+				press(indexOf(s.sign))
+				return true
+			}
+		}
+		return false
+	})
+	return col.Children(func() {
+		screen := ui.Box().Style(style.Width(k.D(4*keyW)), style.Height(k.D(pixel.LineHeight+6))).Role(ui.RoleStatus).Label(shown)
+		pixel.Paint(k, screen, func(g pixel.Canvas) {
 			g.Frame(0, 0, g.W, g.H, pixel.Sunken, pixel.Well)
-			s := pixel.Wrap(shown, g.W-8, 1)[0]
+			ink := pixel.Ink
+			if cl.over {
+				ink = pixel.Bad
+			}
+			s := pixel.Wrap(shown.Peek(), g.W-8, 1)[0]
 			g.Text(g.W-4-pixel.Measure(s), 3, s, ink, 1)
+		}, func() {
+			shown.Get()
+			ver.Get()
 		})
-		base.Description(calcKeys[cl.cur])
-		at, over := cl.cur, cl.over
-		shell.Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+		el := pixel.Pad(text, pixel.Fixed(pixel.Cells{Cols: 4, N: len(calcKeys), W: keyW, H: keyH}), cur, press)
+		el.Description(ui.NewMemo(func() string { return calcKeys[cur.Get()] }))
+		pixel.Paint(k, el, func(g pixel.Canvas) {
+			st := g.State(el)
 			for i, key := range calcKeys {
 				x, y := i%4*keyW, i/4*keyH
 				fill, ink := pixel.Face, pixel.Ink
 				// After GAME OVER, C glows: it is the CONTINUE.
-				if key == "C" && over {
+				if key == "C" && cl.over {
 					fill, ink = pixel.Accent, pixel.AccentInk
 				}
 				g.Frame(x+1, y+1, keyW-2, keyH-2, pixel.Raised, fill)
-				if i == at && st.Focus {
+				if i == cur.Peek() && st.Focus {
 					g.Cursor(x, y, keyW, keyH)
 					ink = pixel.Ink
 				}
 				g.Text(x+(keyW-pixel.Measure(key))/2, y+2, key, ink, 1)
 			}
 			g.Finish(st)
+		}, func() {
+			cur.Get()
+			ver.Get()
 		})
 	})
-	return res
 }
 
 // indexOf is a key's place on the pad.
@@ -117,7 +119,7 @@ func indexOf(key string) int {
 func (cl *calc) press(key string) {
 	switch key {
 	case "C":
-		*cl = calc{cur: cl.cur}
+		*cl = calc{}
 	case "=":
 		cl.fold()
 		cl.op = ""

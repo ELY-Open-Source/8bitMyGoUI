@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -38,13 +39,37 @@ func amount(name string, n int) string {
 	return strconv.Itoa(n)
 }
 
+// need panics when a component lacks a required part.
+func need(component, label string, ok bool, what string) {
+	if !ok {
+		panic(fmt.Sprintf("shop: %s %q requires non-nil %s", component, label, what))
+	}
+}
+
+// getter reads any list; a plain slice stays as given.
+func getter[T any, V ui.ListValue[T]](v V) func() []T {
+	switch x := any(v).(type) {
+	case []T:
+		return func() []T { return x }
+	case func() []T:
+		return x
+	case *ui.Signal[[]T]:
+		return x.Get
+	case *ui.Memo[[]T]:
+		return x.Get
+	}
+	return any(v).(*ui.Async[[]T]).Get
+}
+
 // money draws a currency icon and amount, named for readers.
-func money(c *ui.Context, k pixel.Kit, cur Currency, n int, slot pixel.Slot) ui.Element {
+func money(k pixel.Kit, cur Currency, n func() int, slot pixel.Slot) ui.Element {
 	sp, word := coin(k, cur)
-	s := amount("money", n)
-	return ui.Box(c).Size(k.D(14+pixel.Measure(s)), k.D(pixel.LineHeight)).Role(ui.RoleText).Label(s + " " + word).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	s := ui.NewMemo(func() string { return amount("money", n()) })
+	el := ui.Box().Role(ui.RoleText).Label(func() string { return s.Get() + " " + word })
+	el.Style(style.Width(func() float32 { return k.D(14 + pixel.Measure(s.Get())) }), style.Height(k.D(pixel.LineHeight)))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
 		g.Sprite(0, 2, sp, 0, pixel.Warn, 1)
-		g.Text(14, 0, s, slot, 1)
-	})
+		g.Text(14, 0, s.Peek(), slot, 1)
+	}, func() { s.Get() })
+	return el
 }

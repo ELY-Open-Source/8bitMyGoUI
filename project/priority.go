@@ -3,6 +3,7 @@ package project
 import (
 	"fmt"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -56,16 +57,18 @@ var bars = [3]*pixel.Sprite{pixel.MustSprite(`
 var levelInks = [...]pixel.Slot{pixel.Good, pixel.Warn, pixel.Bad, pixel.Bad}
 
 // Priority is a level's icon; critical is on fire.
-func Priority(c *ui.Context, l Level, o PriorityOptions) ui.Element {
-	k := pixel.K(c)
-	say := l.word(k)
+func Priority(l func() Level, o PriorityOptions) ui.Element {
+	need("Priority", "", "level", l)
+	k := pixel.K()
+	read := ui.NewMemo(l)
+	say := ui.NewMemo(func() string { return read.Get().word(k) })
 	s := pixel.Or("Priority Scale", o.Scale, 1)
 	if s > 4 {
 		panic(fmt.Sprintf("project: Priority Scale %d is past 4", s))
 	}
-	return ui.Box(c).Size(k.D(12*s), k.D(12*s)).Role(ui.RoleImage).Label(say).Draw(func(p *ui.Painter, r ui.Rect) {
-		mark(k.Canvas(p, r), 0, 0, l, s)
-	})
+	el := ui.Box().Style(style.Width(k.D(12*s)), style.Height(k.D(12*s))).Role(ui.RoleImage).Label(say)
+	pixel.Paint(k, el, func(g pixel.Canvas) { mark(g, 0, 0, read.Peek(), s) }, func() { say.Get() })
+	return el
 }
 
 // mark draws a level's icon at x, y.

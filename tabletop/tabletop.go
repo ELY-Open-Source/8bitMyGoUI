@@ -3,7 +3,10 @@ package tabletop
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
+
+	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -103,15 +106,42 @@ func pips(g pixel.Canvas, x, y, s, n int, ink pixel.Slot) {
 }
 
 // shades are Lit and Ink, lighter first: White looks white.
-func shades(k pixel.Kit) (light, dark pixel.Slot) {
+func shades(pal *pixel.Palette) (light, dark pixel.Slot) {
 	lum := func(s pixel.Slot) int {
-		c := k.C(s)
+		c := pal.Colors[s]
 		return 299*int(c.R) + 587*int(c.G) + 114*int(c.B)
 	}
 	if lum(pixel.Lit) >= lum(pixel.Ink) {
 		return pixel.Lit, pixel.Ink
 	}
 	return pixel.Ink, pixel.Lit
+}
+
+// need panics on a nil signal, func or value.
+func need(name, label, part string, v any) {
+	if v == nil || pixel.IsNil(v) {
+		panic(fmt.Sprintf("tabletop: %s %q requires non-nil %s", name, label, part))
+	}
+}
+
+// follow reads a value, checked now and at each change.
+func follow[T comparable](read func() T) *ui.Memo[T] {
+	m := ui.NewMemo(read)
+	ui.Untrack(m.Get)
+	ui.Effect(func() { m.Get() })
+	return m
+}
+
+// items reads any list value.
+func items[T any, V ui.ListValue[T]](v V) func() []T {
+	switch x := any(v).(type) {
+	case func() []T:
+		return x
+	case interface{ Get() []T }:
+		return x.Get
+	}
+	list := []T(slices.Clone(any(v).([]T)))
+	return func() []T { return list }
 }
 
 // players color tokens, one slot a player.

@@ -41,7 +41,7 @@ func FileExplorer(text string, root func() Dir, dir, file *ui.Signal[string], o 
 	}
 	tree := ui.NewMemoFunc(func() shape {
 		found := map[string]Dir{}
-		top, wide := node(root(), 0, found)
+		top, wide := node(text, root(), 0, found)
 		return shape{top, wide, found}
 	}, nil)
 	here := ui.NewMemoFunc(func() Dir {
@@ -84,15 +84,19 @@ func FileExplorer(text string, root func() Dir, dir, file *ui.Signal[string], o 
 }
 
 // node makes a folder's tree and the width it needs.
-func node(f Dir, depth int, found map[string]Dir) (data.TreeNode, int) {
+func node(text string, f Dir, depth int, found map[string]Dir) (data.TreeNode, int) {
 	if f.Name == "" {
 		panic("files: FileExplorer has a folder with no name")
+	}
+	if _, twin := found[f.ID]; twin {
+		who := fmt.Sprintf("files: FileExplorer %q", text)
+		panic(fmt.Sprintf("%s duplicate key %v (keys must be unique)", who, f.ID))
 	}
 	found[f.ID] = f
 	// data.Tree indents ten dots a level; the arrow takes twelve.
 	n, w := data.TreeNode{ID: f.ID, Label: f.Name}, depth*10+16+pixel.Measure(f.Name)
 	for _, sub := range f.Dirs {
-		child, cw := node(sub, depth+1, found)
+		child, cw := node(text, sub, depth+1, found)
 		n.Children, w = append(n.Children, child), max(w, cw)
 	}
 	return n, w

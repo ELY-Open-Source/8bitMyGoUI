@@ -1,7 +1,9 @@
 package game
 
 import (
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -18,61 +20,90 @@ type CreditsOptions struct {
 	// Width and Height are dots; zeros mean 160 by 96.
 	Width, Height int
 	// Cue rolls them again each time it changes.
-	Cue int
+	Cue func() int
+	// OnDone hears each roll end.
+	OnDone func()
 }
 
-type CreditsResult struct {
-	Element ui.Element
-	// Done is true in the frame the roll ends.
-	Done bool
+type creditLine struct {
+	s    string
+	slot pixel.Slot
 }
 
-type rolledKey struct{}
+// frame is one dot of the roll's time.
+const frame = time.Second / 15
 
 // Credits roll up until the last name rests mid-window.
-func Credits(c *ui.Context, text string, credits []Credit, o CreditsOptions) CreditsResult {
-	k := pixel.K(c)
+func Credits[V ui.ListValue[Credit]](text string, credits V, o CreditsOptions) ui.Element {
+	k, c := pixel.K(), ui.Current()
 	w, h := pixel.Or("Credits Width", o.Width, 160), pixel.Or("Credits Height", o.Height, 96)
-	type line struct {
-		s    string
-		slot pixel.Slot
-	}
-	var lines []line
-	var all []string
-	for i, cr := range credits {
-		if i > 0 {
-			lines = append(lines, line{})
+	all := followed(reader[Credit]("Credits", text, credits), func([]Credit) {})
+	lines := ui.NewMemoFunc(func() []creditLine {
+		var out []creditLine
+		for i, cr := range all.Get() {
+			if i > 0 {
+				out = append(out, creditLine{})
+			}
+			out = append(out, creditLine{cr.Heading, pixel.Warn})
+			for _, n := range cr.Names {
+				out = append(out, creditLine{n, pixel.Ink})
+			}
 		}
-		lines = append(lines, line{cr.Heading, pixel.Warn})
-		all = append(all, cr.Heading+":")
-		for _, n := range cr.Names {
-			lines, all = append(lines, line{n, pixel.Ink}), append(all, n)
-		}
-	}
-	full := len(lines) * pixel.LineHeight
-	e := ui.Box(c).Role(ui.RoleGroup).Label(text).Description(strings.Join(all, " "))
+		return out
+	}, slices.Equal[[]creditLine])
+	full := func() int { return len(lines.Get()) * pixel.LineHeight }
 	// A dot a frame, until the last line centers.
-	end, roll := h/2+full-pixel.LineHeight/2, start(k, e, o.Cue)
-	top, step := 0, end
-	if !k.Reduce() {
-		step = k.Since(c, roll.at, 15, end)
-		top = h - step
-	} else {
-		h = full
-	}
+	end := func() int { return h/2 + full() - pixel.LineHeight/2 }
+	el := ui.Box().Role(ui.RoleGroup).Label(text).Description(func() string {
+		var said []string
+		for _, cr := range all.Get() {
+			said = append(append(said, cr.Heading+":"), cr.Names...)
+		}
+		return strings.Join(said, " ")
+	})
+	at, run := ui.NewSignal(c.Now()), ui.NewSignal(0)
+	cue, first := pixel.Flag(o.Cue), true
+	ui.Watch(cue.Get, func(int, int) {
+		if !first {
+			at.Set(c.Now())
+			run.Set(run.Peek() + 1)
+			el.Repaint()
+		}
+		first = false
+	})
+	rolled := after(at, func() time.Duration { return time.Duration(end()) * frame })
 	// Done comes once a roll.
-	done := ui.Local(e, rolledKey{}, func() int { return -1 })
-	res := CreditsResult{Element: e, Done: step == end && *done != roll.run}
-	if res.Done {
-		*done = roll.run
-	}
-	e.Size(k.D(w), k.D(h)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		g.Clip(0, 0, w, h, func() {
-			for i, l := range lines {
+	done := -1
+	ui.Watch(func() [2]int {
+		if k.Reduce().Get() || rolled.Get() {
+			return [2]int{run.Get(), 1}
+		}
+		return [2]int{run.Get(), 0}
+	}, func(now, _ [2]int) {
+		if now[1] == 1 && done != now[0] {
+			done = now[0]
+			if o.OnDone != nil {
+				o.OnDone()
+			}
+		}
+	})
+	sized(k, el, func() int { return w }, func() int {
+		if k.Reduce().Get() {
+			return full()
+		}
+		return h
+	})
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		shown, top, high := lines.Peek(), 0, g.H
+		if !g.Reduce() {
+			n := len(shown) * pixel.LineHeight
+			top, high = h-since(g, at.Peek(), 15, h/2+n-pixel.LineHeight/2), h
+		}
+		g.Clip(0, 0, w, high, func() {
+			for i, l := range shown {
 				g.Text((w-pixel.Measure(l.s))/2, top+i*pixel.LineHeight, l.s, l.slot, 1)
 			}
 		})
-	})
-	return res
+	}, func() { lines.Get() })
+	return el
 }

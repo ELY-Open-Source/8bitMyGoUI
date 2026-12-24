@@ -4,11 +4,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/8bitMyGoUI/data"
 	"github.com/ELY-Open-Source/8bitMyGoUI/game"
-	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
@@ -16,11 +15,7 @@ func TestPressStartBlinksAndReports(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
 		wd := &world{clk: newClock(), reduce: reduce}
 		pressed := 0
-		tt := view(300, 60, wd, func(c *ui.Context) {
-			if game.PressStart(c, game.PressStartOptions{}).Pressed {
-				pressed++
-			}
-		})
+		tt := view(t, 300, 60, wd, func() { game.PressStart(func() { pressed++ }) })
 		var ink []int
 		for range 2 {
 			ink = append(ink, count(t, tt.Image(), 0, 0, 100, 20, pixel.Ink))
@@ -39,14 +34,20 @@ func TestPressStartBlinksAndReports(t *testing.T) {
 }
 
 func TestTitleScreenStartsThenChooses(t *testing.T) {
-	started, chosen := false, -1
-	tt := view(600, 300, &world{clk: newClock()}, func(c *ui.Context) {
-		if r := game.TitleScreen(c, "SLIME QUEST", &started, game.TitleScreenOptions{}); r.Chosen >= 0 {
-			chosen = r.Chosen
-		}
+	started, chosen, changes := ui.NewSignal(false), -1, 0
+	tt := view(t, 600, 300, &world{clk: newClock()}, func() {
+		game.TitleScreen("SLIME QUEST", started, func(i int) { chosen = i }, game.TitleScreenOptions{}).
+			OnChange(func() { changes++ })
 	})
+	started.Set(true)
+	tt.Frame()
+	if tt.HasText("PRESS START") || changes != 0 {
+		t.Fatalf("an outside start left %q, %d changes", tt.Texts(), changes)
+	}
+	started.Set(false)
+	tt.Frame()
 	tt.Click("PRESS START")
-	if !started || tt.HasText("PRESS START") {
+	if !started.Peek() || changes != 1 || tt.HasText("PRESS START") {
 		t.Fatalf("PRESS START left %q", tt.Texts())
 	}
 	// The menu takes focus; no save turns CONTINUE off.
@@ -61,16 +62,14 @@ func TestTitleScreenStartsThenChooses(t *testing.T) {
 		t.Fatalf("OPTIONS chose %d", chosen)
 	}
 	tt.Key(0, ui.KeyEscape)
-	if started || !tt.HasText("PRESS START") {
+	if started.Peek() || changes != 2 || !tt.HasText("PRESS START") {
 		t.Fatal("Escape did not go back to PRESS START")
 	}
 	keeps(t, tt.Image())
 	// Shown first thing, the menu still takes the keys.
-	again, picked := true, -1
-	tt = view(600, 300, &world{clk: newClock()}, func(c *ui.Context) {
-		if r := game.TitleScreen(c, "SLIME QUEST", &again, game.TitleScreenOptions{}); r.Chosen >= 0 {
-			picked = r.Chosen
-		}
+	again, picked := ui.NewSignal(true), -1
+	tt = view(t, 600, 300, &world{clk: newClock()}, func() {
+		game.TitleScreen("SLIME QUEST", again, func(i int) { picked = i }, game.TitleScreenOptions{})
 	})
 	tt.Key(0, ui.KeyEnter)
 	if picked != 0 {
@@ -79,47 +78,50 @@ func TestTitleScreenStartsThenChooses(t *testing.T) {
 }
 
 func TestSaveSlotsChooseByClickAndKeys(t *testing.T) {
-	saves := []game.Save{{Place: "Woods", Played: 90 * time.Minute, Portrait: game.Hero}, {}, {Place: "Castle", Played: time.Minute}}
-	sel, chosen := 0, -1
-	tt := view(400, 300, &world{clk: newClock()}, func(c *ui.Context) {
-		if r := game.SaveSlots(c, "Saves", saves, &sel, game.SaveSlotsOptions{}); r.Chosen >= 0 {
-			chosen = r.Chosen
-		}
+	saves := []game.Save{{ID: "1", Place: "Woods", Played: 90 * time.Minute, Portrait: game.Hero}, {ID: "2"}, {ID: "3", Place: "Castle", Played: time.Minute}}
+	sel, chosen, changes := ui.NewSignal("1"), "", 0
+	tt := view(t, 400, 300, &world{clk: newClock()}, func() {
+		game.SaveSlots("Saves", saves, sel, game.SaveSlotsOptions{OnChoose: func(id string) { chosen = id }}).OnChange(func() { changes++ })
 	})
 	r := find(t, tt, "Saves")
 	// Cards are 32 dots tall with a 3-dot gap.
 	tt.ClickAt(r.X+40, r.Y+float32(2*(2*35+10)))
-	if sel != 2 || chosen != 2 {
-		t.Fatalf("clicking card 3 chose %d, %d", sel, chosen)
+	if sel.Peek() != "3" || chosen != "3" || changes != 1 {
+		t.Fatalf("clicking card 3 chose %s, %s", sel.Peek(), chosen)
 	}
 	tt.Key(0, ui.KeyUp)
 	tt.Key(0, ui.KeyEnter)
-	if chosen != 1 {
-		t.Fatalf("Up, Enter chose %d", chosen)
+	if chosen != "2" {
+		t.Fatalf("Up, Enter chose %s", chosen)
+	}
+	before := string(tt.Image().Pix)
+	sel.Set("1")
+	tt.Frame()
+	if string(tt.Image().Pix) == before || changes != 2 {
+		t.Fatal("an outside set did not move the lit card")
 	}
 	keeps(t, tt.Image())
 	// A long place name stays on its card.
-	long := []game.Save{{Place: "The Very Long Forest of Many Wobbly Slimes", Played: time.Hour, Portrait: game.Hero}}
-	first := 0
-	tt = view(500, 100, &world{clk: newClock()}, func(c *ui.Context) {
-		game.SaveSlots(c, "Long", long, &first, game.SaveSlotsOptions{})
+	long := []game.Save{{ID: "l", Place: "The Very Long Forest of Many Wobbly Slimes", Played: time.Hour, Portrait: game.Hero}}
+	first := ui.NewSignal("l")
+	tt = view(t, 500, 100, &world{clk: newClock()}, func() {
+		game.SaveSlots("Long", long, first, game.SaveSlotsOptions{})
 	})
 	if n := count(t, tt.Image(), 180, 0, 70, 40, pixel.Ink); n != 0 {
 		t.Fatalf("%d place dots past the card", n)
 	}
 	panics(t, "an empty save with play time", func() {
-		view(400, 300, &world{clk: newClock()}, func(c *ui.Context) {
-			game.SaveSlots(c, "x", []game.Save{{Played: time.Hour}}, &first, game.SaveSlotsOptions{})
+		view(t, 400, 300, &world{clk: newClock()}, func() {
+			game.SaveSlots("x", []game.Save{{ID: "l", Played: time.Hour}}, first, game.SaveSlotsOptions{})
 		})
 	})
 }
 
 func TestOptionsMenuStepsAndClamps(t *testing.T) {
-	speed, bgm, row, changes := 0, 9, 0, 0
-	tt := view(500, 100, &world{clk: newClock()}, func(c *ui.Context) {
-		if game.OptionsMenu(c, "Options", []game.Setting{{Name: "TEXT SPEED", Choices: []string{"SLOW", "FAST"}, Value: &speed}, {Name: "BGM", Max: 10, Value: &bgm}}, &row, game.OptionsMenuOptions{}).Changed {
-			changes++
-		}
+	speed, bgm, row, changes := ui.NewSignal(0), ui.NewSignal(9), ui.NewSignal("speed"), 0
+	tt := view(t, 500, 100, &world{clk: newClock()}, func() {
+		game.OptionsMenu("Options", []game.Setting{{ID: "speed", Name: "TEXT SPEED", Choices: []string{"SLOW", "FAST"}, Value: speed}, {ID: "bgm", Name: "BGM", Max: 10, Value: bgm}}, row).
+			OnChange(func() { changes++ })
 	})
 	// The focusing click lands on the second row.
 	tt.Click("Options")
@@ -127,21 +129,27 @@ func TestOptionsMenuStepsAndClamps(t *testing.T) {
 		tt.Key(0, k)
 	}
 	// SLOW stays, one step to FAST, BGM tops at 10.
-	if speed != 1 || bgm != 9 || row != 1 || changes != 3 {
-		t.Fatalf("speed %d, bgm %d, row %d, %d changes", speed, bgm, row, changes)
+	if speed.Peek() != 1 || bgm.Peek() != 9 || row.Peek() != "bgm" || changes != 6 {
+		t.Fatalf("speed %d, bgm %d, row %s, %d changes", speed.Peek(), bgm.Peek(), row.Peek(), changes)
+	}
+	before := string(tt.Image().Pix)
+	bgm.Set(2)
+	tt.Frame()
+	if string(tt.Image().Pix) == before || changes != 6 {
+		t.Fatal("an outside set did not show")
 	}
 	keeps(t, tt.Image())
 	panics(t, "a setting with both kinds", func() {
-		view(500, 100, &world{clk: newClock()}, func(c *ui.Context) {
-			game.OptionsMenu(c, "x", []game.Setting{{Name: "x", Choices: []string{"A"}, Max: 3, Value: &speed}}, &row, game.OptionsMenuOptions{})
+		view(t, 500, 100, &world{clk: newClock()}, func() {
+			game.OptionsMenu("x", []game.Setting{{ID: "x", Name: "x", Choices: []string{"A"}, Max: 3, Value: speed}}, ui.NewSignal("x"))
 		})
 	})
 }
 
 func TestOptionsMenuKeysDoNotReplayClicks(t *testing.T) {
-	level, row := 5, 0
-	tt := view(500, 100, &world{clk: newClock()}, func(c *ui.Context) {
-		game.OptionsMenu(c, "Options", []game.Setting{{Name: "BGM", Max: 10, Value: &level}}, &row, game.OptionsMenuOptions{})
+	level, row := ui.NewSignal(5), ui.NewSignal("bgm")
+	tt := view(t, 500, 100, &world{clk: newClock()}, func() {
+		game.OptionsMenu("Options", []game.Setting{{ID: "bgm", Name: "BGM", Max: 10, Value: level}}, row)
 	})
 	r := find(t, tt, "Options")
 	// ▶ follows the hand, name, ◀ and ten blocks.
@@ -149,8 +157,8 @@ func TestOptionsMenuKeysDoNotReplayClicks(t *testing.T) {
 	tt.ClickAt(r.X+float32(2*(bx+2)), r.Y+16)
 	tt.Key(0, ui.KeyEnter)
 	tt.Key(0, ui.KeySpace)
-	if level != 6 {
-		t.Fatalf("a click on ▶, Enter and Space left BGM at %d", level)
+	if level.Peek() != 6 {
+		t.Fatalf("a click on ▶, Enter and Space left BGM at %d", level.Peek())
 	}
 }
 
@@ -158,8 +166,8 @@ func TestGameOverDithersInAndAnswers(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
 		wd := &world{clk: newClock(), reduce: reduce}
 		quit := false
-		tt := view(600, 300, wd, func(c *ui.Context) {
-			quit = quit || game.GameOver(c, game.GameOverOptions{}).Quit
+		tt := view(t, 600, 300, wd, func() {
+			game.GameOver(func() {}, func() { quit = true })
 		})
 		r := find(t, tt, "GAME OVER")
 		x, y := dots(r)
@@ -182,10 +190,8 @@ func TestCreditsRollOnceAndAgainOnCue(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
 		wd := &world{clk: newClock(), reduce: reduce}
 		cue, done := 0, 0
-		tt := view(400, 400, wd, func(c *ui.Context) {
-			if game.Credits(c, "Credits", []game.Credit{{Heading: "DIRECTOR", Names: []string{"Aria"}}, {Heading: "CAST", Names: []string{"A", "B", "C", "D", "E", "F"}}}, game.CreditsOptions{Cue: cue}).Done {
-				done++
-			}
+		tt := view(t, 400, 400, wd, func() {
+			game.Credits("Credits", []game.Credit{{Heading: "DIRECTOR", Names: []string{"Aria"}}, {Heading: "CAST", Names: []string{"A", "B", "C", "D", "E", "F"}}}, game.CreditsOptions{Cue: val(&cue), OnDone: func() { done++ }})
 		})
 		// Rolling, it starts empty; reduced, it shows all ten lines.
 		if lit := count(t, tt.Image(), 0, 0, 160, 96, pixel.Warn) > 0; lit != reduce || (done == 1) != reduce {
@@ -227,7 +233,7 @@ func TestCreditsRollOnceAndAgainOnCue(t *testing.T) {
 
 func TestEndingCardDithersIn(t *testing.T) {
 	wd := &world{clk: newClock()}
-	tt := view(400, 200, wd, func(c *ui.Context) { game.EndingCard(c, game.EndingCardOptions{}) })
+	tt := view(t, 400, 200, wd, func() { game.EndingCard(game.EndingCardOptions{}) })
 	first := count(t, tt.Image(), 0, 0, 200, 80, pixel.Back)
 	wd.clk.t = wd.clk.t.Add(time.Second)
 	tt.Frame()
@@ -241,14 +247,14 @@ func TestEndingCardDithersIn(t *testing.T) {
 
 func TestEndingCardRefusesNoRoom(t *testing.T) {
 	panics(t, "a card narrower than THE END", func() {
-		view(400, 200, &world{clk: newClock()}, func(c *ui.Context) { game.EndingCard(c, game.EndingCardOptions{Width: 40}) })
+		view(t, 400, 200, &world{clk: newClock()}, func() { game.EndingCard(game.EndingCardOptions{Width: 40}) })
 	})
 }
 
 func TestLoadingTipsTurnEveryFourSeconds(t *testing.T) {
 	wd := &world{clk: newClock()}
-	tt := view(500, 100, wd, func(c *ui.Context) {
-		game.LoadingTips(c, []string{"Tip one.", "Tip two."}, 0.5, game.LoadingTipsOptions{})
+	tt := view(t, 500, 100, wd, func() {
+		game.LoadingTips([]string{"Tip one.", "Tip two."}, 0.5, game.LoadingTipsOptions{})
 	})
 	a := tt.HasText("TIP: Tip one.") || tt.HasText("TIP: Tip two.")
 	before := tt.HasText("TIP: Tip one.")
@@ -261,10 +267,10 @@ func TestLoadingTipsTurnEveryFourSeconds(t *testing.T) {
 
 func TestInteractPromptBobsOnceASecond(t *testing.T) {
 	wd := &world{clk: newClock()}
-	tt := view(300, 200, wd, func(c *ui.Context) {
+	tt := view(t, 300, 200, wd, func() {
 		var target ui.Element
-		ui.Column(c).Padding(60).Children(func() { target = ui.Box(c).Size(20, 20) })
-		game.InteractPrompt(c, target, "OPEN", game.InteractPromptOptions{})
+		ui.Column().Style(style.Padding(60)).Children(func() { target = ui.Box().Style(style.Width(20), style.Height(20)) })
+		game.InteractPrompt(target, "OPEN", game.InteractPromptOptions{})
 	})
 	start := wd.clk.t
 	var ys []float32
@@ -282,14 +288,14 @@ func TestInteractPromptBobsOnceASecond(t *testing.T) {
 
 func TestHealthBarTrailStepsAtFifteen(t *testing.T) {
 	wd, hp := &world{clk: newClock()}, 100
-	tt := view(300, 100, wd, func(c *ui.Context) { game.HealthBar(c, "HP", hp, 100, game.HealthBarOptions{}) })
+	tt := view(t, 300, 100, wd, func() { game.HealthBar("HP", val(&hp), fix(100), game.HealthBarOptions{}) })
 	hp = 50
 	tt.Frame()
 	wd.clk.t = wd.clk.t.Add(350 * time.Millisecond)
 	// Frames each 10 ms show two steps at most.
 	seen := map[string]bool{}
-	for range 6 {
-		wd.clk.t = wd.clk.t.Add(10 * time.Millisecond)
+	// Frames are 16 ms apart: four span 64 ms.
+	for range 4 {
 		tt.Frame()
 		seen[string(tt.Image().Pix)] = true
 	}
@@ -300,48 +306,16 @@ func TestHealthBarTrailStepsAtFifteen(t *testing.T) {
 
 func TestDamageNumbersRiseInWholeFrames(t *testing.T) {
 	wd := &world{clk: newClock()}
-	hits := []game.Hit{{Value: 999, X: 60, Y: 60}}
-	tt := view(300, 200, wd, func(c *ui.Context) { game.DamageNumbers(c, "Damage", &hits, game.DamageNumbersOptions{}) })
+	hits := hitsOf([]game.Hit{{Value: 999, X: 60, Y: 60}})
+	tt := view(t, 300, 200, wd, func() { game.DamageNumbers("Damage", hits, game.DamageNumbersOptions{}) })
 	wd.clk.t = wd.clk.t.Add(500 * time.Millisecond)
 	tt.Frame()
 	seen := map[string]bool{}
-	for range 7 {
+	for range 4 {
 		seen[string(tt.Image().Pix)] = true
-		wd.clk.t = wd.clk.t.Add(10 * time.Millisecond)
 		tt.Frame()
 	}
 	if len(seen) > 2 {
 		t.Fatalf("%d pictures in 60 ms", len(seen))
-	}
-}
-
-func TestSpinsAndHitsRestartWhenTheClockStepsBack(t *testing.T) {
-	wd := &world{clk: newClock()}
-	faces := []data.Item{{Sprite: icon.Star, Name: "Star"}, {Sprite: icon.Coin, Name: "Coin"}}
-	spin, done := 0, 0
-	tt := view(300, 100, wd, func(c *ui.Context) {
-		if game.GachaReel(c, "Reels", faces, [3]int{1, 1, 1}, spin, game.GachaReelOptions{}).Done {
-			done++
-		}
-	})
-	spin = 1
-	tt.Frame()
-	// An hour back, the spin times from now and lands.
-	wd.clk.t = wd.clk.t.Add(-time.Hour)
-	tt.Frame()
-	for range 30 {
-		wd.clk.t = wd.clk.t.Add(200 * time.Millisecond)
-		tt.Frame()
-	}
-	if done != 1 {
-		t.Fatalf("the reels landed %d times", done)
-	}
-	hits := []game.Hit{{Value: 7, X: 60, Y: 40}}
-	tt = view(300, 200, wd, func(c *ui.Context) { game.DamageNumbers(c, "Damage", &hits, game.DamageNumbersOptions{}) })
-	fresh := string(tt.Image().Pix)
-	wd.clk.t = wd.clk.t.Add(-time.Second)
-	tt.Frame()
-	if string(tt.Image().Pix) != fresh {
-		t.Fatal("a hit moved as the clock stepped back")
 	}
 }

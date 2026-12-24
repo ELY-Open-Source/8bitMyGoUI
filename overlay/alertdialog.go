@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -16,26 +17,29 @@ import (
 type AlertDialogOptions struct {
 	// Icon heads the message; nil means a warning sign.
 	Icon *pixel.Sprite
-	// Buttons label the answers; nil means OK.
-	Buttons []string
+	// Buttons are the answers; nil means OK, with ID "ok".
+	Buttons []Action
 	// Default is the button Enter presses.
-	Default  int
-	Disabled bool
-}
-
-type AlertDialogResult struct {
-	Element ui.Element
-	// Pressed is the button pressed this frame, or -1.
-	Pressed int
-	Closed  bool
+	Default int
+	// Disabled follows; Escape and a press outside still close.
+	Disabled func() bool
+	// OnAction runs after the dialog closed.
+	OnAction func(id string)
+	// OnClose runs after Escape or a press outside.
+	OnClose func()
 }
 
 // AlertDialog asks for an answer; Enter presses the default.
-func AlertDialog(c *ui.Context, title, message string, open *bool, o AlertDialogOptions) AlertDialogResult {
-	k := pixel.K(c)
+func AlertDialog[T, M ui.StringValue](title T, message M, open *ui.Signal[bool], o AlertDialogOptions) {
+	need("AlertDialog", "title", title)
+	name := pixel.Str(title)
+	who := named("AlertDialog", name.Peek())
+	need(who, "message", message)
+	need(who, "open", open)
+	k, words, disabled := pixel.K(), pixel.Str(message), pixel.Flag(o.Disabled)
 	buttons, art := o.Buttons, o.Icon
 	if buttons == nil {
-		buttons = []string{k.Msg("ok")}
+		buttons = []Action{{ID: "ok", Label: k.Msg("ok")}}
 	}
 	if art == nil {
 		art = icon.Warning
@@ -43,42 +47,54 @@ func AlertDialog(c *ui.Context, title, message string, open *bool, o AlertDialog
 	if o.Default < 0 || o.Default >= len(buttons) {
 		panic(fmt.Sprintf("overlay: AlertDialog Default %d of %d buttons", o.Default, len(buttons)))
 	}
-	was := *open
-	res := AlertDialogResult{Pressed: -1}
-	press := func(i int) { res.Pressed, *open = i, false }
-	res.Element = ui.DialogBase(c, open, func(back, panel ui.Element) {
-		dim(k, back, pixel.Back, 8)
-		panel.Width(k.D(220)).Role(ui.RoleAlertDialog).Label(title).Description(message).Focusable().FocusRing(false)
-		if pixel.Shortcut(panel, 0, ui.KeyEnter) && !o.Disabled && !pixel.Current(c).Inert {
-			press(o.Default)
+	var ids []string
+	for _, b := range buttons {
+		ids = append(ids, b.ID)
+	}
+	checkIDs(who, ids)
+	shown := pixel.Dismissed(open, func() {
+		slog.Debug("8bit: alert", "title", name.Peek(), "closed", true)
+		if o.OnClose != nil {
+			o.OnClose()
 		}
-		panel.Children(func() {
-			pixel.Harbor(c, panel, func() {
-				layout.Window(c, layout.WindowOptions{Title: title}, func() {
-					ui.Row(c).Gap(k.D(8)).Children(func() {
-						ui.Box(c).Size(k.D(art.W*2), k.D(art.H*2)).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
-							k.Canvas(p, r).Sprite(0, 0, art, 0, pixel.Warn, 2)
-						})
-						ui.Column(c).Grow(1).Children(func() { text.Paragraph(c, message, text.ParagraphOptions{}) })
-					})
-					ui.Row(c).Gap(k.D(4)).Justify(ui.End).Padding(k.D(6), 0, 0, 0).Children(func() {
-						for i, b := range buttons {
-							v := input.Normal
-							if i == o.Default {
-								v = input.Primary
-							}
-							if input.Button(c, b, input.ButtonOptions{Size: input.Small, Variant: v, Disabled: o.Disabled}).Clicked {
-								press(i)
-							}
-						}
-					})
+	})
+	press := func(id string) {
+		slog.Debug("8bit: alert", "title", name.Peek(), "pressed", id)
+		open.Set(false)
+		if o.OnAction != nil {
+			o.OnAction(id)
+		}
+	}
+	pixel.DialogBase(shown, func(back, panel ui.Element) {
+		dim(back, backSlot, 8)
+		panel.Role(ui.RoleAlertDialog).Label(name).Description(words).Style(s.Width(k.D(220)))
+		panel.OnKey(func(ev ui.KeyEvent) bool {
+			if ev.Key != ui.KeyEnter || ev.Mods != 0 || disabled.Peek() || k.Inert().Peek() {
+				return false
+			}
+			press(buttons[o.Default].ID)
+			return true
+		})
+		layout.Window(layout.WindowOptions{Title: name.Get}, func() {
+			veiled(disabled.Get, func() {
+				ui.Row().Style(s.Gap(k.D(8))).Children(func() {
+					sign := ui.Box().Style(s.Size(k.D(art.W*2), s.Length(k.D(art.H*2))), s.Shrink(0))
+					pixel.Paint(k, sign, func(g pixel.Canvas) { g.Sprite(0, 0, art, 0, pixel.Warn, 2) }, nil)
+					ui.Column().Style(s.Grow(1)).Children(func() { text.Paragraph(words, text.ParagraphOptions{}) })
 				})
-			})
+				ui.Row().Style(s.Gap(k.D(4)), s.Justify(s.End), s.Padding(k.D(6), 0, 0, 0)).Children(func() {
+					for i, b := range buttons {
+						v := input.Normal
+						if i == o.Default {
+							v = input.Primary
+						}
+						el := input.Button(b.Label, func() { press(b.ID) }, input.ButtonOptions{Size: input.Small, Variant: pixel.Fixed(v)})
+						if i == o.Default {
+							el.AutoFocus()
+						}
+					}
+				})
+			}, s.Align(s.Stretch))
 		})
 	})
-	res.Closed = was && !*open && res.Pressed < 0
-	if res.Pressed >= 0 || res.Closed {
-		slog.Debug("8bit: alert", "title", title, "pressed", res.Pressed, "closed", res.Closed)
-	}
-	return res
 }

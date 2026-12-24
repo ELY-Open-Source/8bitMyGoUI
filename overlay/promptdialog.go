@@ -3,6 +3,7 @@ package overlay
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
@@ -13,43 +14,47 @@ import (
 type PromptDialogOptions struct {
 	Placeholder string
 	MaxLength   int
-	Disabled    bool
-}
-
-type PromptDialogResult struct {
-	Element ui.Element
-	// Canceled is CANCEL, Escape or a click outside.
-	Submitted, Canceled bool
+	// Disabled follows; Escape and a press outside still close.
+	Disabled func() bool
+	// OnAction hears "ok" or "cancel" after the dialog closed.
+	OnAction func(id string)
+	// OnClose runs after Escape or a press outside.
+	OnClose func()
 }
 
 // PromptDialog asks for a line, as ENTER YOUR NAME.
-func PromptDialog(c *ui.Context, title string, value *string, open *bool, o PromptDialogOptions) PromptDialogResult {
-	k := pixel.K(c)
-	was := *open
-	var res PromptDialogResult
-	res.Element = ui.DialogBase(c, open, func(back, panel ui.Element) {
-		dim(k, back, pixel.Back, 8)
-		panel.Width(k.D(220)).Label(title).Focusable().FocusRing(false).Children(func() {
-			pixel.Harbor(c, panel, func() {
-				layout.Window(c, layout.WindowOptions{Title: title}, func() {
-					ui.Column(c).Gap(k.D(6)).AlignItems(ui.Stretch).Children(func() {
-						f := input.TextInput(c, title, value, input.TextInputOptions{Placeholder: o.Placeholder, MaxLength: o.MaxLength, Width: 196, Disabled: o.Disabled})
-						pixel.AutoFocus(c, f.Input)
-						// A Shortcut, not Submitted: the frame builds again closed.
-						if pixel.Shortcut(f.Element, 0, ui.KeyEnter) && !o.Disabled {
-							res.Submitted, *open = true, false
+func PromptDialog(title string, value *ui.Signal[string], open *ui.Signal[bool], o PromptDialogOptions) {
+	who := named("PromptDialog", title)
+	need(who, "value", value)
+	need(who, "open", open)
+	k, disabled := pixel.K(), pixel.Flag(o.Disabled)
+	shown := pixel.Dismissed(open, func() {
+		slog.Debug("8bit: prompt", "title", title, "submitted", false)
+		if o.OnClose != nil {
+			o.OnClose()
+		}
+	})
+	answer := func(id string) {
+		slog.Debug("8bit: prompt", "title", title, "submitted", id == "ok")
+		open.Set(false)
+		if o.OnAction != nil {
+			o.OnAction(id)
+		}
+	}
+	pixel.DialogBase(shown, func(back, panel ui.Element) {
+		dim(back, backSlot, 8)
+		panel.Label(title).Style(s.Width(k.D(220)))
+		layout.Window(layout.WindowOptions{Title: func() string { return title }}, func() {
+			veiled(disabled.Get, func() {
+				_, editor := input.TextInput(title, value, input.TextInputOptions{Placeholder: o.Placeholder, MaxLength: o.MaxLength, Width: 196,
+					OnSubmit: func(string) {
+						if !disabled.Peek() {
+							answer("ok")
 						}
-						actions(c, []string{k.Msg("cancel"), k.Msg("ok")}, o.Disabled, func(i int) {
-							res.Submitted, *open = i == 1, false
-						})
-					})
-				})
-			})
+					}})
+				editor.AutoFocus()
+				actions([]Action{{ID: "cancel", Label: k.Msg("cancel")}, {ID: "ok", Label: k.Msg("ok")}}, disabled.Get, answer)
+			}, s.Gap(k.D(6)), s.Align(s.Stretch))
 		})
 	})
-	res.Canceled = was && !*open && !res.Submitted
-	if res.Submitted || res.Canceled {
-		slog.Debug("8bit: prompt", "title", title, "submitted", res.Submitted)
-	}
-	return res
 }

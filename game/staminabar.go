@@ -1,7 +1,6 @@
 package game
 
 import (
-	"fmt"
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
@@ -15,18 +14,17 @@ type StaminaBarOptions struct {
 }
 
 // StaminaBar blocks stamina out; the part-full block dithers.
-func StaminaBar(c *ui.Context, text string, value float64, o StaminaBarOptions) ui.Element {
-	k := pixel.K(c)
-	if !(value >= 0 && value <= 1) {
-		panic(fmt.Sprintf("game: StaminaBar value %v outside 0–1", value))
-	}
+func StaminaBar[V ui.FloatValue](text string, value V, o StaminaBarOptions) ui.Element {
+	k := pixel.K()
+	read := gauge("StaminaBar", text, value)
 	n := pixel.Or("StaminaBar Segments", o.Segments, 10)
 	top := headH(text)
 	w := max(n*6, tagW(text))
-	return ui.Box(c).Role(ui.RoleMeter).Label(text).Description(strconv.Itoa(int(value*100))+"%").Size(k.D(w), k.D(top+6)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := ui.Box().Role(ui.RoleMeter).Label(text).Description(func() string { return strconv.Itoa(int(read.Get()*100)) + "%" })
+	sized(k, el, func() int { return w }, func() int { return top + 6 })
+	pixel.Paint(k, el, func(g pixel.Canvas) {
 		tag(g, 0, 0, text, pixel.Ink)
-		full := value * float64(n)
+		full := read.Peek() * float64(n)
 		for i := range n {
 			x := i * 6
 			switch part := full - float64(i); {
@@ -39,5 +37,6 @@ func StaminaBar(c *ui.Context, text string, value float64, o StaminaBarOptions) 
 				g.Checker(x, top, 5, 6, pixel.Shade)
 			}
 		}
-	})
+	}, func() { read.Get() })
+	return el
 }

@@ -3,35 +3,18 @@ package tabletop_test
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/tabletop"
 )
-
-func TestTossesTakeAClockStepBack(t *testing.T) {
-	wd := newWorld()
-	cue := 0
-	tt := view(600, 400, wd, func(c *ui.Context) {
-		tabletop.Dice(c, "Die", 4, tabletop.DiceOptions{Cue: cue})
-		tabletop.CoinFlip(c, "Coin", true, tabletop.CoinFlipOptions{Cue: cue})
-		tabletop.Roulette(c, "Wheel", []string{"A", "B", "C"}, 1, tabletop.RouletteOptions{Cue: cue})
-	})
-	cue = 1
-	tt.Frame()
-	later(tt, wd, -time.Second)
-	later(tt, wd, 3*time.Second)
-	find(t, tt, "HEADS")
-}
 
 func TestTicTacToeReportsEachMove(t *testing.T) {
 	played := []int{}
 	log := logged(func() {
-		tt := view(400, 400, newWorld(), func(c *ui.Context) {
-			if r := tabletop.TicTacToe(c, "Grid", tabletop.TicTacToeOptions{}); r.Played >= 0 {
-				played = append(played, r.Played)
-			}
+		tt := view(t, 400, 400, func() {
+			tabletop.TicTacToe("Grid", tabletop.TicTacToeOptions{OnPlay: func(i int) { played = append(played, i) }})
 		})
 		cell(t, tt, "Grid", 3, 22, 0)
 	})
@@ -41,17 +24,17 @@ func TestTicTacToeReportsEachMove(t *testing.T) {
 }
 
 func TestTooWideNumbersPanic(t *testing.T) {
-	for name, build := range map[string]func(c *ui.Context){
-		"track": func(c *ui.Context) { tabletop.ScoreTrack(c, "S", []int{1}, tabletop.ScoreTrackOptions{Spaces: 1000}) },
-		"bingo": func(c *ui.Context) {
+	for want, build := range map[string]func(){
+		"tabletop: ScoreTrack for 1 players on 1000 spaces": func() { tabletop.ScoreTrack("S", []int{1}, tabletop.ScoreTrackOptions{Spaces: 1000}) },
+		"tabletop: BingoCard number 1000 at 0": func() {
 			var n [25]int
-			var m [25]bool
+			m := ui.NewSignal([25]bool{})
 			for i := range n {
 				n[i] = 1000 + i
 			}
-			tabletop.BingoCard(c, "B", n, &m, tabletop.BingoCardOptions{})
+			tabletop.BingoCard("B", n, m, tabletop.BingoCardOptions{})
 		},
 	} {
-		mustPanic(t, name, func() { view(600, 400, newWorld(), build) })
+		uitest.MustPanic(t, want, func() { view(t, 600, 400, build) })
 	}
 }

@@ -6,30 +6,50 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/ELY-Open-Source/8bitMyGoUI/input"
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 	"github.com/ELY-Open-Source/8bitMyGoUI/project"
 )
 
+// opts makes items whose IDs are their labels.
+func opts(names ...string) []input.Option {
+	var out []input.Option
+	for _, n := range names {
+		out = append(out, input.Option{ID: n, Label: n})
+	}
+	return out
+}
+
+func titles(cards []input.Option) []string {
+	out := []string{}
+	for _, c := range cards {
+		out = append(out, c.ID)
+	}
+	return out
+}
+
 func TestQuestBoardMovesCardsByKeysAndDrags(t *testing.T) {
 	for _, off := range []bool{false, true} {
-		cols, moved := [3][]string{{"A", "B"}, {"C"}, {}}, 0
-		wd := newWorld()
-		tt := view(700, 400, wd, func(c *ui.Context) {
-			if project.QuestBoard(c, "Board", &cols, project.QuestBoardOptions{Disabled: off}).Moved {
-				moved++
-			}
+		cols, moved := ui.NewSignalFunc([3][]input.Option{opts("A", "B"), opts("C"), nil}, nil), 0
+		tt := view(t, 700, 400, func() {
+			project.QuestBoard("Board", cols, project.QuestBoardOptions{}).Disabled(off).OnChange(func() { moved++ })
 		})
+		is := func(a, b, c []string) bool {
+			now := cols.Peek()
+			return slices.Equal(titles(now[0]), a) && slices.Equal(titles(now[1]), b) && slices.Equal(titles(now[2]), c)
+		}
 		tt.Key(0, ui.KeyTab)
 		// Alt carries A to DOING; Down, Alt takes C on.
 		tt.Key(ui.Alt, ui.KeyRight)
 		tt.Key(0, ui.KeyDown)
 		tt.Key(ui.Alt, ui.KeyRight)
-		want := [3][]string{{"B"}, {"A"}, {"C"}}
+		ok := is([]string{"B"}, []string{"A"}, []string{"C"})
 		if off {
-			want = [3][]string{{"A", "B"}, {"C"}, {}}
+			ok = is([]string{"A", "B"}, []string{"C"}, nil)
 		}
-		if !slices.Equal(cols[0], want[0]) || !slices.Equal(cols[1], want[1]) || !slices.Equal(cols[2], want[2]) || off != (moved == 0) {
-			t.Fatalf("off %v: keys left %q, moved %d", off, cols, moved)
+		if !ok || off != (moved == 0) {
+			t.Fatalf("off %v: keys left %v, moved %d", off, cols.Peek(), moved)
 		}
 		if off {
 			continue
@@ -40,190 +60,228 @@ func TestQuestBoardMovesCardsByKeysAndDrags(t *testing.T) {
 			t.Fatalf("Alt+Down on the last card moved it: %d", moved)
 		}
 		// Columns are 100 dots apart; cards 20 down, 38 tall.
-		r := find(t, tt, "Board")
+		r := tt.Find("Board")
 		drag := func(x0, y0, x1, y1 float32) {
-			tt.Press(r.X+2*x0, r.Y+2*y0)
-			tt.Move(r.X+2*x1, r.Y+2*y1)
-			tt.Release(r.X+2*x1, r.Y+2*y1)
+			tt.PressButton(ui.Point{X: r.X + 2*x0, Y: r.Y + 2*y0}, 0, 1)
+			tt.MoveTo(ui.Point{X: r.X + 2*x1, Y: r.Y + 2*y1})
+			tt.ReleaseButton(ui.Point{X: r.X + 2*x1, Y: r.Y + 2*y1}, 0)
 		}
 		drag(150, 60, 40, 30)
 		drag(40, 30, 240, 68)
-		if len(cols[0]) != 0 || !slices.Equal(cols[1], []string{"A"}) || !slices.Equal(cols[2], []string{"C", "B"}) {
-			t.Fatalf("a press on nothing, then B dropped under C, left %q", cols)
+		if !is(nil, []string{"A"}, []string{"C", "B"}) {
+			t.Fatalf("a press on nothing, then B dropped under C, left %v", cols.Peek())
 		}
 		// Left walks to A; Alt+Left takes it home.
 		tt.Key(0, ui.KeyLeft)
 		tt.Key(ui.Alt, ui.KeyLeft)
-		if !slices.Equal(cols[0], []string{"A"}) || len(cols[1]) != 0 {
-			t.Fatalf("Left, Alt+Left left %q", cols)
+		if !is([]string{"A"}, nil, []string{"C", "B"}) {
+			t.Fatalf("Left, Alt+Left left %v", cols.Peek())
+		}
+		uitest.Set(tt, cols, [3][]input.Option{nil, nil, opts("Z")})
+		x, y, _, _ := dots(tt.Find("Board"))
+		if count(tt, x+203, y+21, 90, 36, pixel.Face) == 0 {
+			t.Fatal("the card set from outside is not drawn")
 		}
 	}
-	mustPanic(t, "a card with no title", func() {
-		cols := [3][]string{{""}, {}, {}}
-		view(700, 400, newWorld(), func(c *ui.Context) { project.QuestBoard(c, "B", &cols, project.QuestBoardOptions{}) })
+	uitest.MustPanic(t, "project: QuestBoard has a card with no title", func() {
+		view(t, 700, 400, func() {
+			project.QuestBoard("B", ui.NewSignalFunc([3][]input.Option{{{ID: "a"}}}, nil), project.QuestBoardOptions{})
+		})
 	})
 }
 
 func TestTaskItemTicksAndShowsWho(t *testing.T) {
-	task := project.Task{Title: "Slay", Priority: project.High, Assignee: "Brom"}
-	changed := false
-	tt := view(500, 200, newWorld(), func(c *ui.Context) {
-		changed = project.TaskItem(c, &task, project.TaskItemOptions{}).Changed || changed
+	task := ui.NewSignal(project.Task{Title: "Slay", Priority: project.High, Assignee: "Brom"})
+	changed := 0
+	tt := view(t, 500, 200, func() {
+		project.TaskItem(task).OnChange(func() { changed++ })
 	})
 	for _, s := range []string{"HIGH", "Brom"} {
-		find(t, tt, s)
+		tt.Find(s)
 	}
-	click(t, tt, "Slay")
-	if !task.Done || !changed {
-		t.Fatal("clicking the task did not tick it")
+	tt.Click("Slay")
+	if !task.Peek().Done || changed != 1 {
+		t.Fatalf("clicking the task did not tick it: %d", changed)
 	}
-	task.Assignee = ""
-	tt.Frame()
-	find(t, tt, "NOBODY")
+	next := task.Peek()
+	next.Assignee, next.Priority, next.Title = "", project.Low, "Rest"
+	uitest.Set(tt, task, next)
+	tt.Find("NOBODY")
+	tt.Find("LOW")
+	tt.Find("Rest")
 }
 
 func TestTaskListFiltersAndKeepsRows(t *testing.T) {
-	tasks := []project.Task{
-		{Title: "Low open", Priority: project.Low},
-		{Title: "High done", Priority: project.High, Done: true},
-		{Title: "Critical open", Priority: project.Critical},
+	list := []project.Task{
+		{ID: "1", Title: "Low open", Priority: project.Low},
+		{ID: "2", Title: "High done", Priority: project.High, Done: true},
+		{ID: "3", Title: "Critical open", Priority: project.Critical},
 	}
-	tt := view(600, 400, newWorld(), func(c *ui.Context) {
-		project.TaskList(c, "Tasks", tasks, project.TaskListOptions{})
+	tasks, changed := ui.NewSignalFunc(list, nil), 0
+	tt := view(t, 600, 400, func() {
+		project.TaskList("Tasks", tasks, project.TaskListOptions{}).OnChange(func() { changed++ })
 	})
 	shown := func() (out []string) {
-		for _, tk := range tasks {
-			if _, ok := tt.Find(tk.Title); ok {
+		for _, tk := range list {
+			if tt.Shows(tk.Title) {
 				out = append(out, tk.Title)
 			}
 		}
 		return out
 	}
-	click(t, tt, "OPEN")
-	if got := shown(); !slices.Equal(got, []string{"Low open", "Critical open"}) {
-		t.Fatalf("OPEN shows %q", got)
+	tt.Click("OPEN")
+	if got := shown(); !slices.Equal(got, []string{"Low open", "Critical open"}) || changed != 1 {
+		t.Fatalf("OPEN shows %q, changed %d", got, changed)
 	}
-	click(t, tt, "URGENT")
+	tt.Click("URGENT")
 	if got := shown(); !slices.Equal(got, []string{"Critical open"}) {
 		t.Fatalf("OPEN and URGENT show %q", got)
 	}
 	// The row that stayed still ticks its own task.
-	click(t, tt, "Critical open")
-	if !tasks[2].Done || tasks[0].Done {
-		t.Fatalf("the tick landed on %+v", tasks)
+	tt.Click("Critical open")
+	if now := tasks.Peek(); !now[2].Done || now[0].Done || changed != 3 {
+		t.Fatalf("the tick landed on %+v, changed %d", now, changed)
 	}
-	click(t, tt, "OPEN")
-	click(t, tt, "URGENT")
-	click(t, tt, "DONE")
+	tt.Click("OPEN")
+	tt.Click("URGENT")
+	tt.Click("DONE")
 	if got := shown(); !slices.Equal(got, []string{"High done", "Critical open"}) {
 		t.Fatalf("DONE shows %q", got)
 	}
-	click(t, tt, "DONE")
-	click(t, tt, "URGENT")
-	tasks[2].Done = false
-	tt.Frame()
+	tt.Click("DONE")
+	tt.Click("URGENT")
+	next := slices.Clone(tasks.Peek())
+	next[2].Done = false
+	uitest.Set(tt, tasks, next)
 	if got := shown(); !slices.Equal(got, []string{"High done", "Critical open"}) {
 		t.Fatalf("URGENT shows %q", got)
+	}
+	uitest.Set(tt, tasks, next[:1])
+	if !tt.HasText("NO ITEMS") {
+		t.Fatalf("nothing urgent left: %q", tt.Texts())
 	}
 }
 
 func TestChecklistCountsAndCheers(t *testing.T) {
-	done := []bool{true, false}
-	tt := view(500, 300, newWorld(), func(c *ui.Context) {
-		project.Checklist(c, "Prep", []string{"Pack", "Go"}, done, project.ChecklistOptions{})
+	done, changed := ui.NewSignalFunc([]string{"Pack"}, nil), 0
+	tt := view(t, 500, 300, func() {
+		project.Checklist("Prep", opts("Pack", "Go"), done, project.ChecklistOptions{}).OnChange(func() { changed++ })
 	})
 	if !tt.HasText("1/2") || tt.HasText("QUEST COMPLETE!") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
-	click(t, tt, "Go")
-	if !done[1] || !tt.HasText("2/2") || !tt.HasText("QUEST COMPLETE!") {
-		t.Fatalf("after Go: %v, texts %q", done, tt.Texts())
+	tt.Click("Go")
+	if !slices.Equal(done.Peek(), []string{"Pack", "Go"}) || changed != 1 || !tt.HasText("2/2") || !tt.HasText("QUEST COMPLETE!") {
+		t.Fatalf("after Go: %v, changed %d, texts %q", done.Peek(), changed, tt.Texts())
 	}
-	mustPanic(t, "two items and one mark", func() {
-		view(500, 300, newWorld(), func(c *ui.Context) {
-			project.Checklist(c, "P", []string{"A", "B"}, []bool{false}, project.ChecklistOptions{})
+	uitest.Set(tt, done, nil)
+	if !tt.HasText("0/2") || tt.HasText("QUEST COMPLETE!") {
+		t.Fatalf("set from outside: %q", tt.Texts())
+	}
+	uitest.MustPanic(t, `project: Checklist "P" duplicate key A (keys must be unique)`, func() {
+		view(t, 500, 300, func() {
+			project.Checklist("P", opts("A", "A"), done, project.ChecklistOptions{})
 		})
 	})
 }
 
 func TestAssigneePickerSeatsAndEmpties(t *testing.T) {
-	who := -1
-	tt := view(600, 200, newWorld(), func(c *ui.Context) {
-		project.AssigneePicker(c, "Party", []string{"Aria", "Brom"}, &who, project.AssigneePickerOptions{})
+	who, changed := ui.NewSignal(""), 0
+	tt := view(t, 600, 200, func() {
+		project.AssigneePicker("Party", opts("Aria", "Brom"), who).OnChange(func() { changed++ })
 	})
-	click(t, tt, "Brom")
-	if who != 1 {
-		t.Fatalf("Brom chose %d", who)
-	}
 	// The chosen seat wears Accent at its top edge.
-	x, y, _, _ := dots(find(t, tt, "Brom"))
-	if at(tt.Image(), x+20, y) != pixel.Accent {
-		t.Fatal("Brom's seat is not marked")
+	marked := func(label string) bool {
+		x, y, _, _ := dots(tt.Find(label))
+		return tt.Dots().At(x+20, y) == pixel.Accent
 	}
-	click(t, tt, "NOBODY")
-	if who != -1 {
-		t.Fatalf("NOBODY chose %d", who)
+	tt.Click("Brom")
+	if who.Peek() != "Brom" || changed != 1 || !marked("Brom") {
+		t.Fatalf("Brom chose %q, changed %d", who.Peek(), changed)
 	}
-	mustPanic(t, "a choice past the party", func() {
-		w := 2
-		view(600, 200, newWorld(), func(c *ui.Context) {
-			project.AssigneePicker(c, "P", []string{"A", "B"}, &w, project.AssigneePickerOptions{})
+	tt.Click("NOBODY")
+	if who.Peek() != "" || changed != 2 {
+		t.Fatalf("NOBODY chose %q", who.Peek())
+	}
+	uitest.Set(tt, who, "Aria")
+	if !marked("Aria") || marked("NOBODY") {
+		t.Fatal("the seat set from outside is not marked")
+	}
+	uitest.MustPanic(t, `project: AssigneePicker has 2 members, "C" chosen`, func() {
+		view(t, 600, 200, func() {
+			project.AssigneePicker("P", opts("A", "B"), ui.NewSignal("C"))
 		})
 	})
 }
 
 func TestLabelPickerTogglesSlots(t *testing.T) {
-	labels := []project.Label{{Name: "BUG", Slot: pixel.Bad}, {Name: "UI", Slot: pixel.Magic}, {Name: "DOCS", Slot: pixel.Info}, {Name: "LORE"}}
-	on := make([]bool, 4)
-	tt := view(600, 200, newWorld(), func(c *ui.Context) {
-		project.LabelPicker(c, "Labels", labels, on, project.LabelPickerOptions{})
+	labels := []project.Label{{ID: "bug", Name: "BUG", Slot: pixel.Bad}, {ID: "ui", Name: "UI", Slot: pixel.Magic}, {ID: "docs", Name: "DOCS", Slot: pixel.Info}, {ID: "lore", Name: "LORE"}}
+	on, changed := ui.NewSignalFunc([]string(nil), nil), 0
+	tt := view(t, 600, 200, func() {
+		project.LabelPicker("Labels", labels, on, project.LabelPickerOptions{}).OnChange(func() { changed++ })
 	})
 	tt.Key(0, ui.KeyTab)
 	// Three slots a row: Down from BUG is LORE.
 	tt.Key(0, ui.KeyDown)
-	tt.Key(0, ui.KeyEnter)
-	r := find(t, tt, "Labels")
-	tt.ClickAt(r.X+2*(76+38), r.Y+2*11)
-	if !slices.Equal(on, []bool{false, true, false, true}) {
-		t.Fatalf("Down, Enter, then a click on UI gave %v", on)
+	if changed != 0 {
+		t.Fatalf("moving the cursor reported %d edits", changed)
 	}
-	mustPanic(t, "a nameless label", func() {
-		view(600, 200, newWorld(), func(c *ui.Context) {
-			project.LabelPicker(c, "L", []project.Label{{}}, []bool{false}, project.LabelPickerOptions{})
+	tt.Key(0, ui.KeyEnter)
+	r := tt.Find("Labels")
+	tt.ClickAt(ui.Point{X: r.X + 2*(76+38), Y: r.Y + 2*11})
+	if !slices.Equal(on.Peek(), []string{"lore", "ui"}) || changed != 2 {
+		t.Fatalf("Down, Enter, then a click on UI gave %v, changed %d", on.Peek(), changed)
+	}
+	x, y, _, _ := dots(r)
+	checked := func() bool { return count(tt, x+61, y+5, 8, 8, pixel.Good) > 0 }
+	if checked() {
+		t.Fatal("BUG shows a check")
+	}
+	uitest.Set(tt, on, []string{"bug"})
+	if !checked() {
+		t.Fatal("BUG set from outside shows no check")
+	}
+	uitest.MustPanic(t, "project: LabelPicker has a label with no name", func() {
+		view(t, 600, 200, func() {
+			project.LabelPicker("L", []project.Label{{}}, on, project.LabelPickerOptions{})
 		})
 	})
 }
 
 func TestPickersIgnoreKeysAsTheyTurnOff(t *testing.T) {
 	for _, inert := range []bool{false, true} {
-		who, off := -1, false
-		wd := newWorld()
-		tt := view(600, 200, wd, func(c *ui.Context) {
-			project.AssigneePicker(c, "Party", []string{"Aria"}, &who, project.AssigneePickerOptions{Disabled: off && !inert})
+		who, off := ui.NewSignal(""), ui.NewSignal(false)
+		tt := view(t, 600, 200, func() {
+			project.AssigneePicker("Party", opts("Aria"), who).Disabled(off)
 		})
 		tt.Key(0, ui.KeyTab)
 		tt.Key(0, ui.KeyRight)
+		who.Set("")
+		tt.Frame()
 		// Space, sent while on, lands as the picker turns off.
-		off, wd.inert = true, inert
+		if inert {
+			tt.Inert.Set(true)
+		} else {
+			off.Set(true)
+		}
 		tt.Key(0, ui.KeySpace)
-		if who != -1 {
-			t.Errorf("inert %v: Space as the picker turned off chose %d", inert, who)
+		if who.Peek() != "" {
+			t.Errorf("inert %v: Space as the picker turned off chose %q", inert, who.Peek())
 		}
 	}
 }
 
 func TestLabelPickerSurvivesFewerLabels(t *testing.T) {
-	labels := []project.Label{{Name: "A"}, {Name: "B"}, {Name: "C"}, {Name: "D"}}
-	on := make([]bool, 4)
-	tt := view(600, 200, newWorld(), func(c *ui.Context) {
-		project.LabelPicker(c, "Labels", labels, on, project.LabelPickerOptions{})
+	labels := ui.NewSignalFunc([]project.Label{{ID: "a", Name: "A"}, {ID: "b", Name: "B"}, {ID: "c", Name: "C"}, {ID: "d", Name: "D"}}, nil)
+	on := ui.NewSignalFunc([]string(nil), nil)
+	tt := view(t, 600, 200, func() {
+		project.LabelPicker("Labels", labels, on, project.LabelPickerOptions{})
 	})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnd)
-	labels, on = labels[:1], on[:1]
-	tt.Frame()
+	uitest.Set(tt, labels, labels.Peek()[:1])
 	tt.Key(0, ui.KeyEnter)
-	if !on[0] {
-		t.Fatal("Enter on the one label left did not toggle it")
+	if !slices.Equal(on.Peek(), []string{"a"}) {
+		t.Fatalf("Enter on the one label left gave %v", on.Peek())
 	}
 }

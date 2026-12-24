@@ -184,6 +184,10 @@ func TestPathBarClimbsToParents(t *testing.T) {
 
 func TestBrowsersRefuseNamelessThings(t *testing.T) {
 	cases := map[string]func(){
+		"twin folder IDs": func() {
+			root := files.Dir{ID: "c", Name: "C:", Dirs: []files.Dir{{ID: "c", Name: "X"}}}
+			files.FileExplorer("E", pixel.Fixed(root), ui.NewSignal("c"), ui.NewSignal(""), files.FileExplorerOptions{})
+		},
 		"a nameless folder": func() {
 			root := files.Dir{ID: "c", Name: "C:", Dirs: []files.Dir{{ID: "x"}}}
 			files.FileExplorer("E", pixel.Fixed(root), ui.NewSignal("c"), ui.NewSignal(""), files.FileExplorerOptions{})

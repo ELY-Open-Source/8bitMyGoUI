@@ -5,37 +5,32 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/overlay"
 )
 
 func TestDialogsHandTheFocusBack(t *testing.T) {
-	kinds := map[string]func(c *ui.Context, open *bool){
-		"confirm": func(c *ui.Context, open *bool) {
-			overlay.ConfirmDialog(c, "Sure?", open, overlay.ConfirmDialogOptions{})
+	kinds := map[string]func(open *ui.Signal[bool]){
+		"confirm": func(open *ui.Signal[bool]) { overlay.ConfirmDialog("Sure?", open, overlay.ConfirmDialogOptions{}) },
+		"choice": func(open *ui.Signal[bool]) {
+			overlay.ChoicePrompt("Pick", acts("A", "B"), open, overlay.ChoicePromptOptions{})
 		},
-		"choice": func(c *ui.Context, open *bool) {
-			overlay.ChoicePrompt(c, "Pick", []string{"A", "B"}, open, overlay.ChoicePromptOptions{})
+		"prompt": func(open *ui.Signal[bool]) {
+			overlay.PromptDialog("Name", sig(""), open, overlay.PromptDialogOptions{})
 		},
-		"prompt": func(c *ui.Context, open *bool) {
-			v := ""
-			overlay.PromptDialog(c, "Name", &v, open, overlay.PromptDialogOptions{})
-		},
-		"pause": func(c *ui.Context, open *bool) { overlay.PauseMenu(c, open, overlay.PauseMenuOptions{}) },
+		"pause": func(open *ui.Signal[bool]) { overlay.PauseMenu(open, overlay.PauseMenuOptions{}) },
 	}
 	for name, show := range kinds {
-		open := false
-		tt := view(500, 400, newClock(), false, func(c *ui.Context) {
-			if input.Button(c, "Opener", input.ButtonOptions{}).Clicked {
-				open = true
-			}
-			show(c, &open)
+		open := sig(false)
+		w := view(t, 500, 400, false, func() {
+			btn("Opener", func() { open.Set(true) })
+			show(open)
 		})
-		if err := tt.Click("Opener"); err != nil || !open || tt.Focused("Opener") {
-			t.Fatalf("%s: did not open with the focus inside (%v)", name, err)
+		w.Click("Opener")
+		if !open.Peek() || w.Focused("Opener") {
+			t.Fatalf("%s: did not open with the focus inside", name)
 		}
-		tt.Key(0, ui.KeyEscape)
-		if open || !tt.Focused("Opener") {
+		w.Key(0, ui.KeyEscape)
+		if open.Peek() || !w.Focused("Opener") {
 			t.Fatalf("%s: Escape left it open or the focus lost", name)
 		}
 	}

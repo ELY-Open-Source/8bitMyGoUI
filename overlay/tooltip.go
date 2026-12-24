@@ -3,9 +3,9 @@ package overlay
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/8bitMyGoUI/display"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
@@ -15,39 +15,23 @@ type TooltipOptions struct{}
 const tipWidth = 160
 
 // Tooltip bubbles text after 500 ms, or on keyboard focus.
-func Tooltip(c *ui.Context, text string, o TooltipOptions, trigger func()) ui.Element {
-	k := pixel.K(c)
-	wrap := ui.Box(c)
-	show := hint(c, wrap, 500*time.Millisecond)
+func Tooltip[T ui.StringValue](text T, o TooltipOptions, trigger func()) ui.Element {
+	need("Tooltip", "text", text)
+	words := pixel.Str(text)
+	need(named("Tooltip", words.Peek()), "trigger", trigger)
+	k := pixel.K()
+	wrap := ui.Box()
+	show := hint(wrap, 500*time.Millisecond)
 	wrap.Children(trigger)
-	if show {
-		bubble(c, wrap.Bounds(), func() {
-			tip := ui.Box(c).Role(ui.RoleTooltip).Label(text)
+	pixel.Show(show, func() {
+		bubble(wrap, 0, nil, func() {
+			tip := ui.Box().Role(ui.RoleTooltip).Label(words)
 			tip.Children(func() {
-				pixel.Text(c, text, pixel.TextOptions{Wrap: true}).Width(k.D(min(pixel.Measure(text), tipWidth)))
+				pixel.Text(words, pixel.TextOptions{Wrap: true}).Style(s.Width(func() s.Length {
+					return s.Length(k.D(min(pixel.Measure(words.Get()), tipWidth)))
+				}))
 			})
-		}, min(pixel.Measure(text), tipWidth)+16)
-	}
-	return wrap
-}
-
-// bubble floats content by b; w keeps it inside.
-func bubble(c *ui.Context, b ui.Rect, content func(), w int) ui.Element {
-	k := pixel.K(c)
-	ww, wh := c.Size()
-	x := max(0, min(b.X+b.W/2-k.D(8), ww-k.D(w)))
-	at := max(3, int((b.X+b.W/2-x)/k.Dot()))
-	var e ui.Element
-	ui.Overlay(c, func() {
-		e = ui.Box(c).Absolute().Left(x).PassThrough()
-		tail := display.Bottom
-		if b.Y > k.D(40) {
-			e.Bottom(wh - b.Y)
-		} else {
-			e.Top(b.Y + b.H)
-			tail = display.Top
-		}
-		e.Children(func() { display.Bubble(c, display.BubbleOptions{Tail: tail, At: at}, content) })
+		})
 	})
-	return e
+	return wrap
 }

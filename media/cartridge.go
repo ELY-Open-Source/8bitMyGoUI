@@ -17,8 +17,8 @@ type CartridgeOptions struct {
 }
 
 // Cartridge is a game cart with a sticker: art, title.
-func Cartridge(c *ui.Context, text string, o CartridgeOptions) ui.Element {
-	k := pixel.K(c)
+func Cartridge(text string, o CartridgeOptions) ui.Element {
+	k := pixel.K()
 	if o.Art != nil && (o.Art.W > 38 || o.Art.H > 22) {
 		panic("media: Cartridge Art is larger than 38 by 22")
 	}
@@ -26,8 +26,8 @@ func Cartridge(c *ui.Context, text string, o CartridgeOptions) ui.Element {
 	if len(title) > 2 {
 		panic(fmt.Sprintf("media: Cartridge Title %q needs %d lines", o.Title, len(title)))
 	}
-	return art(c, k, text, 56, 64).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := art(text).Style(size(k, 56, 64))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
 		// A handheld cart's top right corner is cut.
 		for y := range 64 {
 			w := 56 - max(0, 6-y)
@@ -55,7 +55,8 @@ func Cartridge(c *ui.Context, text string, o CartridgeOptions) ui.Element {
 		for i := range 4 {
 			g.HLine(25+i, 54+i, 7-2*i, pixel.Shade)
 		}
-	})
+	}, nil)
+	return el
 }
 
 // words fills micro lines w dots wide; long words panic.

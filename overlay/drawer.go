@@ -3,6 +3,7 @@ package overlay
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/display"
@@ -14,50 +15,45 @@ type DrawerOptions struct {
 	Side display.Side
 	// Size is its depth in dots; zero means 160.
 	Size int
-	// Disabled makes the content inert.
-	Disabled bool
-}
-
-type DrawerResult struct {
-	Element ui.Element
-	// Closed is Escape or a click outside.
-	Closed bool
+	// Disabled follows; it makes the content inert.
+	Disabled func() bool
+	// OnClose runs after Escape or a press outside.
+	OnClose func()
 }
 
 // Drawer slides a panel in from an edge in steps.
-func Drawer(c *ui.Context, text string, open *bool, o DrawerOptions, content func()) DrawerResult {
-	k := pixel.K(c)
+func Drawer(text string, open *ui.Signal[bool], o DrawerOptions, content func()) {
+	who := named("Drawer", text)
+	need(who, "open", open)
+	need(who, "content", content)
 	if o.Side > display.Right {
 		panic("overlay: unknown Drawer Side")
 	}
-	size := pixel.Or("Drawer Size", o.Size, 160)
-	home := ui.Box(c)
-	off := k.D(arriving(c, home, *open) * size / 4)
-	was := *open
-	var res DrawerResult
-	res.Element = ui.DialogBase(c, open, func(back, panel ui.Element) {
-		dim(k, back, pixel.Back, 8)
-		panel.Absolute().Label(text).Padding(k.D(8)).Focusable().FocusRing(false)
+	k, size, disabled := pixel.K(), pixel.Or("Drawer Size", o.Size, 160), pixel.Flag(o.Disabled)
+	shown := pixel.Dismissed(open, func() {
+		slog.Debug("8bit: drawer closed", "label", text)
+		if o.OnClose != nil {
+			o.OnClose()
+		}
+	})
+	mounted := open.Peek()
+	ui.Watch(open.Get, func(on, _ bool) { mounted = mounted && on })
+	pixel.DialogBase(shown, func(back, panel ui.Element) {
+		dim(back, backSlot, 8)
+		left := arriving(&mounted)
+		off := func() s.Length { return s.Offset(-k.D(left.Get() * size / 4)) }
+		panel.Label(text).Style(s.Position(s.Absolute), s.Padding(k.D(8)))
 		switch o.Side {
 		case display.Left:
-			panel.Top(0).Bottom(0).Left(-off).Width(k.D(size))
+			panel.Style(s.Top(0), s.Bottom(0), s.Left(off), s.Width(k.D(size)))
 		case display.Right:
-			panel.Top(0).Bottom(0).Right(-off).Width(k.D(size))
+			panel.Style(s.Top(0), s.Bottom(0), s.Right(off), s.Width(k.D(size)))
 		case display.Top:
-			panel.Left(0).Right(0).Top(-off).Height(k.D(size))
+			panel.Style(s.Left(0), s.Right(0), s.Top(off), s.Height(k.D(size)))
 		case display.Bottom:
-			panel.Left(0).Right(0).Bottom(-off).Height(k.D(size))
+			panel.Style(s.Left(0), s.Right(0), s.Bottom(off), s.Height(k.D(size)))
 		}
-		panel.Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
-			g.Frame(0, 0, g.W, g.H, pixel.Window, pixel.Face)
-		}).Children(func() {
-			pixel.Harbor(c, panel, func() { body(c, o.Disabled, content) })
-		})
+		frame(panel)
+		veiled(disabled.Get, content, s.Grow(1))
 	})
-	res.Closed = was && !*open
-	if res.Closed {
-		slog.Debug("8bit: drawer closed", "label", text)
-	}
-	return res
 }

@@ -3,6 +3,7 @@ package tabletop
 import (
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -11,7 +12,7 @@ import (
 
 type CoinFlipOptions struct {
 	// Cue tosses it: a new cue flips, then it lands.
-	Cue int
+	Cue func() int
 }
 
 // The coin's width and lift, a toss's frame by frame.
@@ -23,22 +24,25 @@ var (
 const coinUp = 18
 
 // CoinFlip tosses a coin on a new Cue.
-func CoinFlip(c *ui.Context, text string, heads bool, o CoinFlipOptions) ui.Element {
-	k := pixel.K(c)
-	word := k.Msg("tails")
-	if heads {
-		word = k.Msg("heads")
-	}
-	e := ui.Column(c).Gap(k.D(2)).AlignItems(ui.Center).AlignSelf(ui.Start).Role(ui.RoleGroup).Label(text).Description(word)
+func CoinFlip[V ui.BoolValue](text string, heads V, o CoinFlipOptions) ui.Element {
+	need("CoinFlip", text, "heads", heads)
+	k, up := pixel.K(), pixel.Bool(heads)
+	word := ui.NewMemo(func() string {
+		if up.Get() {
+			return k.Msg("heads")
+		}
+		return k.Msg("tails")
+	})
+	root := ui.Column().Style(s.Gap(k.D(2)), s.Align(s.Center), s.AlignSelf(s.Start)).Role(ui.RoleGroup).Label(text).Description(word)
 	// A toss turns twelve frames; reduced, it lands at once.
-	f := max(0, k.Shot(c, e, o.Cue, 15, len(turns)))
-	return e.Children(func() {
-		ui.Box(c).Size(k.D(26), k.D(26+coinUp)).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
-			w, y, up := 24, coinUp, heads
-			if f < len(turns) {
+	f := spin(k, o.Cue, 15, len(turns))
+	return root.Children(func() {
+		coin := ui.Box().Style(s.Width(k.D(26)), s.Height(k.D(26+coinUp))).Role(ui.RoleNone)
+		pixel.Paint(k, coin, func(g pixel.Canvas) {
+			w, y, crown := 24, coinUp, up.Peek()
+			if at := f.Peek(); at < len(turns) {
 				// Each half turn shows the other face.
-				w, y, up = turns[f], coinUp-toss[f], heads == (f/3%2 == 0)
+				w, y, crown = turns[at], coinUp-toss[at], crown == (at/3%2 == 0)
 			}
 			for dy := -12; dy <= 12; dy++ {
 				half := int(math.Round(float64(w) / 2 * math.Sqrt(1-float64(dy*dy)/144)))
@@ -49,16 +53,19 @@ func CoinFlip(c *ui.Context, text string, heads bool, o CoinFlipOptions) ui.Elem
 			}
 			if w == 24 {
 				face := icon.Star
-				if up {
+				if crown {
 					face = icon.Crown
 				}
 				g.Sprite(7, y+6, face, 0, pixel.Ink, 1)
 			}
+		}, func() {
+			up.Get()
+			f.Get()
 		})
-		if f >= len(turns) {
-			pixel.Text(c, word, pixel.TextOptions{})
-		} else {
-			ui.Box(c).Height(k.D(pixel.LineHeight))
-		}
+		pixel.Show(func() bool { return f.Get() >= len(turns) }, func() {
+			pixel.Text(word, pixel.TextOptions{})
+		}, func() {
+			ui.Box().Style(s.Height(k.D(pixel.LineHeight)))
+		})
 	})
 }

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -15,62 +16,79 @@ import (
 
 // Program is a START entry; with Programs, a submenu.
 type Program struct {
-	Name     string
+	ID, Name string
 	Icon     *pixel.Sprite
 	Programs []Program
 }
 
-type StartMenuOptions struct {
-	Disabled bool
-}
-
-type StartMenuResult struct {
-	Element ui.Element
-	// Launched is the program run this frame, as "GAMES/SNAKE".
-	Launched string
-}
-
-type startKey struct{}
-
 // start is the open menu: each open level's lit row.
 type start struct {
-	open bool
-	path []int
-	ptr  [2]float32
+	open *ui.Signal[bool]
+	path *ui.Signal[[]int]
+	all  *ui.Memo[[]Program]
+	run  func(path string)
 }
 
 const rowH = pixel.LineHeight + 2
 
 // StartMenu is the START button and its cascading programs.
-func StartMenu(c *ui.Context, text string, programs []Program, o StartMenuOptions) StartMenuResult {
-	k := pixel.K(c)
-	checkPrograms(programs)
-	off := o.Disabled || pixel.Current(c).Inert
-	b := input.Button(c, k.Msg("start"), input.ButtonOptions{Icon: icon.Gamepad, Label: text, Disabled: o.Disabled})
-	m := ui.Local(b.Element, startKey{}, func() start { return start{} })
+func StartMenu[V ui.ListValue[Program]](text string, programs V, onLaunch func(path string)) ui.Element {
+	k := pixel.K()
+	need(onLaunch != nil, "StartMenu", text, "non-nil onLaunch")
+	m := &start{
+		open: ui.NewSignal(false),
+		path: ui.NewSignalFunc([]int{0}, slices.Equal[[]int]),
+		all:  listed("StartMenu", text, programs, func(p Program) string { return p.ID }, checkPrograms),
+	}
+	m.run = func(path string) {
+		slog.Debug("8bit: start menu launched", "label", text, "program", path)
+		onLaunch(path)
+	}
 	// START keeps the focus and parks it while off.
-	if off {
-		m.open = false
-	}
-	res := StartMenuResult{Element: b.Element}
-	// It rises from a taskbar, so Up opens it too.
-	switch {
-	case b.Clicked && m.open:
-		m.open = false
-	case b.Clicked, !m.open && !off && pixel.Shortcut(b.Element, 0, ui.KeyUp):
-		m.open, m.path = true, []int{0}
-	}
-	if m.open {
-		m.fit(programs)
-		res.Launched = m.keys(b.Element.Shortcut, programs)
-	}
-	if run := m.list(c, k, b.Element, programs); run != "" {
-		res.Launched = run
-	}
-	if res.Launched != "" {
-		slog.Debug("8bit: start menu launched", "label", text, "program", res.Launched)
-	}
-	return res
+	ui.Watch(k.Inert().Get, func(off, _ bool) {
+		if off {
+			m.open.Set(false)
+		}
+	})
+	ui.Watch(func() int { return len(m.all.Get()) }, func(int, int) { m.fit() })
+	root := ui.Box()
+	// Turned off by the caller, an open menu closes.
+	root.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if k.Canvas(p, r).State(root).Disabled && m.open.Peek() {
+			ui.Current().Post(func() { m.open.Set(false) })
+		}
+	})
+	return root.Children(func() {
+		var b ui.Element
+		b = input.Button(k.Msg("start"), func() {
+			if m.open.Peek() {
+				m.open.Set(false)
+				return
+			}
+			m.show()
+		}, input.ButtonOptions{Icon: pixel.Fixed(icon.Gamepad), Label: text})
+		b.OnKey(func(ev ui.KeyEvent) bool {
+			if ev.Mods != 0 || k.Inert().Get() {
+				return false
+			}
+			// It rises from a taskbar, so Up opens it too.
+			if !m.open.Peek() {
+				if ev.Key != ui.KeyUp {
+					return false
+				}
+				m.show()
+				return true
+			}
+			return m.key(ev.Key)
+		})
+		m.list(k, b)
+	})
+}
+
+// show opens the menu on its first row.
+func (m *start) show() {
+	m.path.Set([]int{0})
+	m.open.Set(true)
 }
 
 // checkPrograms fails on blank, slashed or twin names.
@@ -78,13 +96,16 @@ func checkPrograms(ps []Program) {
 	if len(ps) == 0 {
 		panic("desk: a START menu level is empty")
 	}
-	seen := map[string]bool{}
+	seen, ids := map[string]bool{}, map[string]bool{}
 	for _, p := range ps {
 		sprite("StartMenu "+p.Name, p.Icon)
 		if p.Name == "" || strings.Contains(p.Name, "/") || seen[p.Name] {
 			panic(fmt.Sprintf("desk: START menu program %q is blank, slashed or twice", p.Name))
 		}
-		seen[p.Name] = true
+		if ids[p.ID] {
+			panic(fmt.Sprintf("desk: StartMenu %q duplicate key %v (keys must be unique)", p.Name, p.ID))
+		}
+		seen[p.Name], ids[p.ID] = true, true
 		if p.Programs != nil {
 			checkPrograms(p.Programs)
 		}
@@ -92,16 +113,16 @@ func checkPrograms(ps []Program) {
 }
 
 // fit trims the path to the programs now given.
-func (m *start) fit(ps []Program) {
-	items := ps
-	for d, i := range m.path {
+func (m *start) fit() {
+	items, path := m.all.Peek(), slices.Clone(m.path.Peek())
+	for d, i := range path {
 		if i >= len(items) {
-			m.path = append(m.path[:d], len(items)-1)
+			m.path.Set(append(path[:d], len(items)-1))
 			return
 		}
-		if d+1 < len(m.path) {
+		if d+1 < len(path) {
 			if items = items[i].Programs; items == nil {
-				m.path = m.path[:d+1]
+				m.path.Set(path[:d+1])
 				return
 			}
 		}
@@ -116,125 +137,144 @@ func level(ps []Program, path []int, depth int) []Program {
 	return ps
 }
 
-// launch closes the menu and names the path's program.
-func (m *start) launch(ps []Program) string {
-	names := make([]string, len(m.path))
-	for d, i := range m.path {
-		names[d] = level(ps, m.path, d)[i].Name
+// launch closes the menu and runs the path's program.
+func (m *start) launch(path []int) {
+	ps := m.all.Peek()
+	names := make([]string, len(path))
+	for d, i := range path {
+		names[d] = level(ps, path, d)[i].Name
 	}
-	m.open = false
-	return strings.Join(names, "/")
+	m.open.Set(false)
+	m.run(strings.Join(names, "/"))
 }
 
-// keys walks the deepest level; Right or Enter goes in.
-func (m *start) keys(short func(ui.Modifiers, ui.Key) bool, ps []Program) string {
-	down, up, left, right := short(0, ui.KeyDown), short(0, ui.KeyUp), short(0, ui.KeyLeft), short(0, ui.KeyRight)
-	enter, space := short(0, ui.KeyEnter), short(0, ui.KeySpace)
-	d := len(m.path) - 1
-	items := level(ps, m.path, d)
+// key walks the deepest level; Right or Enter goes in.
+func (m *start) key(key ui.Key) bool {
+	path := slices.Clone(m.path.Peek())
+	d := len(path) - 1
+	items := level(m.all.Peek(), path, d)
+	enter := key == ui.KeyEnter || key == ui.KeySpace
 	switch {
-	case down:
-		m.path[d] = (m.path[d] + 1) % len(items)
-	case up:
-		m.path[d] = (m.path[d] - 1 + len(items)) % len(items)
-	case left && d > 0:
-		m.path = m.path[:d]
-	case (right || enter || space) && items[m.path[d]].Programs != nil:
-		m.path = append(m.path, 0)
-	case enter || space:
-		return m.launch(ps)
+	case key == ui.KeyDown:
+		path[d] = (path[d] + 1) % len(items)
+	case key == ui.KeyUp:
+		path[d] = (path[d] - 1 + len(items)) % len(items)
+	case key == ui.KeyLeft:
+		if d > 0 {
+			path = path[:d]
+		}
+	case (key == ui.KeyRight || enter) && items[path[d]].Programs != nil:
+		path = append(path, 0)
+	case enter:
+		m.launch(path)
+		return true
+	default:
+		return key == ui.KeyRight
 	}
-	return ""
+	m.path.Set(path)
+	return true
 }
 
 // list shows each open level beside its parent row.
-func (m *start) list(c *ui.Context, k pixel.Kit, anchor ui.Element, ps []Program) string {
-	run := ""
-	ui.PopoverBase(c, anchor, &m.open, func(panel ui.Element) {
-		// Only a pointer that moves lights the row under it.
-		px, py, over := panel.PointerPosition()
-		moved := over && [2]float32{px, py} != m.ptr
-		m.ptr = [2]float32{px, py}
-		path := slices.Clone(m.path)
-		// Submenus grow away from START, so open rows hold still.
-		below, align := panel.Bounds().Y > anchor.Bounds().Y, ui.End
-		if below {
-			align = ui.Start
-		}
+func (m *start) list(k pixel.Kit, anchor ui.Element) {
+	pixel.PopoverBase(anchor, m.open, func(panel ui.Element) {
+		below := ui.NewSignal(false)
+		panel.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if under := panel.Bounds().Y > anchor.Bounds().Y; under != below.Peek() {
+				ui.Current().Post(func() { below.Set(under) })
+			}
+		})
+		panel.OnKey(func(ev ui.KeyEvent) bool { return ev.Mods == 0 && m.key(ev.Key) })
 		panel.Children(func() {
-			ui.Row(c).AlignItems(align).Children(func() {
-				shift := 0
+			// The columns are remade as the open levels change.
+			pixel.DynamicOn(func() string {
+				path := m.path.Get()
+				var names []string
 				for d := range path {
-					items := level(ps, path, d)
-					col := ui.Column(c).Padding(k.D(3))
-					// A submenu lines up with its parent row.
-					if d > 0 && below {
-						shift += path[d-1] * rowH
-						col.Margin(k.D(shift), 0, 0, 0)
+					for _, p := range level(m.all.Get(), path, d) {
+						names = append(names, p.ID)
 					}
-					if d > 0 && !below {
-						shift += (len(level(ps, path, d-1)) - 1 - path[d-1]) * rowH
-						col.Margin(0, 0, k.D(shift), 0)
-					}
-					col.Draw(func(p *ui.Painter, r ui.Rect) {
-						g := k.Canvas(p, r)
-						g.Frame(0, 0, g.W, g.H, pixel.Window, pixel.Face)
-					}).Children(func() {
-						ui.Row(c).Children(func() {
-							if d == 0 {
-								banner(c, k, len(items))
-							}
-							ui.Column(c).Children(func() {
-								for i, p := range items {
-									if r := m.row(c, k, p, d, i, moved); r == launched {
-										run = m.launch(ps)
-									}
-								}
-							})
-						})
-					})
+					names = append(names, "/")
 				}
-			})
+				return fmt.Sprint(below.Get(), path[:len(path)-1], names)
+			}, func(string) { m.columns(k, below.Peek()) })
 		})
 	})
-	return run
 }
 
-type rowEvent int
-
-const (
-	quiet rowEvent = iota
-	launched
-)
+// columns makes a framed column for each open level.
+func (m *start) columns(k pixel.Kit, below bool) {
+	ps, path := m.all.Peek(), m.path.Peek()
+	// Submenus grow away from START, so open rows hold still.
+	align := style.End
+	if below {
+		align = style.Start
+	}
+	ui.Row().Style(style.Align(align)).Children(func() {
+		shift := 0
+		for d := range path {
+			items := level(ps, path, d)
+			col := ui.Column().Style(style.Padding(k.D(3)))
+			// A submenu lines up with its parent row.
+			if d > 0 && below {
+				shift += path[d-1] * rowH
+				col.Style(style.Margin(k.D(shift), 0, 0, 0))
+			}
+			if d > 0 && !below {
+				shift += (len(level(ps, path, d-1)) - 1 - path[d-1]) * rowH
+				col.Style(style.Margin(0, 0, k.D(shift), 0))
+			}
+			pixel.Paint(k, col, func(g pixel.Canvas) {
+				g.Frame(0, 0, g.W, g.H, pixel.Window, pixel.Face)
+			}, nil)
+			col.Children(func() {
+				ui.Row().Children(func() {
+					if d == 0 {
+						banner(k, len(items))
+					}
+					ui.Column().Children(func() {
+						for i, p := range items {
+							m.row(k, p, d, i)
+						}
+					})
+				})
+			})
+		}
+	})
+}
 
 // row is one program; hover or click opens a submenu.
-func (m *start) row(c *ui.Context, k pixel.Kit, p Program, d, i int, moved bool) rowEvent {
+func (m *start) row(k pixel.Kit, p Program, d, i int) {
 	w := 20 + pixel.Measure(p.Name) + 16
-	row := ui.Row(c).Height(k.D(rowH)).MinWidth(k.D(w)).Role(ui.RoleListItem).Label(p.Name)
+	row := ui.Row().Key(p.ID).Style(style.Height(k.D(rowH)), style.MinWidth(k.D(w))).Role(ui.RoleListItem).Label(p.Name)
 	// open lights the row and shows its submenu, if any.
 	open := func() {
-		m.path = append(m.path[:d], i)
+		path := append(slices.Clone(m.path.Peek()[:d]), i)
 		if p.Programs != nil {
-			m.path = append(m.path, 0)
+			path = append(path, 0)
 		}
+		m.path.Set(path)
 	}
-	// A level a row before closed takes no input.
-	ev, alive := quiet, len(m.path) > d
-	shut := alive && m.path[d] == i && len(m.path) == d+1 && p.Programs != nil
-	if alive && moved && row.Hovered() && (m.path[d] != i || shut) {
-		open()
-		c.Invalidate()
-	}
-	if alive && row.Clicked() {
+	// Only a pointer that moves lights the row under it.
+	row.OnPointerMove(func(float32, float32) {
+		path := m.path.Peek()
+		shut := len(path) == d+1 && path[d] == i && p.Programs != nil
+		if len(path) > d && (path[d] != i || shut) {
+			open()
+		}
+	})
+	row.OnClick(func() {
+		if len(m.path.Peek()) <= d {
+			return
+		}
 		open()
 		if p.Programs == nil {
-			ev = launched
+			m.launch(m.path.Peek())
 		}
-	}
-	row.Draw(func(pt *ui.Painter, r ui.Rect) {
-		g := k.Canvas(pt, r)
+	})
+	pixel.Paint(k, row, func(g pixel.Canvas) {
 		ink := pixel.Ink
-		if len(m.path) > d && m.path[d] == i {
+		if path := m.path.Peek(); len(path) > d && path[d] == i {
 			g.Rect(0, 0, g.W, g.H, pixel.Accent)
 			ink = pixel.AccentInk
 		}
@@ -245,17 +285,16 @@ func (m *start) row(c *ui.Context, k pixel.Kit, p Program, d, i int, moved bool)
 				g.VLine(g.W-8+j, g.H/2-3+j, 7-2*j, ink)
 			}
 		}
-	})
-	return ev
+	}, func() { m.path.Get() })
 }
 
 // banner is START's dithered side strip.
-func banner(c *ui.Context, k pixel.Kit, rows int) {
-	ui.Box(c).Size(k.D(10), k.D(rows*rowH)).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+func banner(k pixel.Kit, rows int) {
+	el := ui.Box().Style(style.Width(k.D(10)), style.Height(k.D(rows*rowH))).Role(ui.RoleNone)
+	pixel.Paint(k, el, func(g pixel.Canvas) {
 		for b := range 17 {
 			top, foot := b*g.H/17, (b+1)*g.H/17
 			g.Dither(0, top, g.W, foot-top, pixel.Accent, pixel.Magic, 16-b)
 		}
-	})
+	}, nil)
 }

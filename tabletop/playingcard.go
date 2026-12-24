@@ -1,6 +1,7 @@
 package tabletop
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -8,18 +9,32 @@ import (
 
 type PlayingCardOptions struct {
 	// Back shows the card face down.
-	Back bool
+	Back func() bool
 }
 
 // PlayingCard is a card: rank and suit, or its back.
-func PlayingCard(c *ui.Context, cd Card, o PlayingCardOptions) ui.Element {
-	k := pixel.K(c)
-	cd.check("PlayingCard")
-	name := cd.name(k)
-	if o.Back {
-		name = k.Msg("card_back")
+func PlayingCard(cd func() Card, o PlayingCardOptions) ui.Element {
+	if cd == nil {
+		panic("tabletop: PlayingCard requires non-nil card")
 	}
-	return ui.Box(c).Size(k.D(cardW), k.D(cardH)).Role(ui.RoleImage).Label(name).Draw(func(p *ui.Painter, r ui.Rect) {
-		drawCard(k.Canvas(p, r), 0, 0, cd, o.Back)
+	k, back := pixel.K(), pixel.Flag(o.Back)
+	shown := follow(func() Card {
+		c := cd()
+		c.check("PlayingCard")
+		return c
 	})
+	name := func() string {
+		if back.Get() {
+			return k.Msg("card_back")
+		}
+		return shown.Get().name(k)
+	}
+	el := ui.Box().Style(s.Width(k.D(cardW)), s.Height(k.D(cardH))).Role(ui.RoleImage).Label(name)
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		drawCard(g, 0, 0, shown.Peek(), back.Peek())
+	}, func() {
+		shown.Get()
+		back.Get()
+	})
+	return el
 }

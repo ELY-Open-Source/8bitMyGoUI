@@ -3,6 +3,7 @@ package overlay
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/layout"
@@ -11,49 +12,58 @@ import (
 )
 
 type ChoicePromptOptions struct {
-	Disabled bool
+	// Disabled follows; Escape and a press outside still close.
+	Disabled func() bool
+	// OnAction hears the choice after the dialog closed.
+	OnAction func(id string)
+	// OnClose runs after Escape or a press outside.
+	OnClose func()
 }
-
-type ChoicePromptResult struct {
-	Element ui.Element
-	// Chosen is the choice taken this frame, or -1.
-	Chosen int
-	// Canceled is Escape or a click outside.
-	Canceled bool
-}
-
-type choiceKey struct{}
 
 // ChoicePrompt asks a question; a hand picks, or keys 1–9.
-func ChoicePrompt(c *ui.Context, question string, choices []string, open *bool, o ChoicePromptOptions) ChoicePromptResult {
-	k := pixel.K(c)
-	if len(choices) == 0 {
+func ChoicePrompt[Q ui.StringValue, V ui.ListValue[Action]](question Q, choices V, open *ui.Signal[bool], o ChoicePromptOptions) {
+	need("ChoicePrompt", "question", question)
+	words := pixel.Str(question)
+	who := named("ChoicePrompt", words.Peek())
+	need(who, "choices", choices)
+	need(who, "open", open)
+	if l, fixed := any(choices).([]Action); fixed && len(l) == 0 {
 		panic("overlay: ChoicePrompt has no choices")
 	}
-	home := ui.Box(c)
-	cur := ui.Local(home, choiceKey{}, func() int { return 0 })
-	was := *open
-	res := ChoicePromptResult{Chosen: -1}
-	res.Element = ui.DialogBase(c, open, func(back, panel ui.Element) {
-		dim(k, back, pixel.Back, 4)
-		panel.Width(k.D(180)).Label(question).Focusable().FocusRing(false).Children(func() {
-			pixel.Harbor(c, panel, func() {
-				layout.Window(c, layout.WindowOptions{}, func() {
-					text.Paragraph(c, question, text.ParagraphOptions{})
-					ui.Box(c).Height(k.D(6))
-					if i := choose(c, question, choices, cur, true, o.Disabled); i >= 0 {
-						res.Chosen, *open = i, false
-					}
-				})
-			})
+	read := listOf[Action](choices)
+	list := func() []Action {
+		l := read()
+		ids := make([]string, len(l))
+		for i, a := range l {
+			ids[i] = a.ID
+		}
+		checkIDs(who, ids)
+		return l
+	}
+	k, disabled := pixel.K(), pixel.Flag(o.Disabled)
+	shown := pixel.Dismissed(open, func() {
+		slog.Debug("8bit: choice", "question", words.Peek(), "chosen", -1)
+		if o.OnClose != nil {
+			o.OnClose()
+		}
+	})
+	answer := func(id string) {
+		slog.Debug("8bit: choice", "question", words.Peek(), "chosen", id)
+		open.Set(false)
+		if o.OnAction != nil {
+			o.OnAction(id)
+		}
+	}
+	pixel.DialogBase(shown, func(back, panel ui.Element) {
+		dim(back, backSlot, 4)
+		panel.Label(words).Style(s.Width(k.D(180)))
+		cur := ui.NewSignal(0)
+		layout.Window(layout.WindowOptions{}, func() {
+			veiled(disabled.Get, func() {
+				text.Paragraph(words, text.ParagraphOptions{})
+				ui.Box().Style(s.Height(k.D(6)))
+				choose(words.Peek(), list, cur, true, answer)
+			}, s.Align(s.Stretch))
 		})
 	})
-	res.Canceled = was && !*open && res.Chosen < 0
-	if !*open {
-		*cur = 0
-	}
-	if res.Chosen >= 0 || res.Canceled {
-		slog.Debug("8bit: choice", "question", question, "chosen", res.Chosen)
-	}
-	return res
 }

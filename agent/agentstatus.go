@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -19,10 +20,15 @@ type AgentStatusOptions struct {
 var halo = ring(17)
 
 // AgentStatus rings a portrait: idle, working, blocked or done.
-func AgentStatus(c *ui.Context, text string, s Status, o AgentStatusOptions) ui.Element {
-	k := pixel.K(c)
+func AgentStatus(text string, s func() Status, o AgentStatusOptions) ui.Element {
+	need("AgentStatus", text, "s", s)
+	k := pixel.K()
 	face := portrait("AgentStatus", o.Portrait)
-	word, slot := s.look(k)
+	now := ui.NewMemo(func() Status {
+		st := s()
+		st.look(k)
+		return st
+	})
 	// The widest word sets the width, so it never jumps.
 	w := 40
 	for st := Idle; st <= Done; st++ {
@@ -30,8 +36,13 @@ func AgentStatus(c *ui.Context, text string, s Status, o AgentStatusOptions) ui.
 		w = max(w, pixel.Measure(wd))
 	}
 	cx, cy := w/2, 18
-	return ui.Box(c).Size(k.D(w), k.D(52)).Role(ui.RoleStatus).Label(text).Description(word).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := ui.Box().Style(style.Width(k.D(w)), style.Height(k.D(52))).Role(ui.RoleStatus).Label(text).Description(func() string {
+		word, _ := now.Get().look(k)
+		return word
+	})
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		s := now.Peek()
+		word, slot := s.look(k)
 		switch s {
 		case Idle:
 			for i, d := range halo {
@@ -61,7 +72,8 @@ func AgentStatus(c *ui.Context, text string, s Status, o AgentStatusOptions) ui.
 		}
 		g.Sprite(cx-face.W, cy-face.H, face, 0, pixel.Ink, 2)
 		g.Text((w-pixel.Measure(word))/2, 36, word, slot, 1)
-	})
+	}, func() { now.Get() })
+	return el
 }
 
 // ring is a midpoint circle's dots, clockwise from the top.

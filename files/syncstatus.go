@@ -90,7 +90,7 @@ var syncs = [...]struct {
 
 // SyncStatus is a cloud: synced, syncing (arrows turning) or failed.
 func SyncStatus(state func() SyncState, o SyncStatusOptions) ui.Element {
-	need("SyncStatus", "", "state", state)
+	needPart("SyncStatus", "state", state)
 	k := pixel.K()
 	now := ui.NewMemo(func() SyncState {
 		v := state()

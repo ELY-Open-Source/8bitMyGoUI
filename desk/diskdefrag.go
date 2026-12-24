@@ -5,7 +5,9 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"slices"
+	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -16,22 +18,16 @@ type DiskDefragOptions struct {
 	Blocks int
 	// Seed scatters the files; zero takes the clock.
 	Seed uint64
+	// OnDone hears the last block fall in place.
+	OnDone func()
 }
-
-type DiskDefragResult struct {
-	Element ui.Element
-	// Done is the frame the last block falls in place.
-	Done bool
-}
-
-type defragKey struct{}
 
 // disk is the first layout, its swaps and moves made.
 type disk struct {
-	from        []int
-	plan        [][2]int
-	moves, last int
-	done        bool
+	from []int
+	plan [][2]int
+	last int
+	done bool
 }
 
 // files color the six files on the disk.
@@ -40,57 +36,67 @@ var files = []pixel.Slot{pixel.Info, pixel.Good, pixel.Magic, pixel.Accent, pixe
 const dblock, dcols = 6, 32
 
 // DiskDefrag moves scattered blocks into order while running.
-func DiskDefrag(c *ui.Context, text string, running bool, o DiskDefragOptions) DiskDefragResult {
-	k := pixel.K(c)
+func DiskDefrag[V ui.BoolValue](text string, running V, o DiskDefragOptions) ui.Element {
+	k := pixel.K()
 	n := pixel.Or("DiskDefrag Blocks", o.Blocks, 160)
-	e := ui.Box(c).Role(ui.RoleProgress).Label(text)
-	d := ui.Local(e, defragKey{}, func() disk {
-		seed := o.Seed
-		if seed == 0 {
-			seed = uint64(k.Now().UnixNano())
-		}
-		from := scatter(n, seed)
-		return disk{from: from, plan: swaps(from), last: -1}
-	})
-	if len(d.from) != n {
-		panic(fmt.Sprintf("desk: DiskDefrag went from %d blocks to %d", len(d.from), n))
+	on := pixel.Bool(running)
+	seed := o.Seed
+	if seed == 0 {
+		seed = uint64(ui.Current().Now().UnixNano())
 	}
+	from := scatter(n, seed)
+	d := disk{from: from, plan: swaps(from), last: -1}
+	moves := ui.NewSignal(0)
+	c := ui.Current()
 	// A loader keeps time: it runs on under Reduce Motion.
-	if running && d.moves < len(d.plan) {
-		tick := k.Tick(c, 15)
+	busy := func() bool { return on.Get() && moves.Get() < len(d.plan) }
+	now := frames(15, busy)
+	ui.Watch(func() int {
+		if !busy() {
+			return -1
+		}
+		// now is stale as a stopped clock starts anew.
+		now.Get()
+		return int(c.Now().UnixNano() / int64(time.Second/15))
+	}, func(tick, _ int) {
 		// A clock stepping back moves nothing; a long gap, four.
-		if d.last >= 0 {
-			d.moves = min(len(d.plan), d.moves+max(0, min(tick-d.last, 4)))
+		if tick >= 0 && d.last >= 0 {
+			moves.Set(min(len(d.plan), moves.Peek()+max(0, min(tick-d.last, 4))))
 		}
 		d.last = tick
-	} else {
-		d.last = -1
-	}
-	res := DiskDefragResult{Element: e, Done: d.moves == len(d.plan) && !d.done}
-	d.done = d.moves == len(d.plan)
-	cells := slices.Clone(d.from)
-	for _, s := range d.plan[:d.moves] {
-		cells[s[0]], cells[s[1]] = cells[s[1]], cells[s[0]]
-	}
+	})
+	ui.Watch(func() bool { return moves.Get() == len(d.plan) }, func(done, _ bool) {
+		if !done || d.done {
+			return
+		}
+		d.done = true
+		slog.Debug("8bit: defrag done", "label", text, "moves", moves.Peek())
+		if o.OnDone != nil {
+			o.OnDone()
+		}
+	})
+	status := ui.NewMemo(func() string {
+		pct := 100
+		if len(d.plan) > 0 {
+			pct = 100 * moves.Get() / len(d.plan)
+		}
+		return fmt.Sprintf(k.Msg("percent_done"), pct)
+	})
 	want := slices.Clone(d.from)
 	slices.SortFunc(want, func(a, b int) int { return order(a) - order(b) })
-	read, write := -1, -1
-	if running && d.moves > 0 && !d.done {
-		read, write = d.plan[d.moves-1][0], d.plan[d.moves-1][1]
-	}
-	pct := 100
-	if len(d.plan) > 0 {
-		pct = 100 * d.moves / len(d.plan)
-	}
-	status := fmt.Sprintf(k.Msg("percent_done"), pct)
-	e.Description(status)
-	if res.Done {
-		slog.Debug("8bit: defrag done", "label", text, "moves", d.moves)
-	}
 	rows := (n + dcols - 1) / dcols
 	w, h := dcols*dblock+4, rows*dblock+4
-	e.Size(k.D(w), k.D(h+pixel.LineHeight+2)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	e := ui.Box().Role(ui.RoleProgress).Label(text).Description(status).Style(style.Width(k.D(w)), style.Height(k.D(h+pixel.LineHeight+2)))
+	pixel.Paint(k, e, func(g pixel.Canvas) {
+		at := moves.Peek()
+		cells := slices.Clone(d.from)
+		for _, s := range d.plan[:at] {
+			cells[s[0]], cells[s[1]] = cells[s[1]], cells[s[0]]
+		}
+		read, write := -1, -1
+		if on.Peek() && at > 0 && at < len(d.plan) {
+			read, write = d.plan[at-1][0], d.plan[at-1][1]
+		}
 		g.Frame(0, 0, w, h, pixel.Sunken, pixel.Well)
 		for i, f := range cells {
 			x, y := 2+i%dcols*dblock, 2+i/dcols*dblock
@@ -109,9 +115,13 @@ func DiskDefrag(c *ui.Context, text string, running bool, o DiskDefragOptions) D
 				}
 			}
 		}
-		g.Text(0, h+2, status, pixel.Ink, 1)
+		g.Text(0, h+2, status.Peek(), pixel.Ink, 1)
+	}, func() {
+		moves.Get()
+		on.Get()
+		status.Get()
 	})
-	return res
+	return e
 }
 
 // order sorts files first, by number, and free blocks last.

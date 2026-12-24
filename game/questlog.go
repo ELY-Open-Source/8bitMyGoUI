@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/data"
@@ -11,58 +12,79 @@ import (
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type QuestLogOptions struct {
-	Disabled bool
-}
-
-type QuestLogResult struct {
-	Element ui.Element
-	Changed bool
-}
-
 // QuestLog lists quests; the chosen one is tracked and detailed.
-func QuestLog(c *ui.Context, text string, quests []Quest, tracked *int, o QuestLogOptions) QuestLogResult {
-	k := pixel.K(c)
-	if len(quests) == 0 || *tracked < 0 || *tracked >= len(quests) {
-		panic(fmt.Sprintf("game: QuestLog tracks %d of %d", *tracked, len(quests)))
+func QuestLog[V ui.ListValue[Quest]](text string, quests V, tracked *ui.Signal[string]) ui.Element {
+	k := pixel.K()
+	need("QuestLog", text, "non-nil tracked signal", tracked)
+	read := reader[Quest]("QuestLog", text, quests)
+	all := followed(read, func(list []Quest) {
+		unique("QuestLog", text, list, questID)
+		for _, q := range list {
+			q.check()
+		}
+	})
+	at := ui.NewMemo(func() int {
+		list := all.Get()
+		i := place(list, tracked.Get(), questID)
+		if i < 0 && len(list) > 0 {
+			panic(fmt.Sprintf("game: QuestLog tracks %d of %d", i, len(list)))
+		}
+		return i
+	})
+	if x, ok := any(quests).([]Quest); ok && len(x) == 0 {
+		panic("game: QuestLog tracks -1 of 0")
 	}
-	for _, q := range quests {
-		q.check()
+	at.Peek()
+	// chosen is the tracked quest; none is an empty one.
+	chosen := func() Quest {
+		if i := at.Get(); i >= 0 {
+			return all.Get()[i]
+		}
+		return Quest{}
 	}
-	row := ui.Row(c).Gap(k.D(10)).AlignItems(ui.Start)
-	res := QuestLogResult{Element: row}
-	row.Children(func() {
-		r := data.List(c, text, len(quests), tracked, data.ListOptions{Height: 6 * pixel.LineHeight, Disabled: o.Disabled}, func(i int) string { return quests[i].Title }, func(i int) {
-			ui.Row(c).Gap(k.D(3)).AlignItems(ui.Center).Children(func() {
-				mark, ink := icon.Flag, pixel.Accent
-				switch {
-				case i == *tracked:
-				case quests[i].done():
-					mark, ink = icon.Check, pixel.Good
-				default:
-					mark = nil
-				}
-				ui.Box(c).Size(k.D(12), k.D(12)).Draw(func(p *ui.Painter, r ui.Rect) {
-					if mark != nil {
-						k.Canvas(p, r).Sprite(0, 0, mark, 0, ink, 1)
-					}
+	// now is id's quest as it stands.
+	now := func(id string) Quest {
+		list := all.Get()
+		if i := place(list, id, questID); i >= 0 {
+			return list[i]
+		}
+		return Quest{}
+	}
+	root := ui.Row().Style(style.Gap(k.D(10)), style.Align(style.Start))
+	return root.Children(func() {
+		list := data.List(text, all, questID, tracked, data.ListOptions[Quest]{Height: 6 * pixel.LineHeight},
+			func(q Quest) string { return q.Title }, func(q Quest) {
+				id := q.ID
+				ui.Row().Style(style.Gap(k.D(3)), style.Align(style.Center)).Children(func() {
+					box := ui.Box()
+					sized(k, box, func() int { return 12 }, func() int { return 12 })
+					pixel.Paint(k, box, func(g pixel.Canvas) {
+						switch {
+						case tracked.Peek() == id:
+							g.Sprite(0, 0, icon.Flag, 0, pixel.Accent, 1)
+						case now(id).done():
+							g.Sprite(0, 0, icon.Check, 0, pixel.Good, 1)
+						}
+					}, func() {
+						tracked.Get()
+						now(id)
+					})
+					pixel.Text(func() string { return now(id).Title }, pixel.TextOptions{Pick: func(*pixel.Palette) pixel.Slot {
+						if now(id).done() {
+							return pixel.Faint
+						}
+						return pixel.Ink
+					}})
 				})
-				slot := pixel.Ink
-				if quests[i].done() {
-					slot = pixel.Faint
-				}
-				pixel.Text(c, quests[i].Title, pixel.TextOptions{Slot: slot})
 			})
+		list.Style(style.Width(k.D(128)))
+		list.OnChange(func() {
+			slog.Debug("8bit: quest tracked", "label", text, "quest", now(tracked.Peek()).Title)
+			root.SetChanged()
 		})
-		r.Element.Width(k.D(128))
-		res.Changed = r.Changed
-		ui.Column(c).Gap(k.D(2)).Children(func() {
-			pixel.Text(c, k.Msg("tracking"), pixel.TextOptions{Slot: pixel.Faint})
-			QuestTracker(c, quests[*tracked], QuestTrackerOptions{})
+		ui.Column().Style(style.Gap(k.D(2))).Children(func() {
+			pixel.Text(k.Msg("tracking"), pixel.TextOptions{Slot: pixel.Faint})
+			QuestTracker(chosen, QuestTrackerOptions{})
 		})
 	})
-	if res.Changed {
-		slog.Debug("8bit: quest tracked", "label", text, "quest", quests[*tracked].Title)
-	}
-	return res
 }

@@ -4,42 +4,38 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type TunerOptions struct {
-	Disabled bool
-}
-
-type TunerResult struct {
-	Element ui.Element
-	Changed bool
-}
-
-// Tuner sets *mhz on the FM dial by tenths.
-func Tuner(c *ui.Context, text string, mhz *float64, o TunerOptions) TunerResult {
-	k := pixel.K(c)
+// Tuner sets mhz on the FM dial by tenths.
+func Tuner(text string, mhz *ui.Signal[float64]) ui.Element {
+	need("Tuner", text, "mhz", mhz)
+	k := pixel.K()
 	const lo, hi = 87.5, 108.0
-	if !(*mhz >= lo && *mhz <= hi) {
-		panic(fmt.Sprintf("media: Tuner %v MHz outside FM", *mhz))
-	}
-	var res TunerResult
+	check(func() {
+		if f := mhz.Get(); !(f >= lo && f <= hi) {
+			panic(fmt.Sprintf("media: Tuner %v MHz outside FM", f))
+		}
+	})
 	// The glass holds the scale; the scale is the slider.
-	res.Element = ui.Box(c).Size(k.D(176), k.D(32)).PaddingX(k.D(8)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	glass := ui.Box().Style(size(k, 176, 32), style.PaddingX(k.D(8)))
+	pixel.Paint(k, glass, func(g pixel.Canvas) {
 		g.Frame(0, 0, 176, 32, pixel.Sunken, pixel.Well)
 		g.Dither(2, 2, 172, 28, pixel.Well, pixel.Warn, 3)
 		g.HLine(8, 24, 162, pixel.Ink)
 		g.Micro(150, 26, "MHZ", pixel.Faint, 1)
-	}).Children(func() {
-		shell, st, changed := input.SlideBase(c, text, mhz, input.RailOptions{Min: lo, Max: hi, Step: 0.1, Disabled: o.Disabled})
-		res.Changed = changed
-		at := *mhz
-		shell.Size(k.D(160), k.D(32)).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+	}, nil)
+	return glass.Children(func() {
+		el := input.SlideBase(text, mhz, input.RailOptions{Min: lo, Max: hi, Step: 0.1}).Style(size(k, 160, 32))
+		el.OnChange(func() {
+			slog.Debug("8bit: tuner", "label", text, "mhz", mhz.Peek())
+			glass.SetChanged()
+		})
+		pixel.Paint(k, el, func(g pixel.Canvas) {
 			// The dot under the pointer is the frequency it sets.
 			x := func(f float64) int { return int((f - lo) / (hi - lo) * 160) }
 			for f := 88; f <= 108; f++ {
@@ -51,12 +47,8 @@ func Tuner(c *ui.Context, text string, mhz *float64, o TunerOptions) TunerResult
 				}
 				g.VLine(x(float64(f)), 24-h, h, pixel.Ink)
 			}
-			g.Rect(x(at), 3, 2, 26, pixel.Bad)
-			g.Finish(st)
-		})
+			g.Rect(x(mhz.Peek()), 3, 2, 26, pixel.Bad)
+			g.Finish(g.State(el))
+		}, func() { mhz.Get() })
 	})
-	if res.Changed {
-		slog.Debug("8bit: tuner", "label", text, "mhz", *mhz)
-	}
-	return res
 }

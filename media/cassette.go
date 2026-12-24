@@ -13,25 +13,27 @@ import (
 type CassetteOptions struct {
 	// Title is written on the label in the micro font.
 	Title   string
-	Playing bool
+	Playing func() bool
 	// Progress, 0 to 1, is tape on the right reel.
-	Progress float64
+	Progress func() float64
 }
 
 // Cassette turns its reels while playing; tape winds right.
-func Cassette(c *ui.Context, text string, o CassetteOptions) ui.Element {
-	k := pixel.K(c)
-	if !(o.Progress >= 0 && o.Progress <= 1) {
-		panic(fmt.Sprintf("media: Cassette Progress %v outside 0–1", o.Progress))
-	}
+func Cassette(text string, o CassetteOptions) ui.Element {
+	k, playing, progress := pixel.K(), pixel.Flag(o.Playing), pixel.Flag(o.Progress)
+	check(func() {
+		if p := progress.Get(); !(p >= 0 && p <= 1) {
+			panic(fmt.Sprintf("media: Cassette Progress %v outside 0–1", p))
+		}
+	})
 	title := strings.ToUpper(o.Title)
 	if !pixel.MicroOK(title) || pixel.MicroWidth(title) > 52 {
 		panic(fmt.Sprintf("media: Cassette Title %q does not fit the label", o.Title))
 	}
-	e := art(c, k, text, 64, 40)
-	frame := turned(c, k, e, o.Playing, 8) % 2
-	return e.Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := art(text).Style(size(k, 64, 40))
+	var reels turn
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		frame := reels.turned(g, playing.Peek(), 8) % 2
 		body, line := dark(k)
 		g.Frame(0, 0, 64, 40, pixel.Raised, pixel.Face)
 		g.Rect(4, 3, 56, 26, pixel.Lit)
@@ -39,7 +41,7 @@ func Cassette(c *ui.Context, text string, o CassetteOptions) ui.Element {
 		g.Rect(4, 11, 56, 2, pixel.Accent)
 		g.Rect(14, 14, 36, 13, body)
 		// Packs trade tape as it plays.
-		wound := int(math.Round(o.Progress * 3))
+		wound := int(math.Round(progress.Peek() * 3))
 		for i, cx := range []int{23, 40} {
 			pack := 3 + wound
 			if i == 0 {
@@ -62,5 +64,9 @@ func Cassette(c *ui.Context, text string, o CassetteOptions) ui.Element {
 			g.HLine(x-1, 34, 3, pixel.Shade)
 			g.VLine(x, 33, 3, pixel.Shade)
 		}
+	}, func() {
+		playing.Get()
+		progress.Get()
 	})
+	return el
 }

@@ -14,23 +14,39 @@ type ATBGaugeOptions struct {
 	Width int
 }
 
+// gauge follows a 0–1 value, checked.
+func gauge[V ui.FloatValue](name, label string, value V) *ui.Memo[float64] {
+	need(name, label, "non-nil value", value)
+	read := pixel.Num(value)
+	m := ui.NewMemo(func() float64 {
+		v := read.Get()
+		if !(v >= 0 && v <= 1) {
+			panic(fmt.Sprintf("game: %s value %v outside 0–1", name, v))
+		}
+		return v
+	})
+	m.Peek()
+	return m
+}
+
 // ATBGauge fills as a turn nears; full, it flashes READY.
-func ATBGauge(c *ui.Context, text string, value float64, o ATBGaugeOptions) ui.Element {
-	k := pixel.K(c)
-	if !(value >= 0 && value <= 1) {
-		panic(fmt.Sprintf("game: ATBGauge value %v outside 0–1", value))
-	}
+func ATBGauge[V ui.FloatValue](text string, value V, o ATBGaugeOptions) ui.Element {
+	k := pixel.K()
+	read := gauge("ATBGauge", text, value)
 	w := pixel.Or("ATBGauge Width", o.Width, 64)
 	ready := k.Msg("ready")
 	fits("ATBGauge", w, text, ready)
-	state := strconv.Itoa(int(value*100)) + "%"
-	if value == 1 {
-		state = ready
-	}
 	// Both labels sit on one line, tall enough for either.
 	top := max(headH(text), headH(ready))
-	return ui.Box(c).Role(ui.RoleMeter).Label(text).Description(state).Size(k.D(w), k.D(top+8)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := ui.Box().Role(ui.RoleMeter).Label(text).Description(func() string {
+		if v := read.Get(); v != 1 {
+			return strconv.Itoa(int(v*100)) + "%"
+		}
+		return ready
+	})
+	sized(k, el, func() int { return w }, func() int { return top + 8 })
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		value := read.Peek()
 		tag(g, 0, top-2-tagH(text), text, pixel.Ink)
 		if value < 1 {
 			meter(g, 0, top, w, 8, value, pixel.Info)
@@ -46,5 +62,6 @@ func ATBGauge(c *ui.Context, text string, value float64, o ATBGaugeOptions) ui.E
 		if lit {
 			tag(g, w-tagW(ready), top-2-tagH(ready), ready, pixel.Warn)
 		}
-	})
+	}, func() { read.Get() })
+	return el
 }

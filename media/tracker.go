@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 
 	"github.com/egoist/mygo/ui"
 
@@ -18,48 +19,62 @@ type Row struct {
 	Instrument, Volume int
 }
 
-type TrackerOptions struct {
-	Disabled bool
-}
-
-type TrackerResult struct {
-	Element ui.Element
-	Changed bool
-}
-
 var noteForm = regexp.MustCompile(`^[A-G][-#][0-9]$`)
 
 // Tracker edits rows: piano letters write notes, Delete rests.
-func Tracker(c *ui.Context, text string, rows []Row, cur *int, o TrackerOptions) TrackerResult {
-	k := pixel.K(c)
-	if *cur < 0 || *cur >= len(rows) {
-		panic(fmt.Sprintf("media: Tracker cursor %d of %d rows", *cur, len(rows)))
-	}
-	for i, r := range rows {
-		if r.Note != "" && (!noteForm.MatchString(r.Note) || r.Instrument < 1 || r.Instrument > 99 || r.Volume < 0 || r.Volume > 64) {
-			panic(fmt.Sprintf("media: Tracker row %d is %+v", i, r))
+func Tracker(text string, rows *ui.Signal[[]Row], cur *ui.Signal[int]) ui.Element {
+	need("Tracker", text, "rows", rows)
+	need("Tracker", text, "cur", cur)
+	k := pixel.K()
+	check(func() {
+		all, at := rows.Get(), cur.Get()
+		if at < 0 || at >= len(all) {
+			panic(fmt.Sprintf("media: Tracker cursor %d of %d rows", at, len(all)))
 		}
-	}
-	shell, base, st, _ := pixel.Pad(c, text, 1, len(rows), 52, 7, cur, o.Disabled)
-	res := TrackerResult{Element: shell}
-	if !base.IsDisabled() {
-		for _, semi := range played(base) {
-			write(rows, *cur, cell(semi))
-			res.Changed = true
-			slog.Debug("8bit: tracker", "label", text, "row", *cur, "note", rows[*cur].Note)
-			*cur = min(len(rows)-1, *cur+1)
+		for i, r := range all {
+			if r.Note != "" && (!noteForm.MatchString(r.Note) || r.Instrument < 1 || r.Instrument > 99 || r.Volume < 0 || r.Volume > 64) {
+				panic(fmt.Sprintf("media: Tracker row %d is %+v", i, r))
+			}
 		}
-		if pixel.Shortcut(base, 0, ui.KeyDelete) || pixel.Shortcut(base, 0, ui.KeyBackspace) {
-			rows[*cur], res.Changed = Row{}, true
-			slog.Debug("8bit: tracker", "label", text, "row", *cur, "note", "")
+	})
+	el := pixel.Pad(text, func() pixel.Cells { return pixel.Cells{Cols: 1, N: len(rows.Get()), W: 52, H: 7} }, cur, nil)
+	el.OnKey(func(ev ui.KeyEvent) bool {
+		semi, ok := played(ev)
+		rest := ev.Mods == 0 && (ev.Key == ui.KeyDelete || ev.Key == ui.KeyBackspace)
+		if !ok && !rest {
+			return false
 		}
-	}
-	base.Description(line(*cur, rows[*cur]))
-	at := *cur
-	shell.Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+		all, at := slices.Clone(rows.Peek()), cur.Peek()
+		old := all[at]
+		if ok {
+			write(all, at, cell(semi))
+		} else {
+			all[at] = Row{}
+		}
+		next := at
+		if ok {
+			next = min(len(all)-1, at+1)
+		}
+		if all[at] == old && next == at {
+			return true
+		}
+		slog.Debug("8bit: tracker", "label", text, "row", at, "note", all[at].Note)
+		rows.Set(all)
+		cur.Set(next)
+		el.SetChanged()
+		return true
+	})
+	el.Description(func() string {
+		all, at := rows.Get(), cur.Get()
+		if at < 0 || at >= len(all) {
+			return ""
+		}
+		return line(at, all[at])
+	})
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		at := cur.Peek()
 		g.Rect(0, 0, g.W, g.H, pixel.Well)
-		for i, row := range rows {
+		for i, row := range rows.Peek() {
 			y := i * 7
 			num, ink := pixel.Faint, pixel.Ink
 			switch {
@@ -82,9 +97,12 @@ func Tracker(c *ui.Context, text string, rows []Row, cur *int, o TrackerOptions)
 			g.Micro(30, y+1, fmt.Sprintf("%02d", row.Instrument), ins, 1)
 			g.Micro(42, y+1, fmt.Sprintf("%02d", row.Volume), vol, 1)
 		}
-		g.Finish(st)
+		g.Finish(g.State(el))
+	}, func() {
+		rows.Get()
+		cur.Get()
 	})
-	return res
+	return el
 }
 
 // cell is a semitone in tracker form, like "C-4".

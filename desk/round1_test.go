@@ -1,6 +1,7 @@
 package desk_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,18 +13,15 @@ import (
 )
 
 func TestStartMenuSurvivesShrinkingPrograms(t *testing.T) {
-	progs := []desk.Program{{Name: "A", Icon: icon.File}, {Name: "B", Icon: icon.Folder, Programs: []desk.Program{{Name: "C", Icon: icon.File}}}}
+	progs := ui.NewSignalFunc([]desk.Program{{ID: "A", Name: "A", Icon: icon.File}, {ID: "B", Name: "B", Icon: icon.Folder, Programs: []desk.Program{{ID: "C", Name: "C", Icon: icon.File}}}}, nil)
 	launched := ""
-	tt := view(600, 400, newWorld(), func(c *ui.Context) {
-		if r := desk.StartMenu(c, "Start", progs, desk.StartMenuOptions{}); r.Launched != "" {
-			launched = r.Launched
-		}
+	tt := view(t, 600, 400, newWorld(), func() {
+		desk.StartMenu("Start", progs, func(path string) { launched = path })
 	})
 	click(t, tt, "Start")
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyRight)
-	progs = progs[:1]
-	tt.Frame()
+	set(tt, progs, progs.Peek()[:1])
 	tt.Key(0, ui.KeyEnter)
 	if launched != "A" {
 		t.Fatalf("after B left, Enter launched %q", launched)
@@ -31,13 +29,11 @@ func TestStartMenuSurvivesShrinkingPrograms(t *testing.T) {
 }
 
 func TestDisabledAppWindowTurnsItsBodyOff(t *testing.T) {
-	x, y, pressed := 0, 0, 0
-	tt := view(600, 400, newWorld(), func(c *ui.Context) {
-		desk.AppWindow(c, "WIN", &x, &y, desk.AppWindowOptions{Disabled: true}, func() {
-			if input.Button(c, "PRESS", input.ButtonOptions{}).Clicked {
-				pressed++
-			}
-		})
+	x, y, pressed := ui.NewSignal(0), ui.NewSignal(0), 0
+	tt := view(t, 600, 400, newWorld(), func() {
+		desk.AppWindow("WIN", x, y, desk.AppWindowOptions{}, func() {
+			input.Button("PRESS", func() { pressed++ }, input.ButtonOptions{})
+		}).Disabled(true)
 	})
 	click(t, tt, "PRESS")
 	tt.Key(0, ui.KeyTab)
@@ -48,23 +44,23 @@ func TestDisabledAppWindowTurnsItsBodyOff(t *testing.T) {
 }
 
 func TestAppWindowKeepsItsWholeBodyInTheRoom(t *testing.T) {
-	x, y := 0, 190
-	tt := view(700, 500, newWorld(), func(c *ui.Context) {
-		desk.AppWindow(c, "WIN", &x, &y, desk.AppWindowOptions{Height: 40, Room: [2]int{320, 200}}, func() {})
+	x, y := ui.NewSignal(0), ui.NewSignal(190)
+	tt := view(t, 700, 500, newWorld(), func() {
+		desk.AppWindow("WIN", x, y, desk.AppWindowOptions{Height: 40, Room: [2]int{320, 200}}, func() {})
 	})
 	_, top, _, _ := dots(find(t, tt, "WIN"))
-	if _, wy, _, wh := dots(find(t, tt, "WIN")); wy+wh > 200 || top != y {
+	if _, wy, _, wh := dots(find(t, tt, "WIN")); wy+wh > 200 || top != y.Peek() {
 		t.Fatalf("the window spans %d to %d, past 200", wy, wy+wh)
 	}
 }
 
 func TestDesktopIsOneTabStop(t *testing.T) {
-	tt := view(600, 400, newWorld(), func(c *ui.Context) {
-		desk.Desktop(c, "Desk", desk.DesktopOptions{}, func() {
-			desk.DesktopIcon(c, "A", icon.File, desk.DesktopIconOptions{})
-			desk.DesktopIcon(c, "B", icon.File, desk.DesktopIconOptions{})
+	tt := view(t, 600, 400, newWorld(), func() {
+		desk.Desktop("Desk", desk.DesktopOptions{}, func() {
+			desk.DesktopIcon("A", icon.File, desk.DesktopIconOptions{})
+			desk.DesktopIcon("B", icon.File, desk.DesktopIconOptions{})
 		})
-		input.Button(c, "AFTER", input.ButtonOptions{})
+		input.Button("AFTER", func() {}, input.ButtonOptions{})
 	})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyDown)
@@ -78,23 +74,22 @@ func TestDesktopIsOneTabStop(t *testing.T) {
 }
 
 func TestRowsKeepFocusAsSiblingsGo(t *testing.T) {
-	apps := []desk.DockApp{{Name: "A", Icon: icon.File}, {Name: "B", Icon: icon.Mail}, {Name: "C", Icon: icon.Music}}
-	tt := view(600, 300, newWorld(), func(c *ui.Context) { desk.Dock(c, "Dock", apps, desk.DockOptions{}) })
+	apps := ui.NewSignalFunc([]desk.DockApp{{ID: "A", Name: "A", Icon: icon.File}, {ID: "B", Name: "B", Icon: icon.Mail}, {ID: "C", Name: "C", Icon: icon.Music}}, slices.Equal[[]desk.DockApp])
+	tt := view(t, 600, 300, newWorld(), func() { desk.Dock("Dock", apps, func(string) {}) })
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
-	apps = apps[1:]
-	tt.Frame()
+	set(tt, apps, apps.Peek()[1:])
 	if !tt.Focused("B") {
 		t.Fatal("the dock lost B's focus as A left")
 	}
-	active, progs := -1, []desk.Program{{Name: "RUN", Icon: icon.Terminal}}
-	tray := []desk.TrayIcon{{Icon: icon.Wifi, Tip: "ONLINE"}}
-	tt = view(700, 300, newWorld(), func(c *ui.Context) {
-		desk.Taskbar(c, "Bar", nil, &active, desk.TaskbarOptions{Programs: progs, Tray: tray})
+	progs := ui.NewSignalFunc([]desk.Program{{ID: "r", Name: "RUN", Icon: icon.Terminal}}, nil)
+	tray := []desk.TrayIcon{{ID: "w", Icon: icon.Wifi, Tip: "ONLINE"}}
+	active := ui.NewSignal("")
+	tt = view(t, 700, 300, newWorld(), func() {
+		desk.Taskbar("Bar", []desk.TaskWindow(nil), active, desk.TaskbarOptions{Programs: progs.Get, Tray: func() []desk.TrayIcon { return tray }})
 	})
 	click(t, tt, "ONLINE")
-	progs = nil
-	tt.Frame()
+	set(tt, progs, nil)
 	if !tt.Focused("ONLINE") {
 		t.Fatal("the tray lost its focus as START went")
 	}
@@ -102,28 +97,28 @@ func TestRowsKeepFocusAsSiblingsGo(t *testing.T) {
 
 func TestScreensaverWakesOnEveryButtonAndTheWheel(t *testing.T) {
 	for _, how := range []string{"right", "wheel"} {
-		on := true
-		tt := view(600, 400, newWorld(), func(c *ui.Context) { desk.Screensaver(c, "LOGO", &on, desk.ScreensaverOptions{}) })
+		on := ui.NewSignal(true)
+		tt := view(t, 600, 400, newWorld(), func() { desk.Screensaver("LOGO", on, desk.ScreensaverOptions{}) })
 		if how == "right" {
-			tt.RightClickAt(100, 100)
+			tt.RightClickAt(ui.Point{X: 100, Y: 100})
 		} else {
-			tt.Scroll(100, 100, 0, 30)
+			tt.Scroll(ui.Point{X: 100, Y: 100}, 0, 30)
 		}
 		tt.Frame()
-		if on {
+		if on.Peek() {
 			t.Errorf("a %s did not wake it", how)
 		}
 	}
 }
 
 func TestStateChangesAreLogged(t *testing.T) {
-	run := ""
+	run := ui.NewSignal("")
 	log := logged(func() {
-		tt := view(700, 1600, newWorld(), func(c *ui.Context) {
-			desk.DesktopIcon(c, "ICON", icon.File, desk.DesktopIconOptions{})
-			desk.Minesweeper(c, "Mines", desk.MinesweeperOptions{Seed: 1})
-			desk.Snake(c, "Snake", desk.SnakeOptions{Seed: 1})
-			desk.RunDialog(c, "Run", &run, desk.RunDialogOptions{})
+		tt := view(t, 700, 1600, newWorld(), func() {
+			desk.DesktopIcon("ICON", icon.File, desk.DesktopIconOptions{})
+			desk.Minesweeper("Mines", desk.MinesweeperOptions{Seed: 1})
+			desk.Snake("Snake", desk.SnakeOptions{Seed: 1})
+			desk.RunDialog("Run", run, func(string) {}, desk.RunDialogOptions{})
 		})
 		click(t, tt, "ICON")
 		// Past the face, F flags the field's first shut cell.

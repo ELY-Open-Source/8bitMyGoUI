@@ -14,9 +14,12 @@ type Objective struct {
 
 // Quest is a title and its objectives.
 type Quest struct {
+	ID         string
 	Title      string
 	Objectives []Objective
 }
+
+func questID(q Quest) string { return q.ID }
 
 // check fails on objectives past their need.
 func (q Quest) check() {

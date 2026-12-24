@@ -22,21 +22,30 @@ type Effect struct {
 type StatusEffectsOptions struct{}
 
 // StatusEffects rows effect icons: buffs edged Good, debuffs Bad.
-func StatusEffects(c *ui.Context, text string, effects []Effect, o StatusEffectsOptions) ui.Element {
-	k := pixel.K(c)
-	parts := make([]string, len(effects))
-	for i, ef := range effects {
-		if ef.Sprite == nil || ef.Turns < 0 {
-			panic(fmt.Sprintf("game: effect %q has no sprite or %d turns", ef.Name, ef.Turns))
+func StatusEffects[V ui.ListValue[Effect]](text string, effects V, o StatusEffectsOptions) ui.Element {
+	k := pixel.K()
+	all := followed(reader[Effect]("StatusEffects", text, effects), func(list []Effect) {
+		for _, ef := range list {
+			if ef.Sprite == nil || ef.Turns < 0 {
+				panic(fmt.Sprintf("game: effect %q has no sprite or %d turns", ef.Name, ef.Turns))
+			}
 		}
-		parts[i] = ef.Name
-		if ef.Turns > 0 {
-			parts[i] += " " + strconv.Itoa(ef.Turns)
+	})
+	all.Peek()
+	el := ui.Box().Role(ui.RoleImage).Label(text).Description(func() string {
+		var parts []string
+		for _, ef := range all.Get() {
+			s := ef.Name
+			if ef.Turns > 0 {
+				s += " " + strconv.Itoa(ef.Turns)
+			}
+			parts = append(parts, s)
 		}
-	}
-	return ui.Box(c).Role(ui.RoleImage).Label(text).Description(strings.Join(parts, ", ")).Size(k.D(len(effects)*17), k.D(16)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		for i, ef := range effects {
+		return strings.Join(parts, ", ")
+	})
+	sized(k, el, func() int { return len(all.Get()) * 17 }, func() int { return 16 })
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		for i, ef := range all.Peek() {
 			x, edge := i*17, pixel.Good
 			if ef.Debuff {
 				edge = pixel.Bad
@@ -50,5 +59,6 @@ func StatusEffects(c *ui.Context, text string, effects []Effect, o StatusEffects
 				g.Micro(x+14-pixel.MicroWidth(n), 10, n, pixel.AccentInk, 1)
 			}
 		}
-	})
+	}, func() { all.Get() })
+	return el
 }

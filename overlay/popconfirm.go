@@ -3,6 +3,7 @@ package overlay
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
@@ -10,62 +11,54 @@ import (
 )
 
 type PopconfirmOptions struct {
-	Disabled bool
+	// OnCancel runs after NO, Escape or a press outside.
+	OnCancel func()
 }
-
-type PopconfirmResult struct {
-	Element ui.Element
-	// Canceled is NO, Escape or a click outside.
-	Confirmed, Canceled bool
-}
-
-type popKey struct{}
-
-// popping is open, and held the focus last frame.
-type popping struct{ open, held bool }
 
 // Popconfirm asks question in a bubble before its button acts.
-func Popconfirm(c *ui.Context, text, question string, o PopconfirmOptions) PopconfirmResult {
-	k := pixel.K(c)
-	wrap := ui.Box(c)
-	pop := ui.Local(wrap, popKey{}, func() popping { return popping{} })
-	open := &pop.open
-	var b input.ButtonResult
-	wrap.Children(func() { b = input.Button(c, text, input.ButtonOptions{Disabled: o.Disabled}) })
-	if b.Clicked {
-		*open = true
-	}
-	if o.Disabled || pixel.Current(c).Inert {
-		// A focus in the closing popup parks on the button.
-		if *open && pop.held {
-			b.Base.Focus()
-			pixel.Park(c, b.Base, true)
+func Popconfirm[T, Q ui.StringValue](text T, question Q, onConfirm func(), o PopconfirmOptions) ui.Element {
+	need("Popconfirm", "text", text)
+	name := pixel.Str(text)
+	who := named("Popconfirm", name.Peek())
+	need(who, "question", question)
+	need(who, "onConfirm", onConfirm)
+	k, c, ask := pixel.K(), ui.Current(), pixel.Str(question)
+	open := ui.NewSignal(false)
+	cancel := func() {
+		slog.Debug("8bit: popconfirm", "label", name.Peek(), "yes", false)
+		if o.OnCancel != nil {
+			o.OnCancel()
 		}
-		*open = false
 	}
-	was := *open
-	res := PopconfirmResult{Element: wrap}
-	pop.held = false
-	Popover(c, question, b.Element, open, PopoverOptions{}, func() {
-		ui.Column(c).Gap(k.D(4)).Children(func() {
-			pixel.Text(c, question, pixel.TextOptions{})
-			ui.Row(c).Gap(k.D(4)).Justify(ui.End).Children(func() {
-				no := input.Button(c, k.Msg("no"), input.ButtonOptions{Size: input.Small})
-				yes := input.Button(c, k.Msg("yes"), input.ButtonOptions{Size: input.Small, Variant: input.Primary})
-				if no.Clicked {
-					*open = false
-				}
-				if yes.Clicked {
-					res.Confirmed, *open = true, false
-				}
-				// Focused, not FocusWithin: MyGo links parents after frames.
-				pop.held = no.Base.Focused() || yes.Base.Focused()
+	shown := pixel.Dismissed(open, cancel)
+	ui.Watch(k.Inert().Get, func(off, _ bool) {
+		if off {
+			open.Set(false)
+		}
+	})
+	wrap := ui.Box()
+	// A button the caller turned off closes its bubble.
+	wrap.Draw(func(p *ui.Painter, r ui.Rect) {
+		if k.Canvas(p, r).State(wrap).Disabled && open.Peek() {
+			c.Post(func() { open.Set(false) })
+		}
+	})
+	var button ui.Element
+	wrap.Children(func() {
+		button = input.Button(name, func() { open.Set(!k.Inert().Peek()) }, input.ButtonOptions{})
+	})
+	popover(ask, button, shown, 0, func() {
+		ui.Column().Style(s.Gap(k.D(4))).Children(func() {
+			pixel.Text(ask, pixel.TextOptions{})
+			ui.Row().Style(s.Gap(k.D(4)), s.Justify(s.End)).Children(func() {
+				input.Button(k.Msg("no"), func() { open.Set(false); cancel() }, input.ButtonOptions{Size: input.Small})
+				input.Button(k.Msg("yes"), func() {
+					open.Set(false)
+					slog.Debug("8bit: popconfirm", "label", name.Peek(), "yes", true)
+					onConfirm()
+				}, input.ButtonOptions{Size: input.Small, Variant: pixel.Fixed(input.Primary)})
 			})
 		})
 	})
-	res.Canceled = was && !*open && !res.Confirmed
-	if res.Confirmed || res.Canceled {
-		slog.Debug("8bit: popconfirm", "label", text, "yes", res.Confirmed)
-	}
-	return res
+	return wrap
 }

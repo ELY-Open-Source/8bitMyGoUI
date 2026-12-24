@@ -1,11 +1,13 @@
 package media_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/media"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
@@ -23,10 +25,12 @@ func TestCassetteReelsTurnOnlyWhilePlaying(t *testing.T) {
 	} {
 		wd := newWorld()
 		wd.reduce = tc.reduce
-		tt := view(300, 200, wd, func(c *ui.Context) {
-			media.Cassette(c, "Tape", media.CassetteOptions{Title: "Side A", Playing: tc.playing})
+		playing := ui.NewSignal(false)
+		tt := view(t, 300, 200, wd, func() {
+			media.Cassette("Tape", media.CassetteOptions{Title: "Side A", Playing: playing.Get})
 		})
-		x, y, _, _ := dots(find(t, tt, "Tape"))
+		uitest.Set(tt, playing, tc.playing)
+		x, y, _, _ := dots(tt.Find("Tape"))
 		// The left hub's spokes stand + then lean ×.
 		plus := func() bool {
 			img := tt.Image()
@@ -35,7 +39,7 @@ func TestCassetteReelsTurnOnlyWhilePlaying(t *testing.T) {
 		if !plus() {
 			t.Fatalf("%s: the hub does not start upright", tc.name)
 		}
-		later(tt, wd, step)
+		later(tt, step)
 		if plus() == tc.turns {
 			t.Fatalf("%s: turned %v, want %v", tc.name, !plus(), tc.turns)
 		}
@@ -48,10 +52,10 @@ func TestCassetteTapeCrossesOver(t *testing.T) {
 		left, right pixel.Slot
 	}{{0, pixel.Faint, pixel.Ink}, {1, pixel.Ink, pixel.Faint}} {
 		wd := newWorld()
-		tt := view(300, 200, wd, func(c *ui.Context) {
-			media.Cassette(c, "Tape", media.CassetteOptions{Progress: tc.progress})
+		tt := view(t, 300, 200, wd, func() {
+			media.Cassette("Tape", media.CassetteOptions{Progress: pixel.Fixed(tc.progress)})
 		})
-		x, y, _, _ := dots(find(t, tt, "Tape"))
+		x, y, _, _ := dots(tt.Find("Tape"))
 		img := tt.Image()
 		// A full pack reaches five dots out; an empty, three.
 		if l, r := at(img, wd.pal, x+18, y+20), at(img, wd.pal, x+45, y+20); l != tc.left || r != tc.right {
@@ -59,12 +63,12 @@ func TestCassetteTapeCrossesOver(t *testing.T) {
 		}
 	}
 	for name, o := range map[string]media.CassetteOptions{
-		"progress past the end":  {Progress: 1.5},
+		"progress past the end":  {Progress: pixel.Fixed(1.5)},
 		"a title in hanzi":       {Title: "混音"},
 		"a title past the label": {Title: "THE LONGEST MIXTAPE"},
 	} {
 		mustPanic(t, name, func() {
-			view(300, 200, newWorld(), func(c *ui.Context) { media.Cassette(c, "Tape", o) })
+			view(t, 300, 200, newWorld(), func() { media.Cassette("Tape", o) })
 		})
 	}
 }
@@ -72,11 +76,11 @@ func TestCassetteTapeCrossesOver(t *testing.T) {
 func TestCartridgeStickerAndCorner(t *testing.T) {
 	wd := newWorld()
 	art := pixel.SpriteOf(4, 4, func(x, y int) (pixel.Slot, bool) { return pixel.Good, true })
-	tt := view(300, 300, wd, func(c *ui.Context) {
-		media.Cartridge(c, "Cart", media.CartridgeOptions{Title: "Pixel Quest", Art: art})
-		media.Cartridge(c, "Short", media.CartridgeOptions{Title: "Night Run"})
+	tt := view(t, 300, 300, wd, func() {
+		media.Cartridge("Cart", media.CartridgeOptions{Title: "Pixel Quest", Art: art})
+		media.Cartridge("Short", media.CartridgeOptions{Title: "Night Run"})
 	})
-	x, y, _, _ := dots(find(t, tt, "Cart"))
+	x, y, _, _ := dots(tt.Find("Cart"))
 	img := tt.Image()
 	if at(img, wd.pal, x+28, y+24) != pixel.Good {
 		t.Fatal("the art does not sit in the sticker's middle")
@@ -89,7 +93,7 @@ func TestCartridgeStickerAndCorner(t *testing.T) {
 		t.Fatal("the top right corner is not cut")
 	}
 	// One line sits in the middle of the band.
-	x, y, _, _ = dots(find(t, tt, "Short"))
+	x, y, _, _ = dots(tt.Find("Short"))
 	if count(img, wd.pal, x+8, y+37, 40, 3, pixel.Ink) != 0 || count(img, wd.pal, x+8, y+40, 40, 5, pixel.Ink) == 0 {
 		t.Fatal("NIGHT RUN is not one middle line")
 	}
@@ -99,38 +103,38 @@ func TestCartridgeStickerAndCorner(t *testing.T) {
 		"a word past a line":   {Title: "SUPERCALIFRAGILISTIC"},
 	} {
 		mustPanic(t, name, func() {
-			view(300, 300, newWorld(), func(c *ui.Context) { media.Cartridge(c, "Cart", o) })
+			view(t, 300, 300, newWorld(), func() { media.Cartridge("Cart", o) })
 		})
 	}
 }
 
 func TestVinylTurnsAndTheArmSwings(t *testing.T) {
 	wd := newWorld()
-	playing := false
-	tt := view(300, 200, wd, func(c *ui.Context) { media.Vinyl(c, "Record", media.VinylOptions{Playing: playing}) })
-	x, y, _, _ := dots(find(t, tt, "Record"))
+	playing := ui.NewSignal(false)
+	tt := view(t, 300, 200, wd, func() { media.Vinyl("Record", media.VinylOptions{Playing: playing.Get}) })
+	x, y, _, _ := dots(tt.Find("Record"))
 	lit := func(dx, dy int) bool { return at(tt.Image(), wd.pal, x+dx, y+dy) == pixel.AccentLit }
 	head := func(dx, dy int) bool { return at(tt.Image(), wd.pal, x+dx, y+dy) == pixel.Edge }
 	if !lit(36, 31) || !head(66, 36) {
 		t.Fatal("stopped, the mark is not at three o'clock or the arm not at rest")
 	}
-	later(tt, wd, step)
+	later(tt, step)
 	if !lit(36, 31) {
 		t.Fatal("a stopped record turned")
 	}
-	playing = true
-	tt.Frame()
-	later(tt, wd, step)
+	uitest.Set(tt, playing, true)
+	later(tt, step)
 	if !lit(35, 35) || lit(36, 31) {
 		t.Fatal("playing, the mark did not turn an eighth")
 	}
-	later(tt, wd, time.Second/2)
+	// The Tester's frames take time too: five eighths in all.
+	later(tt, 400*time.Millisecond)
 	if !head(52, 32) || head(66, 36) {
 		t.Fatal("the arm did not swing onto the grooves")
 	}
 	// Five eighths round, it stops where it is.
-	playing = false
-	later(tt, wd, step)
+	uitest.Set(tt, playing, false)
+	later(tt, step)
 	if !lit(27, 27) || lit(36, 31) {
 		t.Fatal("a stopped record did not hold its turn")
 	}
@@ -139,10 +143,10 @@ func TestVinylTurnsAndTheArmSwings(t *testing.T) {
 func TestFilmstripHoldsEveryFrame(t *testing.T) {
 	wd := newWorld()
 	sp := pixel.MustSprite("g.\n.g\n\n.g\ng.\n\nr.\n.r")
-	tt := view(300, 200, wd, func(c *ui.Context) {
-		media.Filmstrip(c, "Film", sp, media.FilmstripOptions{Scale: 2})
+	tt := view(t, 300, 200, wd, func() {
+		media.Filmstrip("Film", sp, media.FilmstripOptions{Scale: 2})
 	})
-	x, y, w, h := dots(find(t, tt, "Film"))
+	x, y, w, h := dots(tt.Find("Film"))
 	// Frames are 8 wide, film 4 more; 20 tall.
 	if w != 3*8+4 || h != 6+14 {
 		t.Fatalf("film is %d by %d dots", w, h)
@@ -161,26 +165,36 @@ func TestFilmstripHoldsEveryFrame(t *testing.T) {
 
 func TestWaveformAndVisualizerFollowTheirData(t *testing.T) {
 	wd := newWorld()
-	tt := view(300, 200, wd, func(c *ui.Context) {
-		media.Waveform(c, "Wave", []float64{1, -0.5, 0}, media.WaveformOptions{Height: 21})
-		media.Visualizer(c, "Bars", []float64{1, 0.5, 0}, media.VisualizerOptions{Height: 20})
+	samples := ui.NewSignalFunc([]float64{1, -0.5, 0}, slices.Equal[[]float64])
+	levels := ui.NewSignalFunc([]float64{1, 0.5, 0}, slices.Equal[[]float64])
+	tt := view(t, 300, 200, wd, func() {
+		media.Waveform("Wave", samples, media.WaveformOptions{Height: 21})
+		media.Visualizer("Bars", levels, media.VisualizerOptions{Height: 20})
 	})
-	x, y, w, _ := dots(find(t, tt, "Wave"))
+	x, y, w, _ := dots(tt.Find("Wave"))
 	img := tt.Image()
 	// Up ten from the middle, down five, then the middle.
 	if w != 5 || at(img, wd.pal, x, y) != pixel.Accent || at(img, wd.pal, x+2, y+15) != pixel.Accent ||
 		at(img, wd.pal, x+2, y+16) == pixel.Accent || at(img, wd.pal, x+2, y+9) == pixel.Accent || at(img, wd.pal, x+4, y+10) != pixel.Accent {
 		t.Fatal("waveform lines do not follow the samples")
 	}
-	x, y, _, _ = dots(find(t, tt, "Bars"))
+	x, y, _, _ = dots(tt.Find("Bars"))
 	if at(img, wd.pal, x+1, y) != pixel.AccentLit || at(img, wd.pal, x+1, y+19) != pixel.AccentLit || at(img, wd.pal, x+5, y+5) != pixel.AccentLit ||
 		at(img, wd.pal, x+5, y+4) == pixel.AccentLit || count(img, wd.pal, x+8, y, 3, 20, pixel.Magic)+count(img, wd.pal, x+8, y, 3, 20, pixel.AccentLit) != 0 {
 		t.Fatal("visualizer bars do not reach their levels")
 	}
+	uitest.Set(tt, samples, []float64{0, 0, 0, 1})
+	uitest.Set(tt, levels, []float64{0, 0, 0, 1})
+	wx, wy, ww, _ := dots(tt.Find("Wave"))
+	bx, by, bw, _ := dots(tt.Find("Bars"))
+	img = tt.Image()
+	if ww != 7 || bw != 15 || at(img, wd.pal, wx+6, wy) != pixel.Accent || at(img, wd.pal, bx+13, by) != pixel.AccentLit {
+		t.Fatalf("set from outside: %d and %d wide", ww, bw)
+	}
 	mustPanic(t, "a sample past 1", func() {
-		view(300, 200, newWorld(), func(c *ui.Context) { media.Waveform(c, "W", []float64{1.5}, media.WaveformOptions{}) })
+		view(t, 300, 200, newWorld(), func() { media.Waveform("W", []float64{1.5}, media.WaveformOptions{}) })
 	})
 	mustPanic(t, "a level below 0", func() {
-		view(300, 200, newWorld(), func(c *ui.Context) { media.Visualizer(c, "V", []float64{-0.1}, media.VisualizerOptions{}) })
+		view(t, 300, 200, newWorld(), func() { media.Visualizer("V", []float64{-0.1}, media.VisualizerOptions{}) })
 	})
 }

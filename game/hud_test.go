@@ -5,8 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"github.com/ELY-Open-Source/8bitMyGoUI/game"
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -15,7 +13,7 @@ import (
 func TestHealthBarTrailHoldsThenDrains(t *testing.T) {
 	wd := &world{clk: newClock()}
 	hp := 80
-	tt := view(300, 60, wd, func(c *ui.Context) { game.HealthBar(c, "HP", hp, 100, game.HealthBarOptions{}) })
+	tt := view(t, 300, 60, wd, func() { game.HealthBar("HP", val(&hp), fix(100), game.HealthBarOptions{}) })
 	// The fill's middle row is 10; full is 92 dots.
 	row := func(s pixel.Slot) int { return count(t, tt.Image(), 0, 10, 96, 1, s) }
 	if row(pixel.Good) != 73 {
@@ -32,6 +30,7 @@ func TestHealthBarTrailHoldsThenDrains(t *testing.T) {
 	}{{300 * time.Millisecond, 37}, {200 * time.Millisecond, 19}, {500 * time.Millisecond, 0}} {
 		wd.clk.t = wd.clk.t.Add(step.after)
 		tt.Frame()
+		tt.repaint()
 		if row(pixel.AccentLit) != step.trail {
 			t.Fatalf("%v later the trail is %d dots", step.after, row(pixel.AccentLit))
 		}
@@ -52,17 +51,17 @@ func TestHealthBarTrailHoldsThenDrains(t *testing.T) {
 	keeps(t, tt.Image())
 	// A new full drops the old trail.
 	full := 100
-	tt = view(300, 60, wd, func(c *ui.Context) { game.HealthBar(c, "HP", hp, full, game.HealthBarOptions{}) })
+	tt = view(t, 300, 60, wd, func() { game.HealthBar("HP", val(&hp), val(&full), game.HealthBarOptions{}) })
 	hp, full = 40, 50
 	tt.Frame()
 	if row(pixel.AccentLit) != 0 || count(t, tt.Image(), 96, 0, 54, 30, pixel.AccentLit) != 0 {
 		t.Fatal("the trail outlived a new full")
 	}
 	panics(t, "a bar narrower than its labels", func() {
-		view(200, 60, wd, func(c *ui.Context) { game.HealthBar(c, "HP", 5, 100, game.HealthBarOptions{Width: 20}) })
+		view(t, 200, 60, wd, func() { game.HealthBar("HP", fix(5), fix(100), game.HealthBarOptions{Width: 20}) })
 	})
 	panics(t, "hp past full", func() {
-		view(200, 60, wd, func(c *ui.Context) { game.HealthBar(c, "HP", 5, 4, game.HealthBarOptions{}) })
+		view(t, 200, 60, wd, func() { game.HealthBar("HP", fix(5), fix(4), game.HealthBarOptions{}) })
 	})
 }
 
@@ -70,7 +69,7 @@ func TestHealthBarReducedHasNoTrailAndNoBlink(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
 		wd := &world{clk: newClock(), reduce: reduce}
 		hp := 90
-		tt := view(300, 60, wd, func(c *ui.Context) { game.HealthBar(c, "HP", hp, 100, game.HealthBarOptions{}) })
+		tt := view(t, 300, 60, wd, func() { game.HealthBar("HP", val(&hp), fix(100), game.HealthBarOptions{}) })
 		hp = 20
 		tt.Frame()
 		if trail := count(t, tt.Image(), 0, 10, 96, 1, pixel.AccentLit); (trail == 0) != reduce {
@@ -90,23 +89,23 @@ func TestHealthBarReducedHasNoTrailAndNoBlink(t *testing.T) {
 }
 
 func TestHugeHPKeepsItsColor(t *testing.T) {
-	tt := view(500, 60, &world{clk: newClock()}, func(c *ui.Context) {
-		game.HealthBar(c, "HP", math.MaxInt64/2, math.MaxInt64, game.HealthBarOptions{Width: 200})
+	tt := view(t, 500, 60, &world{clk: newClock()}, func() {
+		game.HealthBar("HP", fix(math.MaxInt64/2), fix(math.MaxInt64), game.HealthBarOptions{Width: 200})
 	})
 	// Half the largest HP is Warn, not wrapped to Bad.
 	if n := count(t, tt.Image(), 0, 10, 200, 1, pixel.Warn); n != 98 {
 		t.Fatalf("half of the largest HP fills %d Warn dots", n)
 	}
-	tt = view(500, 60, &world{clk: newClock()}, func(c *ui.Context) {
-		game.ManaBar(c, "MP", 1, math.MaxInt64/2, game.ManaBarOptions{Width: 200, Tick: math.MaxInt64/4 + 1})
+	tt = view(t, 500, 60, &world{clk: newClock()}, func() {
+		game.ManaBar("MP", fix(1), fix(math.MaxInt64/2), game.ManaBarOptions{Width: 200, Tick: math.MaxInt64/4 + 1})
 	})
 	if n := count(t, tt.Image(), 2, 10, 196, 1, pixel.Edge); n != 1 {
 		t.Fatalf("one tick at the middle came out as %d", n)
 	}
 	// Ticks stop at the top; dense ticks drop out.
 	for _, tc := range []struct{ full, tick, want int }{{math.MaxInt64, math.MaxInt64 - 1, 1}, {1000, 10, 0}} {
-		tt = view(500, 60, &world{clk: newClock()}, func(c *ui.Context) {
-			game.ManaBar(c, "MP", 1, tc.full, game.ManaBarOptions{Width: 200, Tick: tc.tick})
+		tt = view(t, 500, 60, &world{clk: newClock()}, func() {
+			game.ManaBar("MP", fix(1), fix(tc.full), game.ManaBarOptions{Width: 200, Tick: tc.tick})
 		})
 		if n := count(t, tt.Image(), 2, 10, 196, 1, pixel.Edge); n != tc.want {
 			t.Fatalf("full %d, tick %d drew %d ticks", tc.full, tc.tick, n)
@@ -115,7 +114,7 @@ func TestHugeHPKeepsItsColor(t *testing.T) {
 }
 
 func TestManaBarTicks(t *testing.T) {
-	tt := view(300, 60, &world{clk: newClock()}, func(c *ui.Context) { game.ManaBar(c, "MP", 35, 60, game.ManaBarOptions{}) })
+	tt := view(t, 300, 60, &world{clk: newClock()}, func() { game.ManaBar("MP", fix(35), fix(60), game.ManaBarOptions{}) })
 	img := tt.Image()
 	// 35 of 60 fills 53 dots; three ticks cut in.
 	if info, ticks := count(t, img, 0, 10, 96, 1, pixel.Info), count(t, img, 2, 10, 92, 1, pixel.Edge); info != 50 || ticks != 5 {
@@ -134,7 +133,7 @@ func TestExpBarFlashesWhenItFills(t *testing.T) {
 	} {
 		wd := &world{clk: newClock(), reduce: tc.reduce}
 		level, xp := 7, 290
-		tt := view(300, 60, wd, func(c *ui.Context) { game.ExpBar(c, "EXP", level, xp, 300, game.ExpBarOptions{}) })
+		tt := view(t, 300, 60, wd, func() { game.ExpBar("EXP", val(&level), val(&xp), fix(300), game.ExpBarOptions{}) })
 		level, xp = tc.level, tc.xp
 		tt.Frame()
 		// With no flash, the first frame already shows xp.
@@ -164,8 +163,8 @@ func TestExpBarFlashesWhenItFills(t *testing.T) {
 }
 
 func TestHeartsFillByQuarters(t *testing.T) {
-	tt := view(300, 60, &world{clk: newClock()}, func(c *ui.Context) {
-		game.Hearts(c, "Life", 1.75, 3, game.HeartsOptions{})
+	tt := view(t, 300, 60, &world{clk: newClock()}, func() {
+		game.Hearts("Life", fix(1.75), fix(3.0), game.HeartsOptions{})
 	})
 	img := tt.Image()
 	// Quadrant dots: bottom left, top left, top right, bottom right.
@@ -179,7 +178,7 @@ func TestHeartsFillByQuarters(t *testing.T) {
 	}
 	keeps(t, img)
 	// A lone quarter fills the bottom left only.
-	tt = view(100, 40, &world{clk: newClock()}, func(c *ui.Context) { game.Hearts(c, "Life", 0.25, 1, game.HeartsOptions{}) })
+	tt = view(t, 100, 40, &world{clk: newClock()}, func() { game.Hearts("Life", fix(0.25), fix(1.0), game.HeartsOptions{}) })
 	for q, d := range quads {
 		if got := at(t, tt.Image(), d[0], d[1]) == pixel.Bad; got != (q == 0) {
 			t.Fatalf("a quarter heart filled quadrant %d: %v", q, got)
@@ -187,15 +186,15 @@ func TestHeartsFillByQuarters(t *testing.T) {
 	}
 	for _, bad := range [][2]float64{{0.3, 3}, {1, 2.5}, {4, 3}, {-1, 3}} {
 		panics(t, "hearts out of quarters", func() {
-			view(100, 40, &world{clk: newClock()}, func(c *ui.Context) { game.Hearts(c, "x", bad[0], bad[1], game.HeartsOptions{}) })
+			view(t, 100, 40, &world{clk: newClock()}, func() { game.Hearts("x", fix(bad[0]), fix(bad[1]), game.HeartsOptions{}) })
 		})
 	}
 }
 
 func TestLivesShowTheirIcon(t *testing.T) {
-	tt := view(300, 100, &world{clk: newClock()}, func(c *ui.Context) {
-		game.Lives(c, "Lives", 3, game.LivesOptions{})
-		game.Lives(c, "Stars", 2, game.LivesOptions{Sprite: icon.Star})
+	tt := view(t, 300, 100, &world{clk: newClock()}, func() {
+		game.Lives("Lives", fix(3), game.LivesOptions{})
+		game.Lives("Stars", fix(2), game.LivesOptions{Sprite: icon.Star})
 	})
 	lives, stars := find(t, tt, "Lives"), find(t, tt, "Stars")
 	lx, ly := dots(lives)
@@ -212,7 +211,7 @@ func TestLivesShowTheirIcon(t *testing.T) {
 func TestCoinSpinsUnlessReduced(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
 		wd := &world{clk: newClock(), reduce: reduce}
-		tt := view(300, 60, wd, func(c *ui.Context) { game.CoinCounter(c, "Gold", 1250, game.CoinCounterOptions{}) })
+		tt := view(t, 300, 60, wd, func() { game.CoinCounter("Gold", fix(1250), game.CoinCounterOptions{}) })
 		find(t, tt, "Gold")
 		before := count(t, tt.Image(), 0, 0, 12, 16, pixel.Warn)
 		wd.clk.t = wd.clk.t.Add(250 * time.Millisecond)
@@ -225,7 +224,7 @@ func TestCoinSpinsUnlessReduced(t *testing.T) {
 
 func TestScoreBoardLightsANewBest(t *testing.T) {
 	score := 500
-	tt := view(400, 100, &world{clk: newClock()}, func(c *ui.Context) { game.ScoreBoard(c, score, 9900, game.ScoreBoardOptions{}) })
+	tt := view(t, 400, 100, &world{clk: newClock()}, func() { game.ScoreBoard(val(&score), fix(9900), game.ScoreBoardOptions{}) })
 	if !tt.HasText("SCORE 500, HI-SCORE 9900") || count(t, tt.Image(), 0, 0, 200, 8, pixel.Warn) != 0 {
 		t.Fatalf("texts %q", tt.Texts())
 	}
@@ -244,7 +243,7 @@ func TestTimerHUDHurriesUnderThirty(t *testing.T) {
 	}{{87 * time.Second, false, false, pixel.Ink}, {12 * time.Second, false, true, pixel.Bad}, {12 * time.Second, true, false, pixel.Bad},
 		{29500 * time.Millisecond, true, false, pixel.Bad}} {
 		wd := &world{clk: newClock(), reduce: tc.reduce}
-		tt := view(300, 100, wd, func(c *ui.Context) { game.TimerHUD(c, tc.left, game.TimerHUDOptions{}) })
+		tt := view(t, 300, 100, wd, func() { game.TimerHUD(fix(tc.left), game.TimerHUDOptions{}) })
 		var shown []int
 		for range 2 {
 			shown = append(shown, count(t, tt.Image(), 0, 8, 60, 34, tc.ink))

@@ -3,6 +3,7 @@ package agent
 import (
 	"math"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -24,17 +25,19 @@ var (
 )
 
 // ThinkingOrb is a crystal ball that swirls while thinking.
-func ThinkingOrb(c *ui.Context, text string, thinking bool, o ThinkingOrbOptions) ui.Element {
-	k := pixel.K(c)
-	word := k.Msg("idle")
-	if thinking {
-		word = k.Msg("thinking")
-	}
-	return ui.Box(c).Size(k.D(44), k.D(48)).Role(ui.RoleStatus).Label(text).Description(word).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+func ThinkingOrb[V ui.BoolValue](text string, thinking V, o ThinkingOrbOptions) ui.Element {
+	need("ThinkingOrb", text, "thinking", thinking)
+	k, on := pixel.K(), pixel.Bool(thinking)
+	el := ui.Box().Style(style.Width(k.D(44)), style.Height(k.D(48))).Role(ui.RoleStatus).Label(text).Description(func() string {
+		if on.Get() {
+			return k.Msg("thinking")
+		}
+		return k.Msg("idle")
+	})
+	pixel.Paint(k, el, func(g pixel.Canvas) {
 		g.Disc(22, 20, 19, pixel.Well)
 		// A busy sign: it swirls on under Reduce Motion.
-		if thinking {
+		if on.Peek() {
 			for y, h := range mist {
 				g.Veil(22-h, 20+y, 2*h+1, 1, pixel.Magic, 4)
 			}
@@ -56,7 +59,8 @@ func ThinkingOrb(c *ui.Context, text string, thinking bool, o ThinkingOrbOptions
 		g.Rect(13, 38, 18, 3, pixel.Edge)
 		g.Rect(8, 41, 28, 6, pixel.Shade)
 		g.HLine(8, 41, 28, pixel.Edge)
-	})
+	}, func() { on.Get() })
+	return el
 }
 
 func abs(n int) int {

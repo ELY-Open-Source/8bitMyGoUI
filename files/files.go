@@ -48,8 +48,13 @@ func check(name string, f File) {
 
 // need panics on a nil a component requires.
 func need(name, label, what string, v any) {
+	needPart(fmt.Sprintf("%s %q", name, label), what, v)
+}
+
+// needPart is need for a component without a label.
+func needPart(who, what string, v any) {
 	if pixel.IsNil(v) {
-		panic(fmt.Sprintf("files: %s %q requires non-nil %s", name, label, what))
+		panic(fmt.Sprintf("files: %s requires non-nil %s", who, what))
 	}
 }
 

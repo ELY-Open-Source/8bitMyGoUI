@@ -30,34 +30,44 @@ type partyRow struct {
 }
 
 // SubAgentParty draws the summoning tree, each agent with its status.
-func SubAgentParty(c *ui.Context, text string, party []Member, o SubAgentPartyOptions) ui.Element {
-	k := pixel.K(c)
+func SubAgentParty[V ui.ListValue[Member]](text string, party V, o SubAgentPartyOptions) ui.Element {
+	need("SubAgentParty", text, "party", party)
+	k := pixel.K()
+	read, fixed := listed[Member](party)
 	w := pixel.Or("SubAgentParty Width", o.Width, 200)
-	var rows []partyRow
-	var flat func(ms []Member, last []bool)
-	flat = func(ms []Member, last []bool) {
-		for i, m := range ms {
-			l := append(slices.Clone(last), i == len(ms)-1)
-			rows = append(rows, partyRow{m, l})
-			flat(m.Summoned, l)
+	type tree struct {
+		rows []partyRow
+		said string
+	}
+	now := ui.NewMemoFunc(func() tree {
+		var rows []partyRow
+		var flat func(ms []Member, last []bool)
+		flat = func(ms []Member, last []bool) {
+			for i, m := range ms {
+				l := append(slices.Clone(last), i == len(ms)-1)
+				rows = append(rows, partyRow{m, l})
+				flat(m.Summoned, l)
+			}
 		}
-	}
-	flat(party, nil)
-	if len(rows) == 0 {
-		panic("agent: SubAgentParty has nobody")
-	}
-	said := make([]string, len(rows))
-	for i, r := range rows {
-		word, _ := r.m.Status.look(k)
-		depth := len(r.last) - 1
-		if need := depth*12 + 18 + 24 + pixel.Measure(word); r.m.Name == "" || w < need {
-			panic(fmt.Sprintf("agent: SubAgentParty member %q needs Width %d", r.m.Name, need))
+		flat(read(), nil)
+		if fixed && len(rows) == 0 {
+			panic("agent: SubAgentParty has nobody")
 		}
-		said[i] = r.m.Name + ", " + word
-	}
-	return ui.Box(c).Size(k.D(w), k.D(len(rows)*pixel.LineHeight)).Role(ui.RoleImage).Label(text).Description(strings.Join(said, "; ")).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		for i, row := range rows {
+		said := make([]string, len(rows))
+		for i, r := range rows {
+			word, _ := r.m.Status.look(k)
+			depth := len(r.last) - 1
+			if need := depth*12 + 18 + 24 + pixel.Measure(word); r.m.Name == "" || w < need {
+				panic(fmt.Sprintf("agent: SubAgentParty member %q needs Width %d", r.m.Name, need))
+			}
+			said[i] = r.m.Name + ", " + word
+		}
+		return tree{rows, strings.Join(said, "; ")}
+	}, nil)
+	el := sized(k, ui.Box(), func() int { return w }, func() int { return len(now.Get().rows) * pixel.LineHeight }).
+		Role(ui.RoleImage).Label(text).Description(func() string { return now.Get().said })
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		for i, row := range now.Peek().rows {
 			y, depth := i*pixel.LineHeight, len(row.last)-1
 			// Lines run from each summoner down to its summoned.
 			for a := 1; a < depth; a++ {
@@ -83,5 +93,6 @@ func SubAgentParty(c *ui.Context, text string, party []Member, o SubAgentPartyOp
 			g.Text(x+14, y, pixel.Wrap(row.m.Name, w-x-18-ww, 1)[0], pixel.Ink, 1)
 			g.Text(w-ww, y, word, slot, 1)
 		}
-	})
+	}, func() { now.Get() })
+	return el
 }

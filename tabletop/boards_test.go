@@ -6,94 +6,91 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 	"github.com/ELY-Open-Source/8bitMyGoUI/tabletop"
 )
 
 // cell clicks square i of a labeled grid.
-func cell(t *testing.T, tt *ui.Tester, label string, cols, side, i int) {
+func cell(t *testing.T, tt *uitest.Window, label string, cols, side, i int) {
 	t.Helper()
 	r := find(t, tt, label)
-	tt.ClickAt(r.X+float32(2*(i%cols*side+side/2)), r.Y+float32(2*(i/cols*side+side/2)))
+	tt.ClickAt(ui.Point{X: r.X + float32(2*(i%cols*side+side/2)), Y: r.Y + float32(2*(i/cols*side+side/2))})
 }
 
 func TestChessboardMovesCapturesAndSwaps(t *testing.T) {
-	var board [64]tabletop.Piece
+	var at0 [64]tabletop.Piece
+	board := at0
 	board[57] = tabletop.Piece{Kind: tabletop.Knight, White: true}
 	board[62] = tabletop.Piece{Kind: tabletop.Knight, White: true}
 	board[42] = tabletop.Piece{Kind: tabletop.Pawn}
-	var last tabletop.ChessboardResult
-	tt := view(600, 400, newWorld(), func(c *ui.Context) {
-		if r := tabletop.Chessboard(c, "Board", &board, tabletop.ChessboardOptions{}); r.Moved {
-			last = r
-		}
+	pieces := ui.NewSignal(board)
+	moves, from, to := 0, -1, -1
+	tt := view(t, 600, 400, func() {
+		tabletop.Chessboard("Board", pieces, tabletop.ChessboardOptions{OnMove: func(a, b int) { moves, from, to = moves+1, a, b }})
 	})
 	// Its own side swaps the held piece; reclicking drops it.
 	cell(t, tt, "CHESSBOARD", 8, 16, 62)
 	cell(t, tt, "CHESSBOARD", 8, 16, 57)
 	cell(t, tt, "CHESSBOARD", 8, 16, 57)
 	x, y, _, _ := dots(find(t, tt, "CHESSBOARD"))
-	if last.Moved || board[42].Kind != tabletop.Pawn || count(tt.Image(), x, y, 128, 128, pixel.AccentLit) > 0 {
+	if moves != 0 || pieces.Peek()[42].Kind != tabletop.Pawn || count(tt.Image(), x, y, 128, 128, pixel.AccentLit) > 0 {
 		t.Fatal("a dropped piece is still held")
 	}
 	cell(t, tt, "CHESSBOARD", 8, 16, 57)
 	cell(t, tt, "CHESSBOARD", 8, 16, 42)
-	if last.From != 57 || last.To != 42 || board[42] != (tabletop.Piece{Kind: tabletop.Knight, White: true}) || board[57].Kind != tabletop.None {
-		t.Fatalf("the knight's capture went %+v", last)
+	board = pieces.Peek()
+	if from != 57 || to != 42 || board[42] != (tabletop.Piece{Kind: tabletop.Knight, White: true}) || board[57].Kind != tabletop.None {
+		t.Fatalf("the knight's capture went %d to %d", from, to)
 	}
 }
 
 func TestGoBoardTakesTurns(t *testing.T) {
-	board := make([]tabletop.Stone, 81)
+	board := ui.NewSignalFunc(make([]tabletop.Stone, 81), nil)
 	placed := []int{}
-	tt := view(400, 400, newWorld(), func(c *ui.Context) {
-		if i := tabletop.GoBoard(c, "Goban", board, tabletop.GoBoardOptions{}).Placed; i >= 0 {
-			placed = append(placed, i)
-		}
+	tt := view(t, 400, 400, func() {
+		tabletop.GoBoard("Goban", board, tabletop.GoBoardOptions{OnPlace: func(i int) { placed = append(placed, i) }})
 	})
 	find(t, tt, "BLACK TO PLAY")
 	cell(t, tt, "Goban", 9, 10, 40)
 	find(t, tt, "WHITE TO PLAY")
 	cell(t, tt, "Goban", 9, 10, 40)
 	cell(t, tt, "Goban", 9, 10, 41)
-	if len(placed) != 2 || board[40] != tabletop.Black || board[41] != tabletop.White {
-		t.Fatalf("placed %v: %v %v", placed, board[40], board[41])
+	if b := board.Peek(); len(placed) != 2 || b[40] != tabletop.Black || b[41] != tabletop.White {
+		t.Fatalf("placed %v: %v %v", placed, b[40], b[41])
 	}
 	find(t, tt, "BLACK TO PLAY")
 }
 
 func TestRouletteSpinsToItsResult(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
-		wd := newWorld()
-		wd.reduce = reduce
 		segs := []string{"ZERO", "ONE", "TWO", "THREE", "FOUR"}
-		result, cue := 0, 0
-		tt := view(400, 300, wd, func(c *ui.Context) {
-			tabletop.Roulette(c, "Wheel", segs, result, tabletop.RouletteOptions{Cue: cue})
+		result, cue := ui.NewSignal(0), ui.NewSignal(0)
+		tt := uitest.Open(t, 400, 300, uitest.Options{Reduce: reduce}, func() {
+			tabletop.Roulette("Wheel", segs, result.Get, tabletop.RouletteOptions{Cue: cue.Get})
 		})
 		find(t, tt, "ZERO")
-		result, cue = 3, 1
-		tt.Frame()
-		_, landed := tt.Find("THREE")
+		uitest.Set(tt, result, 3)
+		uitest.Set(tt, cue, 1)
+		_, landed := tt.Tester.Find("THREE")
 		if landed != reduce {
 			t.Errorf("reduce %v: landed at once is %v", reduce, landed)
 		}
-		later(tt, wd, 3*time.Second)
+		tt.Advance(3 * time.Second)
 		find(t, tt, "THREE")
 	}
 }
 
 func TestCoinFlipLandsOnItsFace(t *testing.T) {
-	wd := newWorld()
-	heads, cue := true, 0
-	tt := view(300, 300, wd, func(c *ui.Context) { tabletop.CoinFlip(c, "Coin", heads, tabletop.CoinFlipOptions{Cue: cue}) })
+	heads, cue := ui.NewSignal(true), ui.NewSignal(0)
+	tt := view(t, 300, 300, func() { tabletop.CoinFlip("Coin", heads, tabletop.CoinFlipOptions{Cue: cue.Get}) })
 	find(t, tt, "HEADS")
-	heads, cue = false, 1
-	tt.Frame()
-	if _, ok := tt.Find("TAILS"); ok {
+	uitest.Set(tt, heads, false)
+	uitest.Set(tt, cue, 1)
+	if tt.Shows("TAILS") {
 		t.Fatal("the coin landed before it flew")
 	}
-	later(tt, wd, time.Second)
+	tt.Advance(time.Second)
 	find(t, tt, "TAILS")
 }
 
@@ -102,18 +99,13 @@ func TestBingoCardCallsALineOnce(t *testing.T) {
 	for i := range numbers {
 		numbers[i] = i + 1
 	}
-	var marked [25]bool
+	marked := ui.NewSignal([25]bool{})
 	bingos, changes := 0, 0
-	tt := view(400, 400, newWorld(), func(c *ui.Context) {
-		r := tabletop.BingoCard(c, "Card", numbers, &marked, tabletop.BingoCardOptions{})
-		if r.Bingo {
-			bingos++
-		}
-		if r.Changed {
-			changes++
-		}
+	tt := view(t, 400, 400, func() {
+		tabletop.BingoCard("Card", numbers, marked, tabletop.BingoCardOptions{OnBingo: func() { bingos++ }}).
+			OnChange(func() { changes++ })
 	})
-	if !marked[12] {
+	if !marked.Peek()[12] {
 		t.Fatal("FREE is not marked")
 	}
 	// The middle row needs four marks beside FREE.
@@ -129,17 +121,15 @@ func TestBingoCardCallsALineOnce(t *testing.T) {
 		t.Fatalf("a full row called %d bingos", bingos)
 	}
 	cell(t, tt, "Card", 5, 18, 12)
-	if !marked[12] || changes != 4 {
+	if !marked.Peek()[12] || changes != 4 {
 		t.Fatalf("FREE came unmarked, or changed: %d changes", changes)
 	}
 }
 
 func TestTicTacToeAnswersAndContinues(t *testing.T) {
 	over, winner := 0, -1
-	tt := view(400, 400, newWorld(), func(c *ui.Context) {
-		if r := tabletop.TicTacToe(c, "Grid", tabletop.TicTacToeOptions{}); r.Over {
-			over, winner = over+1, r.Winner
-		}
+	tt := view(t, 400, 400, func() {
+		tabletop.TicTacToe("Grid", tabletop.TicTacToeOptions{OnOver: func(w int) { over, winner = over+1, w }})
 	})
 	// X plays 0, 8, 1; O answers 4, 2, 6.
 	for _, i := range []int{0, 8, 1} {
@@ -162,8 +152,8 @@ func TestTicTacToeAnswersAndContinues(t *testing.T) {
 }
 
 func TestScoreTrackStandsMeeples(t *testing.T) {
-	tt := view(500, 200, newWorld(), func(c *ui.Context) {
-		tabletop.ScoreTrack(c, "Track", []int{3, 3, 42}, tabletop.ScoreTrackOptions{})
+	tt := view(t, 500, 200, func() {
+		tabletop.ScoreTrack("Track", []int{3, 3, 42}, tabletop.ScoreTrackOptions{})
 	})
 	x, y, _, _ := dots(find(t, tt, "Track"))
 	img := tt.Image()
@@ -177,9 +167,9 @@ func TestScoreTrackStandsMeeples(t *testing.T) {
 }
 
 func TestMeepleStandsOrWaits(t *testing.T) {
-	tt := view(300, 200, newWorld(), func(c *ui.Context) {
-		tabletop.Meeple(c, "Two", tabletop.MeepleOptions{Player: 2})
-		tabletop.Meeple(c, "Seat", tabletop.MeepleOptions{Player: 2, Empty: true})
+	tt := view(t, 300, 200, func() {
+		tabletop.Meeple("Two", tabletop.MeepleOptions{Player: 2})
+		tabletop.Meeple("Seat", tabletop.MeepleOptions{Player: 2, Empty: pixel.Fixed(true)})
 	})
 	x, y, w, h := dots(find(t, tt, "Two"))
 	if count(tt.Image(), x, y, w, h, pixel.Good) == 0 {

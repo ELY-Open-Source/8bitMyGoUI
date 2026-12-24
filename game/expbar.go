@@ -14,44 +14,55 @@ type ExpBarOptions struct {
 	Width int
 }
 
-type riseKey struct{}
-
-// rise is the last level, xp and fill time.
-type rise struct {
-	level, xp int
-	at        time.Time
-}
+// gain is a level and its xp toward next.
+type gain struct{ level, xp, next int }
 
 // ExpBar shows xp toward next and the level; ups flash.
-func ExpBar(c *ui.Context, text string, level, xp, next int, o ExpBarOptions) ui.Element {
-	k := pixel.K(c)
-	if level < 1 {
-		panic(fmt.Sprintf("game: ExpBar level %d", level))
-	}
-	amount("ExpBar xp", xp, next)
+func ExpBar(text string, level, xp, next func() int, o ExpBarOptions) ui.Element {
+	k, c := pixel.K(), ui.Current()
+	need("ExpBar", text, "non-nil level", level)
+	need("ExpBar", text, "non-nil xp", xp)
+	need("ExpBar", text, "non-nil next", next)
 	w := pixel.Or("ExpBar Width", o.Width, 96)
-	lv := fmt.Sprintf(k.Msg("level"), level)
-	fits("ExpBar", w, lv, ratio(next, next))
-	e := ui.Box(c).Role(ui.RoleMeter).Label(text).Description(lv + " " + ratio(xp, next))
-	up := ui.Local(e, riseKey{}, func() rise { return rise{level: level, xp: xp} })
-	// It fills as xp reaches next or the level rises.
-	if level > up.level || level == up.level && xp == next && up.xp < next {
-		up.at = k.Now()
-	}
-	up.level, up.xp = level, xp
-	// A fill flashes 0.6 s; reduced, it jumps past.
-	flash := !k.Reduce() && k.Since(c, up.at, 10, 6) < 6
-	top := headH(lv)
-	return e.Size(k.D(w), k.D(top+8)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		head(g, w, lv, ratio(xp, next))
+	lv := func(n int) string { return fmt.Sprintf(k.Msg("level"), n) }
+	read := ui.NewMemo(func() gain {
+		now := gain{level(), xp(), next()}
+		if now.level < 1 {
+			panic(fmt.Sprintf("game: ExpBar level %d", now.level))
+		}
+		amount("ExpBar xp", now.xp, now.next)
+		fits("ExpBar", w, lv(now.level), ratio(now.next, now.next))
+		return now
+	})
+	up := read.Peek()
+	var at time.Time
+	el := ui.Box().Role(ui.RoleMeter).Label(text).Description(func() string {
+		now := read.Get()
+		return lv(now.level) + " " + ratio(now.xp, now.next)
+	})
+	top := headH(lv(up.level))
+	sized(k, el, func() int { return w }, func() int { return top + 8 })
+	ui.Watch(read.Get, func(now, _ gain) {
+		// It fills as xp reaches next or the level rises.
+		if now.level > up.level || now.level == up.level && now.xp == now.next && up.xp < now.next {
+			at = c.Now()
+		}
+		up = now
+		el.Repaint()
+	})
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		now := read.Peek()
+		head(g, w, lv(now.level), ratio(now.xp, now.next))
+		// A fill flashes 0.6 s; reduced, it jumps past.
+		flash := !g.Reduce() && !at.IsZero() && since(g, at, 10, 6) < 6
 		switch {
 		case !flash:
-			meter(g, 0, top, w, 8, float64(xp)/float64(next), pixel.Warn)
+			meter(g, 0, top, w, 8, float64(now.xp)/float64(now.next), pixel.Warn)
 		case g.Busy(10)%2 == 0:
 			meter(g, 0, top, w, 8, 1, pixel.Lit)
 		default:
 			meter(g, 0, top, w, 8, 1, pixel.Warn)
 		}
-	})
+	}, func() { read.Get() })
+	return el
 }

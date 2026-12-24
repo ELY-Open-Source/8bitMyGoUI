@@ -3,6 +3,7 @@ package tabletop
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/data"
@@ -14,24 +15,26 @@ type MeepleOptions struct {
 	// Player picks its color, 0 to 5.
 	Player int
 	// Empty leaves the slot open.
-	Empty bool
+	Empty func() bool
 }
 
 // Meeple is a player's token, standing in its slot.
-func Meeple(c *ui.Context, text string, o MeepleOptions) ui.Element {
-	k := pixel.K(c)
+func Meeple(text string, o MeepleOptions) ui.Element {
+	k := pixel.K()
 	if o.Player < 0 || o.Player >= len(players) {
 		panic(fmt.Sprintf("tabletop: Meeple player %d", o.Player))
 	}
-	e := ui.Box(c).Size(k.D(data.SlotSize), k.D(data.SlotSize)).Role(ui.RoleImage).Label(text)
-	if o.Empty {
-		e.Description(k.Msg("empty"))
-	}
-	return e.Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	empty := pixel.Flag(o.Empty)
+	e := ui.Box().Style(s.Width(k.D(data.SlotSize)), s.Height(k.D(data.SlotSize))).Role(ui.RoleImage).Label(text).Description(func() string {
+		if empty.Get() {
+			return k.Msg("empty")
+		}
+		return ""
+	})
+	pixel.Paint(k, e, func(g pixel.Canvas) {
 		// Slots look alike everywhere: an empty item slot holds it.
 		data.DrawSlot(g, 0, 0, data.Item{}, data.ItemSlotOptions{})
-		if o.Empty {
+		if empty.Peek() {
 			return
 		}
 		at := (data.SlotSize - 12) / 2
@@ -39,5 +42,6 @@ func Meeple(c *ui.Context, text string, o MeepleOptions) ui.Element {
 			g.Silhouette(at+d[0], at+d[1], icon.Meeple, 0, pixel.Edge, 1)
 		}
 		g.Sprite(at, at, icon.Meeple, 0, players[o.Player], 1)
-	})
+	}, func() { empty.Get() })
+	return e
 }

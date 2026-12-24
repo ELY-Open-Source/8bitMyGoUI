@@ -3,32 +3,26 @@ package tabletop
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 type TicTacToeOptions struct {
-	Disabled bool
+	// OnPlay hears the cell you took.
+	OnPlay func(cell int)
+	// OnOver hears the winner: 1 you, 2 computer, 0 draw.
+	OnOver func(winner int)
+	// OnRestart hears the CONTINUE.
+	OnRestart func()
 }
 
-type TicTacToeResult struct {
-	Element ui.Element
-	// Played is the cell you took this frame, else -1.
-	Played int
-	// Over is the game ending this frame; Restarted, the CONTINUE.
-	Over, Restarted bool
-	// Winner: 1 is you, 2 the computer, 0 a draw.
-	Winner int
-}
-
-type tttKey struct{}
-
-// ttt holds the board (1 X, 2 O) and cursor.
+// ttt is the board (1 X, 2 O) and end.
 type ttt struct {
-	board       [9]int
-	cur, winner int
-	over        bool
+	board  [9]int
+	winner int
+	over   bool
 }
 
 var rows3 = [8][3]int{{0, 1, 2}, {3, 4, 5}, {6, 7, 8}, {0, 3, 6}, {1, 4, 7}, {2, 5, 8}, {0, 4, 8}, {2, 4, 6}}
@@ -36,40 +30,53 @@ var rows3 = [8][3]int{{0, 1, 2}, {3, 4, 5}, {6, 7, 8}, {0, 3, 6}, {1, 4, 7}, {2,
 const tcell = 22
 
 // TicTacToe: you are X, the computer O; Enter goes again.
-func TicTacToe(c *ui.Context, text string, o TicTacToeOptions) TicTacToeResult {
-	k := pixel.K(c)
-	col := ui.Column(c).Gap(k.D(4)).AlignItems(ui.Center).AlignSelf(ui.Start)
-	st := ui.Local(col, tttKey{}, func() ttt { return ttt{cur: 4} })
-	res := TicTacToeResult{Played: -1}
-	res.Element = col.Children(func() {
-		shell, base, ps, picked := pixel.Pad(c, text, 3, 9, tcell, tcell, &st.cur, o.Disabled)
+func TicTacToe(text string, o TicTacToeOptions) ui.Element {
+	k := pixel.K()
+	game, cur := ui.NewSignal(ttt{}), ui.NewSignal(4)
+	pick := func(i int) {
+		st := game.Peek()
 		switch {
-		case picked < 0:
 		case st.over:
 			// After the end, a pick is the CONTINUE.
-			*st, res.Restarted = ttt{cur: st.cur}, true
+			game.Set(ttt{})
 			slog.Debug("8bit: tic-tac-toe restart", "label", text)
-		case st.board[picked] == 0:
-			st.board[picked], res.Played = 1, picked
+			if o.OnRestart != nil {
+				o.OnRestart()
+			}
+		case st.board[i] == 0:
+			st.board[i] = 1
 			reply := -1
 			if !st.end() {
 				reply = answer(st.board)
 				st.board[reply] = 2
 				st.end()
 			}
-			res.Over, res.Winner = st.over, st.winner
-			slog.Debug("8bit: tic-tac-toe move", "label", text, "x", picked, "o", reply)
+			game.Set(st)
+			slog.Debug("8bit: tic-tac-toe move", "label", text, "x", i, "o", reply)
+			if st.over {
+				slog.Debug("8bit: tic-tac-toe over", "label", text, "winner", st.winner)
+			}
+			if o.OnPlay != nil {
+				o.OnPlay(i)
+			}
+			if st.over && o.OnOver != nil {
+				o.OnOver(st.winner)
+			}
 		}
-		base.Description([...]string{k.Msg("empty"), "X", "O"}[st.board[st.cur]])
-		at, shown := st.cur, st.board
-		shell.Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+	}
+	col := ui.Column().Style(s.Gap(k.D(4)), s.Align(s.Center), s.AlignSelf(s.Start))
+	return col.Children(func() {
+		cells := func() pixel.Cells { return pixel.Cells{Cols: 3, N: 9, W: tcell, H: tcell} }
+		pad := pixel.Pad(text, cells, cur, pick)
+		pad.Description(func() string { return [...]string{k.Msg("empty"), "X", "O"}[game.Get().board[cur.Get()]] })
+		pixel.Paint(k, pad, func(g pixel.Canvas) {
+			ps, at := g.State(pad), cur.Peek()
 			g.Rect(0, 0, g.W, g.H, pixel.Lit)
 			for i := 1; i < 3; i++ {
 				g.Rect(i*tcell-1, 2, 2, 3*tcell-4, pixel.Ink)
 				g.Rect(2, i*tcell-1, 3*tcell-4, 2, pixel.Ink)
 			}
-			for i, m := range shown {
+			for i, m := range game.Peek().board {
 				x, y := i%3*tcell, i/3*tcell
 				if i == at && ps.Focus {
 					g.Cursor(x+2, y+2, tcell-4, tcell-4)
@@ -86,17 +93,20 @@ func TicTacToe(c *ui.Context, text string, o TicTacToeOptions) TicTacToeResult {
 				}
 			}
 			g.Finish(ps)
+		}, func() {
+			game.Get()
+			cur.Get()
 		})
-		if st.over {
-			word := [...]string{k.Msg("draw"), k.Msg("you_win"), k.Msg("game_over")}[st.winner]
-			pixel.Text(c, word, pixel.TextOptions{Slot: [...]pixel.Slot{pixel.Ink, pixel.Good, pixel.Bad}[st.winner]})
-			pixel.Text(c, k.Msg("continue"), pixel.TextOptions{Slot: pixel.Faint})
-		}
+		pixel.Show(func() bool { return game.Get().over }, func() {
+			word := func() string {
+				return [...]string{k.Msg("draw"), k.Msg("you_win"), k.Msg("game_over")}[game.Get().winner]
+			}
+			pixel.Text(word, pixel.TextOptions{Pick: func(*pixel.Palette) pixel.Slot {
+				return [...]pixel.Slot{pixel.Ink, pixel.Good, pixel.Bad}[game.Get().winner]
+			}})
+			pixel.Text(k.Msg("continue"), pixel.TextOptions{Slot: pixel.Faint})
+		})
 	})
-	if res.Over {
-		slog.Debug("8bit: tic-tac-toe over", "label", text, "winner", res.Winner)
-	}
-	return res
 }
 
 // end checks three in a row, or a full board.

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -12,61 +13,84 @@ import (
 )
 
 type BingoCardOptions struct {
-	Disabled bool
-}
-
-type BingoCardResult struct {
-	Element ui.Element
-	// Bingo is the first full line, this frame.
-	Changed, Bingo bool
-}
-
-type bingoKey struct{}
-
-// card is the cursor, and if a line was full.
-type card struct {
-	cur  int
-	line bool
+	// OnBingo hears the first full line.
+	OnBingo func()
 }
 
 const bingoW, bingoH = 18, 16
 
 // BingoCard marks a 5×5 card; a full line is BINGO!
-func BingoCard(c *ui.Context, text string, numbers [25]int, marked *[25]bool, o BingoCardOptions) BingoCardResult {
-	k := pixel.K(c)
+func BingoCard(text string, numbers [25]int, marked *ui.Signal[[25]bool], o BingoCardOptions) ui.Element {
+	need("BingoCard", text, "marked signal", marked)
+	k := pixel.K()
 	// Cells print three digits at most; the middle is FREE.
 	for i, n := range numbers {
 		if i != 12 && (n < 1 || n > 999) {
 			panic(fmt.Sprintf("tabletop: BingoCard number %d at %d", n, i))
 		}
 	}
-	col := ui.Column(c).Gap(k.D(2)).AlignItems(ui.Center).AlignSelf(ui.Start)
-	st := ui.Local(col, bingoKey{}, func() card { return card{cur: 12} })
 	// The middle is FREE: always marked.
-	marked[12] = true
-	res := BingoCardResult{}
-	res.Element = col.Children(func() {
-		ui.Box(c).Size(k.D(5*bingoW), k.D(7)).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+	ui.Watch(marked.Get, func(m, _ [25]bool) {
+		if !m[12] {
+			m[12] = true
+			marked.Set(m)
+		}
+	})
+	cur := ui.NewSignal(12)
+	line := ui.NewMemo(func() bool {
+		m := marked.Get()
+		m[12] = true
+		return full(&m)
+	})
+	// mine marks a line a pick filled, logged there.
+	mine := false
+	ui.Watch(line.Get, func(on, _ bool) {
+		if !on {
+			return
+		}
+		if !mine {
+			slog.Debug("8bit: bingo card", "label", text, "cell", cur.Peek(), "bingo", true)
+		}
+		mine = false
+		if o.OnBingo != nil {
+			o.OnBingo()
+		}
+	})
+	col := ui.Column().Style(s.Gap(k.D(2)), s.Align(s.Center), s.AlignSelf(s.Start))
+	mark := func(i int) {
+		if i == 12 {
+			return
+		}
+		m := marked.Peek()
+		was := full(&m)
+		m[i] = !m[i]
+		mine = !was && full(&m)
+		slog.Debug("8bit: bingo card", "label", text, "cell", i, "bingo", mine)
+		marked.Set(m)
+		col.SetChanged()
+	}
+	return col.Children(func() {
+		head := ui.Box().Style(s.Width(k.D(5*bingoW)), s.Height(k.D(7))).Role(ui.RoleNone)
+		pixel.Paint(k, head, func(g pixel.Canvas) {
 			for i, l := range "BINGO" {
 				g.Micro(i*bingoW+7, 1, string(l), pixel.Accent, 1)
 			}
+		}, nil)
+		cells := func() pixel.Cells { return pixel.Cells{Cols: 5, N: 25, W: bingoW, H: bingoH} }
+		pad := pixel.Pad(text, cells, cur, mark)
+		pad.Description(func() string {
+			at := cur.Get()
+			say := k.Msg("free_space")
+			if at != 12 {
+				say = strconv.Itoa(numbers[at])
+			}
+			if marked.Get()[at] {
+				say += ", " + k.Msg("marked")
+			}
+			return fmt.Sprintf("%c %s", "BINGO"[at%5], say)
 		})
-		shell, base, ps, picked := pixel.Pad(c, text, 5, 25, bingoW, bingoH, &st.cur, o.Disabled)
-		if picked >= 0 && picked != 12 {
-			marked[picked], res.Changed = !marked[picked], true
-		}
-		say := k.Msg("free_space")
-		if st.cur != 12 {
-			say = strconv.Itoa(numbers[st.cur])
-		}
-		if marked[st.cur] {
-			say += ", " + k.Msg("marked")
-		}
-		base.Description(fmt.Sprintf("%c %s", "BINGO"[st.cur%5], say))
-		at, shown := st.cur, *marked
-		shell.Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+		pixel.Paint(k, pad, func(g pixel.Canvas) {
+			ps, at, shown := g.State(pad), cur.Peek(), marked.Peek()
 			for i := range 25 {
 				x, y := i%5*bingoW, i/5*bingoH
 				// Cells share their edges; the last ones end inside.
@@ -91,21 +115,18 @@ func BingoCard(c *ui.Context, text string, numbers [25]int, marked *[25]bool, o 
 					g.Sprite(x+3, y+2, icon.Star, 0, pixel.Accent, 1)
 					continue
 				}
-				s := strconv.Itoa(numbers[i])
-				g.Micro(x+(bingoW+1-pixel.MicroWidth(s))/2, y+6, s, pixel.Ink, 1)
+				n := strconv.Itoa(numbers[i])
+				g.Micro(x+(bingoW+1-pixel.MicroWidth(n))/2, y+6, n, pixel.Ink, 1)
 			}
 			g.Finish(ps)
+		}, func() {
+			marked.Get()
+			cur.Get()
 		})
-		line := full(marked)
-		res.Bingo, st.line = line && !st.line, line
-		if line {
-			pixel.Text(c, k.Msg("bingo"), pixel.TextOptions{Slot: pixel.Good, Scale: 2})
-		}
+		pixel.Show(line, func() {
+			pixel.Text(k.Msg("bingo"), pixel.TextOptions{Slot: pixel.Good, Scale: 2})
+		})
 	})
-	if res.Changed || res.Bingo {
-		slog.Debug("8bit: bingo card", "label", text, "cell", st.cur, "bingo", res.Bingo)
-	}
-	return res
 }
 
 // full reports a whole row, column or diagonal marked.

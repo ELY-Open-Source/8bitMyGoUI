@@ -11,63 +11,67 @@ import (
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type TreasureChestOptions struct {
-	Disabled bool
-}
-
-type TreasureChestResult struct {
-	Element ui.Element
-	// Opened is true in the frame a press opens it.
-	Opened bool
-}
-
-type lidKey struct{}
-
-// lid is whether the chest was open, and since when.
-type lid struct {
-	open bool
-	at   time.Time
-}
+type TreasureChestOptions struct{}
 
 // TreasureChest opens in frames when pressed; the item rises out.
-func TreasureChest(c *ui.Context, text string, it data.Item, open *bool, o TreasureChestOptions) TreasureChestResult {
-	k := pixel.K(c)
-	if it.Sprite == nil {
-		panic(fmt.Sprintf("game: TreasureChest item %q has no sprite", it.Name))
-	}
-	shell, base, st := pixel.Shell(c, func() ui.Element { return ui.ButtonBase(c).Label(text).Disabled(o.Disabled) })
-	res := TreasureChestResult{Element: shell}
-	if base.Clicked() && !*open {
-		*open, res.Opened = true, true
-		slog.Debug("8bit: chest opened", "label", text, "item", it.Name)
-	}
-	// First shown, the chest sits as open says.
-	s := ui.Local(base, lidKey{}, func() lid { return lid{open: *open} })
-	if *open != s.open {
-		s.open, s.at = *open, k.Now()
-	}
-	frame, rise := 0, 0
-	if *open {
-		frame, rise = 2, 10
-		if !k.Reduce() {
-			frame, rise = k.Since(c, s.at, 8, 2), k.Since(c, s.at, 15, 10)
+func TreasureChest(text string, it func() data.Item, open *ui.Signal[bool], o TreasureChestOptions) ui.Element {
+	k, c := pixel.K(), ui.Current()
+	need("TreasureChest", text, "non-nil it", it)
+	need("TreasureChest", text, "non-nil open signal", open)
+	item := ui.NewMemo(func() data.Item {
+		now := it()
+		if now.Sprite == nil {
+			panic(fmt.Sprintf("game: TreasureChest item %q has no sprite", now.Name))
 		}
-	}
-	if *open {
-		base.Description(it.String())
-	}
+		return now
+	})
+	item.Peek()
+	el := pixel.Shell(ui.ButtonBase().Label(text))
+	el.OnClick(func() {
+		if !open.Peek() {
+			open.Set(true)
+			slog.Debug("8bit: chest opened", "label", text, "item", item.Peek().Name)
+			el.SetChanged()
+		}
+	})
+	// First shown, the chest sits as open says.
+	var at time.Time
+	first := true
+	ui.Watch(open.Get, func(bool, bool) {
+		if !first {
+			at = c.Now()
+		}
+		first = false
+		el.Repaint()
+	})
+	el.Description(func() string {
+		if open.Get() {
+			return item.Get().String()
+		}
+		return ""
+	})
 	// Room above the chest holds the fully risen item.
-	sp := it.Sprite
-	top := sp.H + 13
-	shell.Size(k.D(24), k.D(top+14)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	top := func() int { return item.Get().Sprite.H + 13 }
+	sized(k, el, func() int { return 24 }, func() int { return top() + 14 })
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		sp, frame, rise := item.Peek().Sprite, 0, 0
+		if open.Peek() {
+			frame, rise = 2, 10
+			if !g.Reduce() && !at.IsZero() {
+				frame, rise = since(g, at, 8, 2), since(g, at, 15, 10)
+			}
+		}
+		top := sp.H + 13
 		if frame == 2 {
 			g.Sprite((24-sp.W)/2, top-3-sp.H-rise, sp, 0, pixel.Ink, 1)
 		}
 		chest(g, 2, top, frame)
-		g.Finish(st)
+		g.Finish(g.State(el))
+	}, func() {
+		item.Get()
+		open.Get()
 	})
-	return res
+	return el
 }
 
 // chest draws a 20×14 chest: closed, ajar or open.

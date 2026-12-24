@@ -5,41 +5,40 @@ import (
 	"log/slog"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type DeckOptions struct {
-	Disabled bool
-}
-
-type DeckResult struct {
-	Element ui.Element
-	// Drawn is a card taken this frame.
-	Drawn bool
-}
-
 // Deck is a face-down pile, counted; a click draws.
-func Deck(c *ui.Context, text string, count int, o DeckOptions) DeckResult {
-	k := pixel.K(c)
+func Deck(text string, count func() int, onDraw func()) ui.Element {
+	need("Deck", text, "count", count)
+	need("Deck", text, "onDraw", onDraw)
+	k := pixel.K()
 	// The badge holds three digits.
-	if count < 0 || count > 999 {
-		panic(fmt.Sprintf("tabletop: Deck of %d", count))
-	}
-	left := fmt.Sprintf(k.Msg("cards_left"), count)
-	shell, base, st := pixel.Shell(c, func() ui.Element {
-		return ui.Box(c).Focusable().Role(ui.RoleButton).Label(text).Description(left).Disabled(o.Disabled || count == 0)
+	left := follow(func() int {
+		n := count()
+		if n < 0 || n > 999 {
+			panic(fmt.Sprintf("tabletop: Deck of %d", n))
+		}
+		return n
 	})
-	res := DeckResult{Element: shell, Drawn: !base.IsDisabled() && base.Clicked()}
-	if res.Drawn {
-		slog.Debug("8bit: deck drew", "label", text, "left", count-1)
-	}
-	// A deeper pile shows more edges, six at most.
-	layers := min(count, 6)
-	shell.Size(k.D(cardW+7), k.D(cardH+7)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := pixel.Shell(ui.ButtonBase().Label(text)).Style(s.Width(k.D(cardW+7)), s.Height(k.D(cardH+7))).
+		Description(func() string { return fmt.Sprintf(k.Msg("cards_left"), left.Get()) })
+	el.OnClick(func() {
+		// An empty pile has no card to give.
+		if n := left.Peek(); n > 0 {
+			slog.Debug("8bit: deck drew", "label", text, "left", n-1)
+			onDraw()
+		}
+	})
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		st, count := g.State(el), left.Peek()
+		// A deeper pile shows more edges, six at most.
+		layers := min(count, 6)
 		if count == 0 {
+			st.Disabled, st.Hover, st.Press = true, false, false
 			g.Checker(0, 6, cardW, 1, pixel.Edge)
 			g.Checker(0, cardH+5, cardW, 1, pixel.Edge)
 			g.Checker(0, 6, 1, cardH, pixel.Edge)
@@ -56,6 +55,6 @@ func Deck(c *ui.Context, text string, count int, o DeckOptions) DeckResult {
 			g.Micro(cardW+8-w, cardH+1, n, pixel.AccentInk, 1)
 		}
 		g.Finish(st)
-	})
-	return res
+	}, func() { left.Get() })
+	return el
 }

@@ -2,6 +2,7 @@ package game
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,47 +29,76 @@ type DamageNumbersOptions struct {
 const life = 800 * time.Millisecond
 
 // DamageNumbers floats hits up, dissolves, then drops them.
-func DamageNumbers(c *ui.Context, text string, hits *[]Hit, o DamageNumbersOptions) ui.Element {
-	k := pixel.K(c)
+func DamageNumbers(text string, hits *ui.Signal[[]Hit], o DamageNumbersOptions) ui.Element {
+	k, c := pixel.K(), ui.Current()
+	need("DamageNumbers", text, "non-nil hits signal", hits)
 	w, h := pixel.Or("DamageNumbers Width", o.Width, 160), pixel.Or("DamageNumbers Height", o.Height, 80)
 	// S5: hits rise in whole frames, fifteen a second.
-	now := k.Now().Truncate(time.Second / 15)
-	live := (*hits)[:0]
-	for _, hit := range *hits {
+	frame := func() time.Time { return c.Now().Truncate(time.Second / 15) }
+	// next is when the first live hit dies.
+	now := pixel.At(func(t time.Time) time.Time {
+		var next time.Time
+		for _, hit := range hits.Get() {
+			// The first whole frame at which it is dead.
+			if d := hit.at.Add(life + time.Second/15 - 1).Truncate(time.Second / 15); !hit.at.IsZero() && (next.IsZero() || d.Before(next)) {
+				next = d
+			}
+		}
+		return next
+	})
+	ui.Watch(func() time.Time { return now.Get() }, func(time.Time, time.Time) { prune(hits, frame(), w, h) })
+	ui.WatchFunc(hits.Get, func(_, _ []Hit) { prune(hits, frame(), w, h) }, nil)
+	el := ui.Box().Role(ui.RoleImage).Label(text).Description(func() string {
+		var parts []string
+		for _, hit := range hits.Get() {
+			s := strconv.Itoa(hit.Value)
+			if hit.Crit {
+				s += "!"
+			}
+			parts = append(parts, s)
+		}
+		return strings.Join(parts, ", ")
+	})
+	sized(k, el, func() int { return w }, func() int { return h })
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		shown := hits.Peek()
+		if len(shown) > 0 {
+			g.Busy(15)
+		}
+		// Numbers wider than the box are cut at it.
+		g.Clip(0, 0, w, h, func() { numbers(g, shown, g.Now().Truncate(time.Second/15), w, h) })
+	}, func() { hits.Get() })
+	return el
+}
+
+// prune stamps new hits and drops the dead ones.
+func prune(hits *ui.Signal[[]Hit], now time.Time, w, h int) {
+	old := hits.Peek()
+	live, changed := make([]Hit, 0, len(old)), false
+	for _, hit := range old {
 		if hit.X < 0 || hit.X >= w || hit.Y < 0 || hit.Y >= h {
 			panic(fmt.Sprintf("game: hit at %d,%d is off the %d×%d box", hit.X, hit.Y, w, h))
 		}
 		// A clock stepping back starts a hit again.
 		if hit.at.IsZero() || now.Before(hit.at) {
-			hit.at = now
+			hit.at, changed = now, true
 		}
 		if now.Sub(hit.at) < life {
 			live = append(live, hit)
 		}
 	}
-	*hits = live
-	shown := append([]Hit(nil), live...)
-	parts := make([]string, len(shown))
-	for i, hit := range shown {
-		parts[i] = strconv.Itoa(hit.Value)
-		if hit.Crit {
-			parts[i] += "!"
-		}
+	if changed || len(live) != len(old) {
+		hits.Set(slices.Clip(live))
 	}
-	if len(shown) > 0 {
-		k.Tick(c, 15)
-	}
-	return ui.Box(c).Role(ui.RoleImage).Label(text).Description(strings.Join(parts, ", ")).Size(k.D(w), k.D(h)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		// Numbers wider than the box are cut at it.
-		g.Clip(0, 0, w, h, func() { numbers(g, k, shown, now, w, h) })
-	})
 }
 
 // numbers draws live hits, risen and dissolved by age.
-func numbers(g pixel.Canvas, k pixel.Kit, shown []Hit, now time.Time, w, h int) {
+func numbers(g pixel.Canvas, shown []Hit, now time.Time, w, h int) {
 	for _, hit := range shown {
-		t := float64(now.Sub(hit.at)) / float64(life)
+		t := float64(max(0, now.Sub(hit.at))) / float64(life)
+		if t >= 1 {
+			continue
+		}
 		ink, sc, s := pixel.Ink, 1, strconv.Itoa(hit.Value)
 		if hit.Crit {
 			ink, sc, s = pixel.Warn, 2, s+"!"
@@ -77,7 +107,7 @@ func numbers(g pixel.Canvas, k pixel.Kit, shown []Hit, now time.Time, w, h int) 
 		tw, th := pixel.Measure(s)*sc, pixel.LineHeight*sc
 		x, y := max(0, min(w-tw, hit.X-tw/2)), max(0, min(h-th, hit.Y-th/2))
 		// It rises 12 dots and dissolves; reduced, it holds still.
-		if k.Reduce() {
+		if g.Reduce() {
 			g.Text(x, y, s, ink, sc)
 			continue
 		}

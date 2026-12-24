@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -27,8 +28,8 @@ type ReceiptOptions struct {
 }
 
 // Receipt prints lines dot-matrix style, perforated down the sides.
-func Receipt(c *ui.Context, shop string, lines []ReceiptLine, o ReceiptOptions) ui.Element {
-	k := pixel.K(c)
+func Receipt(shop string, lines []ReceiptLine, o ReceiptOptions) ui.Element {
+	k := pixel.K()
 	if shop == "" {
 		panic("shop: Receipt has no shop name")
 	}
@@ -48,8 +49,9 @@ func Receipt(c *ui.Context, shop string, lines []ReceiptLine, o ReceiptOptions) 
 		said[i] = r[0] + " " + r[1]
 	}
 	h := pixel.LineHeight*(len(rows)+5) + 24
-	return ui.Box(c).Size(k.D(w), k.D(h)).Role(ui.RoleImage).Label(shop).Description(strings.Join(append(said, k.Msg("total")+" "+sum), ", ")).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := ui.Box().Role(ui.RoleImage).Label(shop).Description(strings.Join(append(said, k.Msg("total")+" "+sum), ", "))
+	el.Style(style.Width(k.D(w)), style.Height(k.D(h)))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
 		// Paper, with feed holes punched down both sides.
 		g.Rect(0, 0, w, h-4, pixel.Lit)
 		for y := 4; y < h-8; y += 8 {
@@ -98,5 +100,6 @@ func Receipt(c *ui.Context, shop string, lines []ReceiptLine, o ReceiptOptions) 
 				g.Rect(x, y+pixel.LineHeight+2, 1, 10, pixel.Ink)
 			}
 		}
-	})
+	}, nil)
+	return el
 }

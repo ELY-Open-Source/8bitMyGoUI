@@ -5,16 +5,17 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-// Track is a song: title, artist and length.
+// Track is a song: ID, title, artist and length.
 type Track struct {
-	Title, Artist string
-	Length        time.Duration
+	ID, Title, Artist string
+	Length            time.Duration
 }
 
 // mmss prints d as m:ss, or h:mm:ss past an hour.
@@ -38,17 +39,55 @@ func scale(name string, s, def int) int {
 	return s
 }
 
-// art is a named picture w by h dots.
-func art(c *ui.Context, k pixel.Kit, label string, w, h int) ui.Element {
-	if label == "" {
-		panic("media: a picture needs a name")
+// need panics on a nil part of a component.
+func need(name, label, part string, v any) {
+	if pixel.IsNil(v) {
+		panic(fmt.Sprintf("media: %s %q requires non-nil %s", name, label, part))
 	}
-	return ui.Box(c).Size(k.D(w), k.D(h)).Label(label).Role(ui.RoleImage)
+}
+
+// check runs fn now and as what it reads changes.
+func check(fn func()) {
+	ui.Effect(fn)
+}
+
+// reader reads a list value of any form.
+func reader[T any, V ui.ListValue[T]](items V) func() []T {
+	switch x := any(items).(type) {
+	case []T:
+		return func() []T { return x }
+	case func() []T:
+		return x
+	}
+	return any(items).(interface{ Get() []T }).Get
+}
+
+// part mirrors a field of whole for a control.
+func part[S any, T comparable](whole *ui.Signal[S], get func(S) T) *ui.Signal[T] {
+	s := ui.NewSignal(get(ui.Untrack(whole.Get)))
+	ui.Watch(func() T { return get(whole.Get()) }, func(v, _ T) { s.Set(v) })
+	return s
+}
+
+// art is a named picture, sized by its caller.
+func art[V ui.StringValue](label V) ui.Element {
+	name := pixel.Str(label)
+	check(func() {
+		if name.Get() == "" {
+			panic("media: a picture needs a name")
+		}
+	})
+	return ui.Box().Label(name).Role(ui.RoleImage)
+}
+
+// size is w by h dots.
+func size(k pixel.Kit, w, h int) style.Attr {
+	return style.Size(k.D(w), style.Length(k.D(h)))
 }
 
 // dark is the darkest slot and a line on it.
 func dark(k pixel.Kit) (body, line pixel.Slot) {
-	if k.Palette().Night {
+	if k.Palette().Peek().Night {
 		return pixel.Well, pixel.Face
 	}
 	return pixel.Ink, pixel.Faint
@@ -66,8 +105,6 @@ func sameSize(name string, sps []*pixel.Sprite) {
 	}
 }
 
-type turnKey struct{}
-
 // turn is steps taken, their first frame, and play.
 type turn struct {
 	held, from int
@@ -75,11 +112,10 @@ type turn struct {
 }
 
 // turned counts steps while playing; stopped, it holds still.
-func turned(c *ui.Context, k pixel.Kit, e ui.Element, playing bool, fps int) int {
-	s := ui.Local(e, turnKey{}, func() turn { return turn{} })
-	on := playing && !k.Reduce()
+func (s *turn) turned(g pixel.Canvas, playing bool, fps int) int {
+	on := playing && !g.Reduce()
 	if on {
-		n := k.Tick(c, fps)
+		n := g.Step(fps)
 		// A clock stepping back rebases, so the count never falls.
 		if !s.playing || n-s.from < s.held {
 			s.from = n - s.held

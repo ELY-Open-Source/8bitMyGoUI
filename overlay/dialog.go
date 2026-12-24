@@ -1,8 +1,10 @@
 package overlay
 
 import (
+	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
@@ -10,60 +12,74 @@ import (
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type DialogOptions struct {
-	// Actions label buttons under the content; any one closes.
-	Actions []string
-	// Width is the window's in dots; zero means 220.
-	Width    int
-	Disabled bool
-}
+// Action is a button or choice of a dialog.
+type Action struct{ ID, Label string }
 
-type DialogResult struct {
-	// Element is the window, nil while closed.
-	Element ui.Element
-	// Action is the button clicked this frame, or -1.
-	Action int
-	// Closed is Escape or a click outside.
-	Closed bool
+type DialogOptions struct {
+	// Actions sit under the content; any one closes.
+	Actions []Action
+	// Width is the window's in dots; zero means 220.
+	Width int
+	// Disabled follows; Escape and a press outside still close.
+	Disabled func() bool
+	// OnAction runs after the dialog closed.
+	OnAction func(id string)
+	// OnClose runs after Escape or a press outside.
+	OnClose func()
 }
 
 // Dialog is a titled window over a checkered backdrop.
-func Dialog(c *ui.Context, title string, open *bool, o DialogOptions, content func()) DialogResult {
-	k := pixel.K(c)
-	w := pixel.Or("Dialog Width", o.Width, 220)
-	was := *open
-	res := DialogResult{Action: -1}
-	res.Element = ui.DialogBase(c, open, func(back, panel ui.Element) {
-		dim(k, back, pixel.Back, 8)
-		// The panel holds the focus when nothing inside can.
-		panel.Width(k.D(w)).Label(title).Focusable().FocusRing(false).Children(func() {
-			pixel.Harbor(c, panel, func() {
-				layout.Window(c, layout.WindowOptions{Title: title}, func() {
-					ui.Column(c).Gap(k.D(6)).AlignItems(ui.Stretch).Children(func() {
-						body(c, o.Disabled, content)
-						actions(c, o.Actions, o.Disabled, func(i int) { res.Action, *open = i, false })
-					})
-				})
+func Dialog[T ui.StringValue](title T, open *ui.Signal[bool], o DialogOptions, content func()) {
+	need("Dialog", "title", title)
+	name := pixel.Str(title)
+	who := named("Dialog", name.Peek())
+	need(who, "open", open)
+	need(who, "content", content)
+	ids := map[string]bool{}
+	for _, a := range o.Actions {
+		switch {
+		case a.Label == "":
+			panic(fmt.Sprintf("overlay: Dialog %q action %q requires non-empty Label", name.Peek(), a.ID))
+		case ids[a.ID]:
+			panic(fmt.Sprintf("overlay: Dialog %q duplicate action ID %q (IDs must be unique)", name.Peek(), a.ID))
+		}
+		ids[a.ID] = true
+	}
+	k, w, disabled := pixel.K(), pixel.Or("Dialog Width", o.Width, 220), pixel.Flag(o.Disabled)
+	shown := pixel.Dismissed(open, func() {
+		slog.Debug("8bit: dialog closed", "title", name.Peek())
+		if o.OnClose != nil {
+			o.OnClose()
+		}
+	})
+	act := func(id string) {
+		slog.Debug("8bit: dialog action", "title", name.Peek(), "action", id)
+		open.Set(false)
+		if o.OnAction != nil {
+			o.OnAction(id)
+		}
+	}
+	pixel.DialogBase(shown, func(back, panel ui.Element) {
+		dim(back, backSlot, 8)
+		panel.Label(name).Style(s.Width(k.D(w)))
+		layout.Window(layout.WindowOptions{Title: name.Get}, func() {
+			off := ui.NewMemo(func() bool { return disabled.Get() || k.Inert().Get() })
+			ui.Column().Style(s.Gap(k.D(6)), s.Align(s.Stretch)).Disabled(off).Children(func() {
+				pixel.Scope(pixel.Settings{Inert: disabled.Get}, content)
+				actions(o.Actions, disabled.Get, act)
 			})
 		})
 	})
-	res.Closed = was && !*open && res.Action < 0
-	if res.Action >= 0 || res.Closed {
-		slog.Debug("8bit: dialog", "title", title, "action", res.Action, "closed", res.Closed)
-	}
-	return res
 }
 
-// actions lines buttons up at the right; act takes clicks.
-func actions(c *ui.Context, labels []string, disabled bool, act func(i int)) {
-	if len(labels) == 0 {
+// actions lines buttons up at the right.
+func actions(list []Action, disabled func() bool, act func(id string)) {
+	if len(list) == 0 {
 		return
 	}
-	ui.Row(c).Gap(pixel.K(c).D(4)).Justify(ui.End).Children(func() {
-		for i, l := range labels {
-			if input.Button(c, l, input.ButtonOptions{Size: input.Small, Disabled: disabled}).Clicked {
-				act(i)
-			}
+	ui.Row().Style(s.Gap(pixel.K().D(4)), s.Justify(s.End)).Children(func() {
+		for _, a := range list {
+			pixel.Park(input.Button(a.Label, func() { act(a.ID) }, input.ButtonOptions{Size: input.Small}), disabled)
 		}
 	})
 }

@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/game"
@@ -15,8 +16,8 @@ func TestMinimapTilesFogPlayerAndMarks(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
 		wd := &world{clk: newClock(), reduce: reduce}
 		seen := [][]bool{{true, true, false}, {true, true, true}}
-		tt := view(100, 60, wd, func(c *ui.Context) {
-			game.Minimap(c, "Map", []string{`#.~`, `"^ `}, seen, game.Spot{X: 1, Y: 0}, []game.Marker{{Spot: game.Spot{X: 0, Y: 1}, Slot: pixel.Warn}}, game.MinimapOptions{})
+		tt := view(t, 100, 60, wd, func() {
+			game.Minimap("Map", []string{`#.~`, `"^ `}, fix(seen), fix(game.Spot{X: 1, Y: 0}), []game.Marker{{Spot: game.Spot{X: 0, Y: 1}, Slot: pixel.Warn}}, game.MinimapOptions{})
 		})
 		img := tt.Image()
 		// Tiles are 3 dots inside a 1-dot frame.
@@ -42,26 +43,26 @@ func TestMinimapTilesFogPlayerAndMarks(t *testing.T) {
 		}
 	}
 	panics(t, "a ragged map", func() {
-		view(100, 60, &world{clk: newClock()}, func(c *ui.Context) {
-			game.Minimap(c, "x", []string{"##", "#"}, nil, game.Spot{}, nil, game.MinimapOptions{})
+		view(t, 100, 60, &world{clk: newClock()}, func() {
+			game.Minimap("x", []string{"##", "#"}, nil, fix(game.Spot{}), []game.Marker(nil), game.MinimapOptions{})
 		})
 	})
 	panics(t, "ragged fog", func() {
-		view(100, 60, &world{clk: newClock()}, func(c *ui.Context) {
-			game.Minimap(c, "x", []string{"##", "##"}, [][]bool{{true, true}, {true}}, game.Spot{}, nil, game.MinimapOptions{})
+		view(t, 100, 60, &world{clk: newClock()}, func() {
+			game.Minimap("x", []string{"##", "##"}, fix([][]bool{{true, true}, {true}}), fix(game.Spot{}), []game.Marker(nil), game.MinimapOptions{})
 		})
 	})
 	panics(t, "a player off the map", func() {
-		view(100, 60, &world{clk: newClock()}, func(c *ui.Context) {
-			game.Minimap(c, "x", []string{"##"}, nil, game.Spot{X: 2}, nil, game.MinimapOptions{})
+		view(t, 100, 60, &world{clk: newClock()}, func() {
+			game.Minimap("x", []string{"##"}, nil, fix(game.Spot{X: 2}), []game.Marker(nil), game.MinimapOptions{})
 		})
 	})
 }
 
 func TestCompassTurnsWithTheHeading(t *testing.T) {
-	shot := func(heading float64) (*ui.Tester, int) {
-		tt := view(300, 60, &world{clk: newClock()}, func(c *ui.Context) {
-			game.Compass(c, "Heading", heading, []game.Bearing{{Degrees: 70, Slot: pixel.Warn}, {Degrees: 250, Slot: pixel.Bad}}, game.CompassOptions{})
+	shot := func(heading float64) (*window, int) {
+		tt := view(t, 300, 60, &world{clk: newClock()}, func() {
+			game.Compass("Heading", val(&heading), []game.Bearing{{Degrees: 70, Slot: pixel.Warn}, {Degrees: 250, Slot: pixel.Bad}}, game.CompassOptions{})
 		})
 		return tt, count(t, tt.Image(), 0, 0, 120, 20, pixel.Ink)
 	}
@@ -78,8 +79,8 @@ func TestCompassTurnsWithTheHeading(t *testing.T) {
 		t.Fatal("390° differs from 30°")
 	}
 	// -360° is 0°, in view of a 350° heading.
-	tt = view(300, 60, &world{clk: newClock()}, func(c *ui.Context) {
-		game.Compass(c, "Heading", 350, []game.Bearing{{Degrees: -360, Slot: pixel.Magic}}, game.CompassOptions{})
+	tt = view(t, 300, 60, &world{clk: newClock()}, func() {
+		game.Compass("Heading", 350.0, []game.Bearing{{Degrees: -360, Slot: pixel.Magic}}, game.CompassOptions{})
 	})
 	if count(t, tt.Image(), 0, 0, 120, 20, pixel.Magic) != 9 {
 		t.Fatal("a marker at -360° is missing")
@@ -88,8 +89,8 @@ func TestCompassTurnsWithTheHeading(t *testing.T) {
 }
 
 func TestBossBarPhases(t *testing.T) {
-	tt := view(500, 80, &world{clk: newClock()}, func(c *ui.Context) {
-		game.BossBar(c, "SLIME KING", 500, 1000, game.BossBarOptions{Phases: []float64{0.25}})
+	tt := view(t, 500, 80, &world{clk: newClock()}, func() {
+		game.BossBar("SLIME KING", fix(500), fix(1000), game.BossBarOptions{Phases: []float64{0.25}})
 	})
 	img := tt.Image()
 	// The quarter mark stands 49 dots into the 196-dot fill.
@@ -97,20 +98,20 @@ func TestBossBarPhases(t *testing.T) {
 		t.Fatalf("half a 196-dot bar is %d Bad dots", n)
 	}
 	panics(t, "a bar narrower than the name", func() {
-		view(500, 80, &world{clk: newClock()}, func(c *ui.Context) {
-			game.BossBar(c, "SLIME KING", 1, 1, game.BossBarOptions{Width: 20})
+		view(t, 500, 80, &world{clk: newClock()}, func() {
+			game.BossBar("SLIME KING", fix(1), fix(1), game.BossBarOptions{Width: 20})
 		})
 	})
 	panics(t, "a phase at 1", func() {
-		view(500, 80, &world{clk: newClock()}, func(c *ui.Context) {
-			game.BossBar(c, "x", 1, 1, game.BossBarOptions{Phases: []float64{1}})
+		view(t, 500, 80, &world{clk: newClock()}, func() {
+			game.BossBar("x", fix(1), fix(1), game.BossBarOptions{Phases: []float64{1}})
 		})
 	})
 }
 
 func TestStatusEffectsEdgeByKind(t *testing.T) {
-	tt := view(200, 60, &world{clk: newClock()}, func(c *ui.Context) {
-		game.StatusEffects(c, "Effects", []game.Effect{{Sprite: icon.Bolt, Name: "Haste", Turns: 3}, {Sprite: icon.Skull, Name: "Poison", Debuff: true}}, game.StatusEffectsOptions{})
+	tt := view(t, 200, 60, &world{clk: newClock()}, func() {
+		game.StatusEffects("Effects", []game.Effect{{Sprite: icon.Bolt, Name: "Haste", Turns: 3}, {Sprite: icon.Skull, Name: "Poison", Debuff: true}}, game.StatusEffectsOptions{})
 	})
 	img := tt.Image()
 	if at(t, img, 5, 1) != pixel.Good || at(t, img, 17+5, 1) != pixel.Bad {
@@ -123,10 +124,10 @@ func TestStatusEffectsEdgeByKind(t *testing.T) {
 }
 
 func TestDamageNumbersStayInTheirBox(t *testing.T) {
-	hits := []game.Hit{{Value: 123456789, Crit: true, X: 155, Y: 2}, {Value: 7, Crit: true, X: 2, Y: 79}, {Value: 1234567890123456789, Crit: true, X: 80, Y: 40}}
-	tt := view(400, 300, &world{clk: newClock()}, func(c *ui.Context) {
-		ui.Column(c).Padding(pixel.K(c).D(20)).Children(func() {
-			game.DamageNumbers(c, "Hits", &hits, game.DamageNumbersOptions{})
+	hits := hitsOf([]game.Hit{{Value: 123456789, Crit: true, X: 155, Y: 2}, {Value: 7, Crit: true, X: 2, Y: 79}, {Value: 1234567890123456789, Crit: true, X: 80, Y: 40}})
+	tt := view(t, 400, 300, &world{clk: newClock()}, func() {
+		ui.Column().Style(style.Padding(pixel.K().D(20))).Children(func() {
+			game.DamageNumbers("Hits", hits, game.DamageNumbersOptions{})
 		})
 	})
 	img := tt.Image()
@@ -140,8 +141,8 @@ func TestDamageNumbersStayInTheirBox(t *testing.T) {
 
 func TestDamageNumbersShiftInsideWhole(t *testing.T) {
 	whole := func(x, y int) int {
-		hits := []game.Hit{{Value: 12345, Crit: true, X: x, Y: y}}
-		tt := view(400, 200, &world{clk: newClock()}, func(c *ui.Context) { game.DamageNumbers(c, "Hits", &hits, game.DamageNumbersOptions{}) })
+		hits := hitsOf([]game.Hit{{Value: 12345, Crit: true, X: x, Y: y}})
+		tt := view(t, 400, 200, &world{clk: newClock()}, func() { game.DamageNumbers("Hits", hits, game.DamageNumbersOptions{}) })
 		return count(t, tt.Image(), 0, 0, 160, 80, pixel.Warn)
 	}
 	// Near an edge a number shifts in, keeping its dots.
@@ -153,8 +154,8 @@ func TestDamageNumbersShiftInsideWhole(t *testing.T) {
 func TestDamageNumbersRiseAndExpire(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
 		wd := &world{clk: newClock(), reduce: reduce}
-		hits := []game.Hit{{Value: 12, X: 40, Y: 40}, {Value: 99, Crit: true, X: 110, Y: 40}}
-		tt := view(400, 200, wd, func(c *ui.Context) { game.DamageNumbers(c, "Hits", &hits, game.DamageNumbersOptions{}) })
+		hits := hitsOf([]game.Hit{{Value: 12, X: 40, Y: 40}, {Value: 99, Crit: true, X: 110, Y: 40}})
+		tt := view(t, 400, 200, wd, func() { game.DamageNumbers("Hits", hits, game.DamageNumbersOptions{}) })
 		top := func(s pixel.Slot) int {
 			for y := range 80 {
 				if count(t, tt.Image(), 0, y, 160, 1, s) > 0 {
@@ -166,6 +167,7 @@ func TestDamageNumbersRiseAndExpire(t *testing.T) {
 		t0, crit := top(pixel.Ink), top(pixel.Warn)
 		wd.clk.t = wd.clk.t.Add(400 * time.Millisecond)
 		tt.Frame()
+		tt.repaint()
 		// Halfway through its life: 6 dots, or 5 stepped.
 		rose := t0 - top(pixel.Ink)
 		if moved := rose == 5 || rose == 6; t0 < 0 || crit < 0 || moved == reduce || !moved && rose != 0 {
@@ -173,8 +175,10 @@ func TestDamageNumbersRiseAndExpire(t *testing.T) {
 		}
 		wd.clk.t = wd.clk.t.Add(500 * time.Millisecond)
 		tt.Frame()
-		if len(hits) != 0 || top(pixel.Ink) != -1 {
-			t.Fatalf("reduced %v: %d hits outlived their time", reduce, len(hits))
+		if len(hits.Peek()) != 0 || top(pixel.Ink) != -1 {
+			t.Fatalf("reduced %v: %d hits outlived their time", reduce, len(hits.Peek()))
 		}
 	}
 }
+
+func hitsOf(h []game.Hit) *ui.Signal[[]game.Hit] { return ui.NewSignalFunc(h, nil) }

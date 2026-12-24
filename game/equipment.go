@@ -34,72 +34,103 @@ var doll = []struct {
 const pitch = data.SlotSize + 4
 
 type EquipmentOptions struct {
-	Disabled bool
-}
-
-type EquipmentResult struct {
-	Element ui.Element
-	Changed bool
-	// Picked is the slot opened this frame, or -1.
-	Picked int
+	// OnPick hears Enter, Space or a click on a slot.
+	OnPick func(slot int)
 }
 
 // Equipment is a paper doll with five slots.
-func Equipment(c *ui.Context, text string, gear []data.Item, selected *int, o EquipmentOptions) EquipmentResult {
-	k := pixel.K(c)
-	if len(gear) != len(doll) || *selected < 0 || *selected >= len(doll) {
-		panic(fmt.Sprintf("game: Equipment has %d slots, slot %d; it takes head, body, weapon, shield, ring", len(gear), *selected))
-	}
-	old := *selected
-	spots := make([]Spot, len(doll))
-	captions := make([]string, len(doll))
-	w := 3*pitch - 4
-	for i, d := range doll {
-		spots[i], captions[i] = d.at, k.Msg(d.name)
-		if gear[i].Sprite != nil {
-			captions[i] += ": " + gear[i].String()
+func Equipment[V ui.ListValue[data.Item]](text string, gear V, selected *ui.Signal[int], o EquipmentOptions) ui.Element {
+	k := pixel.K()
+	need("Equipment", text, "non-nil selected signal", selected)
+	check := func(n, slot int) {
+		if n != len(doll) || slot < 0 || slot >= len(doll) {
+			panic(fmt.Sprintf("game: Equipment has %d slots, slot %d; it takes head, body, weapon, shield, ring", n, slot))
 		}
-		w = max(w, pixel.Measure(captions[i]))
 	}
-	shell, base, st := pixel.Shell(c, func() ui.Element {
-		return ui.Box(c).Focusable().Role(ui.RoleGroup).Label(text).Disabled(o.Disabled)
+	all := followed(reader[data.Item]("Equipment", text, gear), func(list []data.Item) { check(len(list), 0) })
+	at := ui.NewMemo(func() int {
+		check(len(all.Get()), selected.Get())
+		return selected.Get()
 	})
-	arrows(base, spots, selected)
-	res := EquipmentResult{Element: shell, Picked: -1}
-	if pixel.Shortcut(base, 0, ui.KeyEnter) || pixel.Shortcut(base, 0, ui.KeySpace) {
-		res.Picked = *selected
+	at.Peek()
+	spots := make([]Spot, len(doll))
+	for i, d := range doll {
+		spots[i] = d.at
 	}
-	left := (w - (3*pitch - 4)) / 2
-	// Enter and Space are taken, so clicks come from pointers.
-	if base.Clicked() {
-		x, y, _ := base.PointerPosition()
-		dx, dy := int(x/k.Dot())-left, int(y/k.Dot())
+	caption := func(i int) string {
+		s := k.Msg(doll[i].name)
+		if it := all.Get()[i]; it.Sprite != nil {
+			s += ": " + it.String()
+		}
+		return s
+	}
+	width := func() int {
+		w := 3*pitch - 4
+		for i := range doll {
+			w = max(w, pixel.Measure(caption(i)))
+		}
+		return w
+	}
+	left := func() int { return (width() - (3*pitch - 4)) / 2 }
+	el := pixel.Shell(ui.Box().Focusable().Role(ui.RoleGroup).Label(text))
+	choose := func(i int) {
+		if i != selected.Peek() {
+			selected.Set(i)
+			slog.Debug("8bit: equipment", "label", text, "slot", doll[i].name)
+			el.SetChanged()
+		}
+	}
+	pick := func(i int) {
+		if o.OnPick != nil {
+			o.OnPick(i)
+		}
+	}
+	el.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 {
+			return false
+		}
+		if ev.Key == ui.KeyEnter || ev.Key == ui.KeySpace {
+			pick(selected.Peek())
+			return true
+		}
+		to, ok := arrowTo(spots, selected.Peek(), ev.Key)
+		if ok {
+			choose(to)
+		}
+		return ok
+	})
+	el.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind != ui.PointerRelease || ev.Button != 0 || ev.X < 0 || ev.Y < 0 {
+			return
+		}
+		dx, dy := int(ev.X/k.Dot())-ui.Untrack(left), int(ev.Y/k.Dot())
 		for i, s := range spots {
 			if dx >= s.X*pitch && dx < s.X*pitch+data.SlotSize && dy >= s.Y*pitch && dy < s.Y*pitch+data.SlotSize {
-				*selected, res.Picked = i, i
+				choose(i)
+				pick(i)
 			}
 		}
-	}
-	res.Changed = *selected != old
-	base.Description(captions[*selected])
-	if res.Changed {
-		slog.Debug("8bit: equipment", "label", text, "slot", doll[*selected].name)
-	}
-	sel, shown := *selected, append([]data.Item(nil), gear...)
-	shell.Size(k.D(w), k.D(3*pitch+pixel.LineHeight)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		figure(g, left)
+	})
+	el.Description(func() string { return caption(at.Get()) })
+	sized(k, el, width, func() int { return 3*pitch + pixel.LineHeight })
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		sel, list, x0 := selected.Peek(), all.Peek(), ui.Untrack(left)
+		figure(g, x0)
 		for i, d := range doll {
-			x, y := left+d.at.X*pitch, d.at.Y*pitch
-			data.DrawSlot(g, x, y, shown[i], data.ItemSlotOptions{Selected: i == sel})
-			if shown[i].Sprite == nil {
+			x, y := x0+d.at.X*pitch, d.at.Y*pitch
+			data.DrawSlot(g, x, y, list[i], data.ItemSlotOptions{Selected: i == sel})
+			if list[i].Sprite == nil {
 				g.Silhouette(x+(data.SlotSize-d.hint.W)/2, y+(data.SlotSize-d.hint.H)/2, d.hint, 0, pixel.Shade, 1)
 			}
 		}
-		g.Text((w-pixel.Measure(captions[sel]))/2, 3*pitch, captions[sel], pixel.Ink, 1)
-		g.Finish(st)
+		s := ui.Untrack(func() string { return caption(sel) })
+		g.Text((g.W-pixel.Measure(s))/2, 3*pitch, s, pixel.Ink, 1)
+		g.Finish(g.State(el))
+	}, func() {
+		all.Get()
+		at.Get()
 	})
-	return res
+	return el
 }
 
 // figure sketches the body the slots dress: neck, arms, legs.

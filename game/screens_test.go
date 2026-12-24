@@ -13,16 +13,14 @@ import (
 )
 
 var quests = []game.Quest{
-	{Title: "Slime trouble", Objectives: []game.Objective{{Text: "Slay slimes", Have: 3, Need: 5}, {Text: "Tell the mayor", Have: 1, Need: 1}}},
-	{Title: "Lost cat", Objectives: []game.Objective{{Text: "Find Mittens", Have: 1, Need: 1}}},
+	{ID: "slime", Title: "Slime trouble", Objectives: []game.Objective{{Text: "Slay slimes", Have: 3, Need: 5}, {Text: "Tell the mayor", Have: 1, Need: 1}}},
+	{ID: "cat", Title: "Lost cat", Objectives: []game.Objective{{Text: "Find Mittens", Have: 1, Need: 1}}},
 }
 
 func TestQuestLogTracksTheChosenQuest(t *testing.T) {
-	tracked, changes := 0, 0
-	tt := view(600, 300, &world{clk: newClock()}, func(c *ui.Context) {
-		if game.QuestLog(c, "Quests", quests, &tracked, game.QuestLogOptions{}).Changed {
-			changes++
-		}
+	tracked, changes := ui.NewSignal("slime"), 0
+	tt := view(t, 600, 300, &world{clk: newClock()}, func() {
+		game.QuestLog("Quests", quests, tracked).OnChange(func() { changes++ })
 	})
 	shown := func(title string) int {
 		return len(slices.DeleteFunc(tt.Texts(), func(s string) bool { return s != title }))
@@ -34,19 +32,24 @@ func TestQuestLogTracksTheChosenQuest(t *testing.T) {
 	if err := tt.Click("Lost cat"); err != nil {
 		t.Fatal(err)
 	}
-	if tracked != 1 || changes != 1 || shown("Lost cat") != 3 {
-		t.Fatalf("clicking Lost cat tracked %d", tracked)
+	if tracked.Peek() != "cat" || changes != 1 || shown("Lost cat") != 3 {
+		t.Fatalf("clicking Lost cat tracked %s", tracked.Peek())
+	}
+	tracked.Set("slime")
+	tt.Frame()
+	if shown("Slime trouble") != 3 || changes != 1 {
+		t.Fatalf("an outside set showed %q", tt.Texts())
 	}
 	panics(t, "an objective past its need", func() {
-		view(600, 300, &world{clk: newClock()}, func(c *ui.Context) {
-			game.QuestTracker(c, game.Quest{Title: "x", Objectives: []game.Objective{{Text: "y", Have: 6, Need: 5}}}, game.QuestTrackerOptions{})
+		view(t, 600, 300, &world{clk: newClock()}, func() {
+			game.QuestTracker(fix(game.Quest{Title: "x", Objectives: []game.Objective{{Text: "y", Have: 6, Need: 5}}}), game.QuestTrackerOptions{})
 		})
 	})
 }
 
 func TestQuestTrackerTicksMetObjectives(t *testing.T) {
-	tt := view(400, 100, &world{clk: newClock()}, func(c *ui.Context) {
-		game.QuestTracker(c, quests[0], game.QuestTrackerOptions{})
+	tt := view(t, 400, 100, &world{clk: newClock()}, func() {
+		game.QuestTracker(fix(quests[0]), game.QuestTrackerOptions{})
 	})
 	img := tt.Image()
 	// Ticks are 7-dot boxes 5 dots into each 16-dot row.
@@ -57,9 +60,9 @@ func TestQuestTrackerTicksMetObjectives(t *testing.T) {
 }
 
 func TestPartyFramesGreyTheFallen(t *testing.T) {
-	tt := view(400, 200, &world{clk: newClock()}, func(c *ui.Context) {
-		game.PartyFrames(c, "Party", []game.Member{{Name: "Aria", Portrait: game.Hero, HP: 30, MaxHP: 40, MP: 12, MaxMP: 20},
-			{Name: "Brom", Portrait: game.Hero, MaxHP: 50, MaxMP: 10}}, game.PartyFramesOptions{})
+	tt := view(t, 400, 200, &world{clk: newClock()}, func() {
+		game.PartyFrames("Party", []game.Member{{ID: "a", Name: "Aria", Portrait: game.Hero, HP: 30, MaxHP: 40, MP: 12, MaxMP: 20},
+			{ID: "b", Name: "Brom", Portrait: game.Hero, MaxHP: 50, MaxMP: 10}}, game.PartyFramesOptions{})
 	})
 	img := tt.Image()
 	aria, brom := find(t, tt, "Aria"), find(t, tt, "Brom")
@@ -73,8 +76,8 @@ func TestPartyFramesGreyTheFallen(t *testing.T) {
 }
 
 func TestCharacterSheetShowsWhoAndStats(t *testing.T) {
-	tt := view(400, 200, &world{clk: newClock(), zh: true}, func(c *ui.Context) {
-		game.CharacterSheet(c, game.Character{Name: "Aria", Class: "Knight", Level: 7, Portrait: game.Hero, Stats: []game.Stat{{Name: "STR", Value: 14}}}, game.CharacterSheetOptions{})
+	tt := view(t, 400, 200, &world{clk: newClock(), zh: true}, func() {
+		game.CharacterSheet(fix(game.Character{Name: "Aria", Class: "Knight", Level: 7, Portrait: game.Hero, Stats: []game.Stat{{Name: "STR", Value: 14}}}), game.CharacterSheetOptions{})
 	})
 	if !tt.HasText("Aria") || !tt.HasText("Knight  等级 7") || !tt.HasText("STR 14") {
 		t.Fatalf("texts %q", tt.Texts())
@@ -83,21 +86,22 @@ func TestCharacterSheetShowsWhoAndStats(t *testing.T) {
 }
 
 func TestLevelUpScreenSpendsPoints(t *testing.T) {
-	attrs := []game.Attribute{{Name: "STR", Base: 12}, {Name: "DEX", Base: 9}}
-	points, done, changes := 2, false, 0
-	tt := view(400, 200, &world{clk: newClock()}, func(c *ui.Context) {
-		r := game.LevelUpScreen(c, "Level up", attrs, &points, game.LevelUpScreenOptions{})
-		done = done || r.Done
-		if r.Changed {
-			changes++
-		}
+	attrs := ui.NewSignalFunc([]game.Attribute{{ID: "s", Name: "STR", Base: 12}, {ID: "d", Name: "DEX", Base: 9}}, nil)
+	points, done, changes := ui.NewSignal(2), false, 0
+	tt := view(t, 400, 200, &world{clk: newClock()}, func() {
+		game.LevelUpScreen("Level up", attrs, points, game.LevelUpScreenOptions{OnDone: func() { done = true }}).OnChange(func() { changes++ })
 	})
 	for _, label := range []string{"STR UP", "STR UP", "DEX UP", "DEX DOWN", "STR DOWN"} {
 		tt.Click(label)
 	}
 	// With no points, DEX UP and DEX DOWN are off.
-	if attrs[0].Added != 1 || attrs[1].Added != 0 || points != 1 || changes != 3 {
-		t.Fatalf("STR +%d, DEX +%d, %d points, %d changes", attrs[0].Added, attrs[1].Added, points, changes)
+	if attrs.Peek()[0].Added != 1 || attrs.Peek()[1].Added != 0 || points.Peek() != 1 || changes != 3 {
+		t.Fatalf("STR +%d, DEX +%d, %d points, %d changes", attrs.Peek()[0].Added, attrs.Peek()[1].Added, points.Peek(), changes)
+	}
+	points.Set(7)
+	tt.Frame()
+	if !tt.HasText("POINTS 7") || changes != 3 {
+		t.Fatalf("an outside set showed %q", tt.Texts())
 	}
 	tt.Click("DONE")
 	if !done {
@@ -106,26 +110,21 @@ func TestLevelUpScreenSpendsPoints(t *testing.T) {
 }
 
 func TestShopBuysAndSellsWithinGold(t *testing.T) {
-	wares := []game.Ware{{Item: data.Item{Sprite: icon.Potion, Name: "Potion"}, Price: 30}, {Item: data.Item{Sprite: icon.Shield, Name: "Shield"}, Price: 400}}
-	gold, bought, sold := 100, -1, -1
-	tt := view(500, 200, &world{clk: newClock()}, func(c *ui.Context) {
-		r := game.Shop(c, "Shop", wares, &gold, game.ShopOptions{})
-		if r.Bought >= 0 {
-			bought = r.Bought
-		}
-		if r.Sold >= 0 {
-			sold = r.Sold
-		}
+	wares := ui.NewSignalFunc([]game.Ware{{ID: "p", Item: data.Item{Sprite: icon.Potion, Name: "Potion"}, Price: 30}, {ID: "s", Item: data.Item{Sprite: icon.Shield, Name: "Shield"}, Price: 400}}, nil)
+	gold, bought, sold, changes := ui.NewSignal(100), "", "", 0
+	tt := view(t, 500, 200, &world{clk: newClock()}, func() {
+		game.Shop("Shop", wares, gold, game.ShopOptions{OnBuy: func(id string) { bought = id }, OnSell: func(id string) { sold = id }}).
+			OnChange(func() { changes++ })
 	})
 	tt.Click("BUY Potion")
 	tt.Click("BUY Potion")
 	tt.Click("SELL Potion")
-	if gold != 55 || wares[0].Owned != 1 || bought != 0 || sold != 0 {
-		t.Fatalf("gold %d, owned %d", gold, wares[0].Owned)
+	if gold.Peek() != 55 || wares.Peek()[0].Owned != 1 || bought != "p" || sold != "p" || changes != 3 {
+		t.Fatalf("gold %d, owned %d", gold.Peek(), wares.Peek()[0].Owned)
 	}
 	tt.Click("BUY Shield")
 	tt.Click("SELL Shield")
-	if gold != 55 || wares[1].Owned != 0 {
+	if gold.Peek() != 55 || wares.Peek()[1].Owned != 0 {
 		t.Fatal("a ware too dear, or none owned, still traded")
 	}
 	sx, sy := dots(find(t, tt, "Shield"))
@@ -133,4 +132,9 @@ func TestShopBuysAndSellsWithinGold(t *testing.T) {
 		t.Fatal("a dear ware's name is not Faint")
 	}
 	keeps(t, tt.Image())
+	gold.Set(900)
+	tt.Frame()
+	if count(t, tt.Image(), sx, sy, 30, 16, pixel.Ink) == 0 || changes != 3 {
+		t.Fatal("gold set outside did not show")
+	}
 }

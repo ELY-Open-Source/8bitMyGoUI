@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
@@ -24,46 +25,49 @@ type Ware struct {
 
 type ShopItemOptions struct {
 	// Short says the wallet cannot pay; BUY turns off.
-	Short    bool
-	Disabled bool
-}
-
-type ShopItemResult struct {
-	Element ui.Element
-	Bought  bool
+	Short func() bool
 }
 
 // ShopItem is a ware's sprite, name, price and BUY.
-func ShopItem(c *ui.Context, w Ware, o ShopItemOptions) ShopItemResult {
-	k := pixel.K(c)
+func ShopItem(w Ware, onBuy func(), o ShopItemOptions) ui.Element {
+	need("ShopItem", w.Name, onBuy != nil, "onBuy")
+	k := pixel.K()
 	if w.Name == "" || w.Sprite == nil || w.Sprite.W > 16 || w.Sprite.H > 16 {
 		panic(fmt.Sprintf("shop: ShopItem %q needs a sprite of 16 dots at most", w.Name))
 	}
-	var res ShopItemResult
-	res.Element = layout.Panel(c, layout.PanelOptions{Style: pixel.Raised}, func() {
-		ui.Column(c).Width(k.D(96)).Gap(k.D(3)).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(k.D(32), k.D(32)).Draw(func(p *ui.Painter, r ui.Rect) {
-				k.Canvas(p, r).Sprite(16-w.Sprite.W, 16-w.Sprite.H, w.Sprite, 0, pixel.Ink, 2)
-			})
+	short := pixel.Flag(o.Short)
+	// The line is kept, so shelves of cards stay even.
+	line := ui.NewMemo(func() string {
+		if short.Get() {
+			return k.Msg("not_enough")
+		}
+		return ""
+	})
+	return layout.Panel(layout.PanelOptions{Style: pixel.Raised}, func() {
+		col := ui.Column()
+		col.Style(style.Width(k.D(96)), style.Gap(k.D(3)), style.Align(style.Center))
+		col.Children(func() {
+			art := ui.Box().Style(style.Width(k.D(32)), style.Height(k.D(32)))
+			pixel.Paint(k, art, func(g pixel.Canvas) {
+				g.Sprite(16-w.Sprite.W, 16-w.Sprite.H, w.Sprite, 0, pixel.Ink, 2)
+			}, nil)
 			name := pixel.Wrap(w.Name, 92, 1)[0]
-			ui.Box(c).FillWidth().Height(k.D(pixel.LineHeight)).Role(ui.RoleText).Label(w.Name).Draw(func(p *ui.Painter, r ui.Rect) {
-				g := k.Canvas(p, r)
+			title := ui.Box().Role(ui.RoleText).Label(w.Name)
+			title.Style(style.Width(style.Fill), style.Height(k.D(pixel.LineHeight)))
+			pixel.Paint(k, title, func(g pixel.Canvas) {
 				g.Text((g.W-pixel.Measure(name))/2, 0, name, pixel.Ink, 1)
-			})
-			PriceTag(c, w.Price, PriceTagOptions{Was: w.Was, Currency: w.Currency})
-			res.Bought = input.Button(c, k.Msg("buy"), input.ButtonOptions{Variant: input.Primary, Size: input.Small, Disabled: o.Disabled || o.Short, Label: k.Msg("buy") + " " + w.Name}).Clicked
-			// The line is kept, so shelves of cards stay even.
-			short := ""
-			if o.Short {
-				short = k.Msg("not_enough")
-			}
-			ui.Box(c).Size(k.D(pixel.Measure(short)), k.D(pixel.LineHeight)).Role(ui.RoleText).Label(short).Draw(func(p *ui.Painter, r ui.Rect) {
-				k.Canvas(p, r).Text(0, 0, short, pixel.Bad, 1)
-			})
+			}, nil)
+			PriceTag(w.Price, PriceTagOptions{Was: w.Was, Currency: w.Currency})
+			buy := input.Button(k.Msg("buy"), func() {
+				slog.Debug("8bit: shop buy", "ware", w.Name)
+				onBuy()
+			}, input.ButtonOptions{Variant: pixel.Fixed(input.Primary), Size: input.Small, Label: k.Msg("buy") + " " + w.Name}).Disabled(short)
+			pixel.Park(buy, short.Get)
+			note := ui.Box().Role(ui.RoleText).Label(line)
+			note.Style(style.Width(func() float32 { return k.D(pixel.Measure(line.Get())) }), style.Height(k.D(pixel.LineHeight)))
+			pixel.Paint(k, note, func(g pixel.Canvas) {
+				g.Text(0, 0, line.Peek(), pixel.Bad, 1)
+			}, func() { line.Get() })
 		})
 	})
-	if res.Bought {
-		slog.Debug("8bit: shop buy", "ware", w.Name)
-	}
-	return res
 }

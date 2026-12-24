@@ -18,7 +18,7 @@ type FileDetailsOptions struct {
 
 // FileDetails shows a file's icon, name, kind, size and dates.
 func FileDetails(f func() File, o FileDetailsOptions) ui.Element {
-	need("FileDetails", "", "file", f)
+	needPart("FileDetails", "file", f)
 	k := pixel.K()
 	file := ui.NewMemo(func() File {
 		v := f()

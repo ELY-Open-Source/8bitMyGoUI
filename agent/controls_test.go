@@ -1,6 +1,8 @@
 package agent_test
 
 import (
+	"bytes"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -8,36 +10,31 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/agent"
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
 func TestApprovalPromptAnswersAndKeepsTheCommandSecret(t *testing.T) {
-	allowed, denied, off := 0, 0, false
+	allowed, denied, off := 0, 0, ui.NewSignal(false)
 	cmd := "curl -H 'Authorization: Bearer SECRET' https://example.com/deploy && rm -rf build/cache/old/artifacts"
-	tt := view(600, 300, newWorld(), func(c *ui.Context) {
-		r := agent.ApprovalPrompt(c, "Approval", cmd, agent.ApprovalPromptOptions{Danger: true, Disabled: off})
-		if r.Allowed {
-			allowed++
-		}
-		if r.Denied {
-			denied++
-		}
+	tt := view(t, 600, 300, newWorld(), func() {
+		agent.ApprovalPrompt("Approval", cmd, func() { allowed++ }, func() { denied++ },
+			agent.ApprovalPromptOptions{Danger: fixed(true)}).Disabled(off)
 	})
 	log := logged(func() {
-		click(t, tt, "YES")
-		click(t, tt, "NO")
+		click(tt, "YES")
+		click(tt, "NO")
 	})
 	if allowed != 1 || denied != 1 || !strings.Contains(log, "allowed=true") || strings.Contains(log, "SECRET") {
 		t.Fatalf("allowed %d, denied %d, log:\n%s", allowed, denied, log)
 	}
 	// The whole command reads out; Danger inks it Bad.
-	x, y, w, h := dots(find(t, tt, cmd))
+	x, y, w, h := dots(find(tt, cmd))
 	if count(tt.Image(), x, y, w, h, pixel.Bad) == 0 || h != 3*16+6 {
 		t.Fatalf("the command well is %d dots high, or not Bad", h)
 	}
-	off = true
-	tt.Frame()
-	click(t, tt, "YES")
+	uitest.Set(tt, off, true)
+	click(tt, "YES")
 	if allowed != 1 {
 		t.Fatal("a disabled prompt took a YES")
 	}
@@ -47,20 +44,19 @@ func TestAgentLogTypesTheNewestStep(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
 		wd := newWorld()
 		wd.reduce = reduce
-		steps := []agent.LogStep{{Kind: agent.Cast, Text: "read_file"}}
-		tt := view(600, 300, wd, func(c *ui.Context) { agent.AgentLog(c, "Log", "ROBO", steps, agent.AgentLogOptions{}) })
+		steps := ui.NewSignalFunc([]agent.LogStep{{ID: "1", Kind: agent.Cast, Text: "read_file"}}, slices.Equal[[]agent.LogStep])
+		tt := view(t, 600, 300, wd, func() { agent.AgentLog("Log", "ROBO", steps, agent.AgentLogOptions{}) })
 		ink := func(label string, s pixel.Slot) int {
-			x, y, w, h := dots(find(t, tt, label))
+			x, y, w, h := dots(find(tt, label))
 			return count(tt.Image(), x, y, w, h, s)
 		}
 		// Opened, the log shows whole: nothing types.
 		if ink("ROBO casts read_file!", pixel.Info) < 20 {
 			t.Fatal("the first line is not shown whole")
 		}
-		steps = append(steps, agent.LogStep{Kind: agent.Hit, Text: "3 files found"})
-		tt.Frame()
+		uitest.Set(tt, steps, append(slices.Clone(steps.Peek()), agent.LogStep{ID: "2", Kind: agent.Hit, Text: "3 files found"}))
 		first := ink("A hit! 3 files found", pixel.Good)
-		later(tt, wd, time.Second)
+		tt.Advance(time.Second)
 		full := ink("A hit! 3 files found", pixel.Good)
 		if full == 0 || reduce != (first == full) {
 			t.Errorf("reduce %v: %d dots typed at once, %d after a second", reduce, first, full)
@@ -70,13 +66,11 @@ func TestAgentLogTypesTheNewestStep(t *testing.T) {
 
 func TestMemoryCrystalsBrowseAndPick(t *testing.T) {
 	memories := []string{"Prefers tabs", "Ships on Fridays"}
-	picked, off := -1, false
-	tt := view(400, 200, newWorld(), func(c *ui.Context) {
-		if r := agent.MemoryCrystals(c, "Memory", memories, agent.MemoryCrystalsOptions{Slots: 4, Disabled: off}); r.Picked >= 0 {
-			picked = r.Picked
-		}
+	picked, off := -1, ui.NewSignal(false)
+	tt := view(t, 400, 200, newWorld(), func() {
+		agent.MemoryCrystals("Memory", memories, agent.MemoryCrystalsOptions{Slots: 4, OnPick: func(i int) { picked = i }}).Disabled(off)
 	})
-	x, y, _, _ := dots(find(t, tt, "Memory"))
+	x, y, _, _ := dots(find(tt, "Memory"))
 	img := tt.Image()
 	for i := range 4 {
 		if held := count(img, x+i*26, y, 26, 30, pixel.Magic) > 0; held != (i < 2) {
@@ -84,7 +78,7 @@ func TestMemoryCrystalsBrowseAndPick(t *testing.T) {
 		}
 	}
 	// A click picks the crystal under it; so does Enter.
-	click(t, tt, "Memory")
+	click(tt, "Memory")
 	tt.Key(0, ui.KeyHome)
 	tt.Key(0, ui.KeyRight)
 	if picked != 2 {
@@ -94,8 +88,7 @@ func TestMemoryCrystalsBrowseAndPick(t *testing.T) {
 	if picked != 1 {
 		t.Fatalf("Home, Right, Enter picked %d", picked)
 	}
-	off = true
-	tt.Frame()
+	uitest.Set(tt, off, true)
 	tt.Key(0, ui.KeyEnd)
 	tt.Key(0, ui.KeyEnter)
 	if picked != 1 {
@@ -104,19 +97,17 @@ func TestMemoryCrystalsBrowseAndPick(t *testing.T) {
 }
 
 func TestModelSelectPicksLikeAFighter(t *testing.T) {
-	models := []agent.Model{{Name: "SWIFT", Speed: 5, Power: 2, Cost: 1}, {Name: "TITAN", Speed: 2, Power: 5, Cost: 5}, {Name: "SAGE", Speed: 3, Power: 4, Cost: 3}}
-	chosen, changed, off := 0, 0, false
-	tt := view(600, 300, newWorld(), func(c *ui.Context) {
-		if agent.ModelSelect(c, "Models", models, &chosen, agent.ModelSelectOptions{Disabled: off}).Changed {
-			changed++
-		}
+	models := []agent.Model{{ID: "swift", Name: "SWIFT", Speed: 5, Power: 2, Cost: 1}, {ID: "titan", Name: "TITAN", Speed: 2, Power: 5, Cost: 5}, {ID: "sage", Name: "SAGE", Speed: 3, Power: 4, Cost: 3}}
+	chosen, changed, off := ui.NewSignal("swift"), 0, ui.NewSignal(false)
+	tt := view(t, 600, 300, newWorld(), func() {
+		agent.ModelSelect("Models", models, chosen).Disabled(off).OnChange(func() { changed++ })
 	})
-	click(t, tt, "Models")
-	if chosen != 1 || changed != 1 {
-		t.Fatalf("the click chose %d, %d changes", chosen, changed)
+	click(tt, "Models")
+	if chosen.Peek() != "titan" || changed != 1 {
+		t.Fatalf("the click chose %s, %d changes", chosen.Peek(), changed)
 	}
 	tt.Key(0, ui.KeyRight)
-	x, y, w, _ := dots(find(t, tt, "Models"))
+	x, y, w, _ := dots(find(tt, "Models"))
 	img := tt.Image()
 	// The panel shows SAGE, under the cursor: three SPD pips.
 	for j := range 5 {
@@ -125,74 +116,87 @@ func TestModelSelectPicksLikeAFighter(t *testing.T) {
 		}
 	}
 	tt.Key(0, ui.KeyEnter)
-	if chosen != 2 || changed != 2 || at(tt.Image(), x+60+3, y+3) != pixel.Accent {
-		t.Fatalf("Right and Enter chose %d, %d changes, or no Accent corner", chosen, changed)
+	if chosen.Peek() != "sage" || changed != 2 || at(tt.Image(), x+60+3, y+3) != pixel.Accent {
+		t.Fatalf("Right and Enter chose %s, %d changes, or no Accent corner", chosen.Peek(), changed)
 	}
-	off = true
-	tt.Frame()
+	// The app's choice moves the mark, unedited.
+	uitest.Set(tt, chosen, "swift")
+	if at(tt.Image(), x+3, y+3) != pixel.Accent || at(tt.Image(), x+60+3, y+3) == pixel.Accent || changed != 2 {
+		t.Fatalf("set from outside, the mark did not follow, or %d changes", changed)
+	}
+	uitest.Set(tt, chosen, "sage")
+	uitest.Set(tt, off, true)
 	tt.Key(0, ui.KeyLeft)
 	tt.Key(0, ui.KeyEnter)
-	if chosen != 2 {
-		t.Fatalf("a disabled select chose %d", chosen)
+	if chosen.Peek() != "sage" {
+		t.Fatalf("a disabled select chose %s", chosen.Peek())
 	}
 }
 
 func TestPromptBoxCastsOnEnterOrCast(t *testing.T) {
-	draft, cast := "", []string{}
-	tt := view(600, 300, newWorld(), func(c *ui.Context) {
-		if r := agent.PromptBox(c, "Prompt", &draft, agent.PromptBoxOptions{}); r.Cast != "" {
-			cast = append(cast, r.Cast)
-		}
+	draft, cast, edits := ui.NewSignal(""), []string{}, 0
+	tt := view(t, 600, 300, newWorld(), func() {
+		agent.PromptBox("Prompt", draft, func(p string) { cast = append(cast, p) }, agent.PromptBoxOptions{}).OnChange(func() { edits++ })
 	})
-	click(t, tt, "CAST")
-	click(t, tt, "Prompt")
+	click(tt, "CAST")
+	click(tt, "Prompt")
 	log := logged(func() {
 		tt.Type("fix")
 		tt.Key(ui.Shift, ui.KeyEnter)
 		tt.Type("it")
 		tt.Key(0, ui.KeyEnter)
 	})
-	if len(cast) != 1 || cast[0] != "fix\nit" || draft != "" {
-		t.Fatalf("cast %q, draft %q", cast, draft)
+	if len(cast) != 1 || cast[0] != "fix\nit" || draft.Peek() != "" {
+		t.Fatalf("cast %q, draft %q", cast, draft.Peek())
 	}
 	if !strings.Contains(log, "runes=6") || strings.Contains(log, "fix") {
 		t.Fatalf("the log should count, not quote:\n%s", log)
 	}
+	// Two texts, a line break and the clearing are edits.
+	if edits != 4 {
+		t.Fatalf("%d edits, want 4", edits)
+	}
 	tt.Type("ship")
-	click(t, tt, "CAST")
-	if len(cast) != 2 || cast[1] != "ship" || draft != "" {
-		t.Fatalf("cast %q, draft %q", cast, draft)
+	click(tt, "CAST")
+	if len(cast) != 2 || cast[1] != "ship" || draft.Peek() != "" {
+		t.Fatalf("cast %q, draft %q", cast, draft.Peek())
+	}
+	// The app's text shows and casts, unedited.
+	was, blank := edits, append([]byte(nil), tt.Image().Pix...)
+	uitest.Set(tt, draft, "from the app")
+	if edits != was || bytes.Equal(blank, tt.Image().Pix) {
+		t.Fatalf("set from outside: %d edits, or no new look", edits-was)
+	}
+	click(tt, "CAST")
+	if len(cast) != 3 || cast[2] != "from the app" || edits != was+1 {
+		t.Fatalf("cast %q, %d edits", cast, edits-was)
 	}
 }
 
 func TestCheckpointsRestoreByName(t *testing.T) {
 	wd := newWorld()
-	now := wd.clk.t
-	points := []agent.Checkpoint{{Name: "Before refactor", At: now.Add(-2 * time.Hour)}, {Name: "Tests green", At: now.Add(-5 * time.Minute)}}
-	restored, off := -1, false
-	tt := view(600, 300, wd, func(c *ui.Context) {
-		if r := agent.Checkpoints(c, "Saves", points, agent.CheckpointsOptions{Disabled: off}); r.Restored >= 0 {
-			restored = r.Restored
-		}
+	now := uitest.Start
+	points := ui.NewSignalFunc([]agent.Checkpoint{{ID: "a", Name: "Before refactor", At: now.Add(-2 * time.Hour)}, {ID: "b", Name: "Tests green", At: now.Add(-5 * time.Minute)}}, slices.Equal[[]agent.Checkpoint])
+	restored, off := "", ui.NewSignal(false)
+	tt := view(t, 600, 300, wd, func() {
+		agent.Checkpoints("Saves", points, func(id string) { restored = id }, agent.CheckpointsOptions{}).Disabled(off)
 	})
-	find(t, tt, "5 MIN AGO")
-	click(t, tt, "RESTORE Tests green")
-	if restored != 1 {
-		t.Fatalf("restored %d", restored)
+	find(tt, "5 MIN AGO")
+	click(tt, "RESTORE Tests green")
+	if restored != "b" {
+		t.Fatalf("restored %q", restored)
 	}
 	// Rows are keyed: losing the first keeps the focus put.
-	points = points[1:]
-	tt.Frame()
+	uitest.Set(tt, points, points.Peek()[1:])
 	if !tt.Focused("RESTORE Tests green") {
 		t.Fatal("the focus left with the removed row")
 	}
-	off, restored = true, -1
-	tt.Frame()
-	click(t, tt, "RESTORE Tests green")
-	if restored != -1 {
+	restored = ""
+	uitest.Set(tt, off, true)
+	click(tt, "RESTORE Tests green")
+	if restored != "" {
 		t.Fatal("a disabled list restored")
 	}
-	points = nil
-	tt.Frame()
-	find(t, tt, "NO ITEMS")
+	uitest.Set(tt, points, nil)
+	find(tt, "NO ITEMS")
 }

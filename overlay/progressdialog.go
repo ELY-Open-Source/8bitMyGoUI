@@ -3,6 +3,7 @@ package overlay
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/feedback"
@@ -11,36 +12,42 @@ import (
 )
 
 type ProgressDialogOptions struct {
-	Disabled bool
-}
-
-type ProgressDialogResult struct {
-	Element ui.Element
-	// Canceled is CANCEL, Escape or a click outside.
-	Canceled bool
+	// Disabled follows; Escape and a press outside still close.
+	Disabled func() bool
+	// OnAction hears "cancel" after the dialog closed.
+	OnAction func(id string)
+	// OnClose runs after Escape or a press outside.
+	OnClose func()
 }
 
 // ProgressDialog holds the view on a progress bar with CANCEL.
-func ProgressDialog(c *ui.Context, title string, value float64, open *bool, o ProgressDialogOptions) ProgressDialogResult {
-	k := pixel.K(c)
-	was := *open
-	var res ProgressDialogResult
-	res.Element = ui.DialogBase(c, open, func(back, panel ui.Element) {
-		dim(k, back, pixel.Back, 8)
-		panel.Width(k.D(200)).Label(title).Focusable().FocusRing(false).Children(func() {
-			pixel.Harbor(c, panel, func() {
-				layout.Window(c, layout.WindowOptions{Title: title}, func() {
-					ui.Column(c).Gap(k.D(6)).AlignItems(ui.Stretch).Children(func() {
-						feedback.Progress(c, title, value, feedback.ProgressOptions{})
-						actions(c, []string{k.Msg("cancel")}, o.Disabled, func(int) { *open = false })
-					})
-				})
-			})
+func ProgressDialog[V ui.FloatValue](title string, value V, open *ui.Signal[bool], o ProgressDialogOptions) {
+	who := named("ProgressDialog", title)
+	need(who, "value", value)
+	need(who, "open", open)
+	k, disabled, done := pixel.K(), pixel.Flag(o.Disabled), pixel.Num(value)
+	canceled := func() { slog.Debug("8bit: progress canceled", "title", title, "value", done.Peek()) }
+	shown := pixel.Dismissed(open, func() {
+		canceled()
+		if o.OnClose != nil {
+			o.OnClose()
+		}
+	})
+	answer := func(id string) {
+		canceled()
+		open.Set(false)
+		if o.OnAction != nil {
+			o.OnAction(id)
+		}
+	}
+	pixel.DialogBase(shown, func(back, panel ui.Element) {
+		dim(back, backSlot, 8)
+		panel.Label(title).Style(s.Width(k.D(200)))
+		layout.Window(layout.WindowOptions{Title: func() string { return title }}, func() {
+			veiled(disabled.Get, func() {
+				feedback.Progress(title, value, feedback.ProgressOptions{})
+				actions([]Action{{ID: "cancel", Label: k.Msg("cancel")}}, disabled.Get, answer)
+			}, s.Gap(k.D(6)), s.Align(s.Stretch))
 		})
 	})
-	res.Canceled = was && !*open
-	if res.Canceled {
-		slog.Debug("8bit: progress canceled", "title", title, "value", value)
-	}
-	return res
 }

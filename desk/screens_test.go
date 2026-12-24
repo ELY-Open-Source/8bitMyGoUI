@@ -12,7 +12,7 @@ import (
 )
 
 func TestShutdownScreenSaysItIsSafe(t *testing.T) {
-	tt := view(700, 300, newWorld(), func(c *ui.Context) { desk.ShutdownScreen(c, desk.ShutdownScreenOptions{}) })
+	tt := view(t, 700, 300, newWorld(), func() { desk.ShutdownScreen(desk.ShutdownScreenOptions{}) })
 	find(t, tt, "IT'S NOW SAFE TO TURN OFF YOUR COMPUTER.")
 }
 
@@ -21,10 +21,8 @@ func TestBootScreenCountsThenPrints(t *testing.T) {
 		wd := newWorld()
 		wd.reduce = reduce
 		done := 0
-		tt := view(700, 400, wd, func(c *ui.Context) {
-			if desk.BootScreen(c, "BIOS", []string{"A", "B", "C"}, desk.BootScreenOptions{}).Done {
-				done++
-			}
+		tt := view(t, 700, 400, wd, func() {
+			desk.BootScreen("BIOS", []string{"A", "B", "C"}, desk.BootScreenOptions{OnDone: func() { done++ }})
 		})
 		x, y, w, _ := dots(find(t, tt, "BIOS"))
 		// POST lines print in Faint, one each, under the count.
@@ -38,11 +36,11 @@ func TestBootScreenCountsThenPrints(t *testing.T) {
 			return n
 		}
 		first := lines()
-		later(tt, wd, 2*time.Second)
+		later(tt, 2*time.Second)
 		if done != 1 || lines() != 3 || reduce != (first == 3) {
 			t.Errorf("reduce %v: done %d, %d lines at first, %d after", reduce, done, first, lines())
 		}
-		later(tt, wd, time.Second)
+		later(tt, time.Second)
 		if done != 1 {
 			t.Errorf("reduce %v: done reported %d times", reduce, done)
 		}
@@ -52,23 +50,19 @@ func TestBootScreenCountsThenPrints(t *testing.T) {
 func TestScreensaverWakesOnAnyInput(t *testing.T) {
 	for _, wake := range []string{"key", "alt", "click", "move"} {
 		wd := newWorld()
-		on, woke := false, 0
-		tt := view(600, 400, wd, func(c *ui.Context) {
-			if input.Button(c, "SAVER", input.ButtonOptions{}).Clicked {
-				on = true
-			}
-			if desk.Screensaver(c, "LOGO", &on, desk.ScreensaverOptions{}).Woke {
-				woke++
-			}
+		on, woke := ui.NewSignal(false), 0
+		tt := view(t, 600, 400, wd, func() {
+			input.Button("SAVER", func() { on.Set(true) }, input.ButtonOptions{})
+			desk.Screensaver("LOGO", on, desk.ScreensaverOptions{OnClose: func() { woke++ }})
 		})
 		click(t, tt, "SAVER")
-		if !on || !tt.Focused("LOGO") {
+		if !on.Peek() || !tt.Focused("LOGO") {
 			t.Fatalf("%s: the saver did not take over", wake)
 		}
 		// A small nudge of the pointer is not a wake.
-		tt.Move(300, 200)
-		tt.Move(304, 200)
-		before := moves(tt, wd)
+		tt.MoveTo(ui.Point{X: 300, Y: 200})
+		tt.MoveTo(ui.Point{X: 304, Y: 200})
+		before := moves(tt)
 		switch wake {
 		case "key":
 			tt.Key(0, ui.KeyA)
@@ -76,13 +70,13 @@ func TestScreensaverWakesOnAnyInput(t *testing.T) {
 			tt.CodeDown(ui.Alt, ui.CodeAltLeft)
 			tt.CodeUp(0, ui.CodeAltLeft)
 		case "click":
-			tt.ClickAt(10, 10)
+			tt.ClickAt(ui.Point{X: 10, Y: 10})
 		case "move":
-			tt.Move(380, 300)
+			tt.MoveTo(ui.Point{X: 380, Y: 300})
 		}
 		tt.Frame()
-		if on || woke != 1 || !before {
-			t.Errorf("%s: on %v, woke %d, logo moved %v", wake, on, woke, before)
+		if on.Peek() || woke != 1 || !before {
+			t.Errorf("%s: on %v, woke %d, logo moved %v", wake, on.Peek(), woke, before)
 		}
 		if !tt.Focused("SAVER") {
 			t.Errorf("%s: the focus did not come back", wake)
@@ -92,21 +86,19 @@ func TestScreensaverWakesOnAnyInput(t *testing.T) {
 
 func TestLockScreenOpensOnAKeyNotAMove(t *testing.T) {
 	wd := newWorld()
-	locked, open := true, 0
-	tt := view(600, 400, wd, func(c *ui.Context) {
-		if desk.LockScreen(c, "Lock", &locked, desk.LockScreenOptions{}).Unlocked {
-			open++
-		}
+	locked, open := ui.NewSignal(true), 0
+	tt := view(t, 600, 400, wd, func() {
+		desk.LockScreen("Lock", locked, desk.LockScreenOptions{OnClose: func() { open++ }})
 	})
-	tt.Move(10, 10)
-	tt.Move(300, 300)
+	tt.MoveTo(ui.Point{X: 10, Y: 10})
+	tt.MoveTo(ui.Point{X: 300, Y: 300})
 	tt.Frame()
-	if !locked {
+	if !locked.Peek() {
 		t.Fatal("a move unlocked it")
 	}
 	tt.Key(0, ui.KeySpace)
 	tt.Frame()
-	if locked || open != 1 {
-		t.Fatalf("Space left it locked %v, %d unlocks", locked, open)
+	if locked.Peek() || open != 1 {
+		t.Fatalf("Space left it locked %v, %d unlocks", locked.Peek(), open)
 	}
 }

@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"slices"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -18,116 +20,151 @@ type MinesweeperOptions struct {
 	// Cols, Rows, Mines: zeros mean 9, 9 and 10.
 	Cols, Rows, Mines int
 	// Seed lays the mines; zero takes the clock.
-	Seed     uint64
-	Disabled bool
+	Seed uint64
+	// OnEnd hears the game won or lost.
+	OnEnd func(won bool)
+	// OnFlag hears a flag set or lifted; OnRestart the face.
+	OnFlag, OnRestart func()
 }
-
-type MinesweeperResult struct {
-	Element ui.Element
-	// Won or Lost is the game ending this frame.
-	Won, Lost bool
-	// Flagged is a flag set or lifted; Restarted, the face.
-	Flagged, Restarted bool
-}
-
-type mineKey struct{}
 
 // field is a game: mines, opened and flagged cells, clock.
 type field struct {
 	mine, open, flag []bool
 	laid, over, won  bool
-	boom, cur        int
+	boom             int
 	start, end       time.Time
 }
 
 const mcell = 16
 
 // Minesweeper: Enter or click opens; F or right click flags.
-func Minesweeper(c *ui.Context, label string, o MinesweeperOptions) MinesweeperResult {
-	k := pixel.K(c)
+func Minesweeper(label string, o MinesweeperOptions) ui.Element {
+	k := pixel.K()
 	cols, rows, n := pixel.Or("Minesweeper Cols", o.Cols, 9), pixel.Or("Minesweeper Rows", o.Rows, 9), pixel.Or("Minesweeper Mines", o.Mines, 10)
 	if n >= cols*rows {
 		panic(fmt.Sprintf("desk: Minesweeper %d mines in %d cells", n, cols*rows))
 	}
-	col := ui.Column(c).Gap(k.D(4)).AlignItems(ui.Center).Role(ui.RoleGroup).Label(label)
-	f := ui.Local(col, mineKey{}, func() field { return newField(cols * rows) })
-	if len(f.mine) != cols*rows {
-		*f = newField(cols * rows)
+	col := ui.Column().Style(style.Gap(k.D(4)), style.Align(style.Center)).Role(ui.RoleGroup).Label(label)
+	f := newField(cols * rows)
+	cur, ver := ui.NewSignal(0), ui.NewSignal(0)
+	bump := func() { ver.Set(ver.Peek() + 1) }
+	flag := func(i int) {
+		if f.over || !f.toggle(i) {
+			return
+		}
+		bump()
+		slog.Debug("8bit: minesweeper flag", "label", label, "cell", i, "on", f.flag[i])
+		if o.OnFlag != nil {
+			o.OnFlag()
+		}
 	}
-	res := MinesweeperResult{}
-	res.Element = col.Children(func() {
-		ui.Row(c).Gap(k.D(12)).AlignItems(ui.Center).Children(func() {
-			flags := 0
-			for _, on := range f.flag {
-				if on {
-					flags++
-				}
-			}
-			text.SevenSegment(c, fmt.Sprintf("%03d", max(-99, n-flags)), text.SevenSegmentOptions{})
-			face := smile
-			switch {
-			case f.over && f.won:
-				face = cool
-			case f.over:
-				face = dead
-			}
-			if input.IconButton(c, face, k.Msg("new_game"), input.IconButtonOptions{Disabled: o.Disabled}).Clicked {
-				*f, res.Restarted = newField(cols*rows), true
-				slog.Debug("8bit: minesweeper reset", "label", label)
-			}
-			text.SevenSegment(c, fmt.Sprintf("%03d", min(999, f.seconds(c, k))), text.SevenSegmentOptions{})
-		})
-		shell, base, st, picked := pixel.Pad(c, k.Msg("minefield"), cols, cols*rows, mcell, mcell, &f.cur, o.Disabled)
-		if !base.IsDisabled() && !f.over {
-			if !pixel.Typing(c) && pixel.Shortcut(base, 0, ui.KeyF) {
-				res.Flagged = f.toggle(f.cur)
-			}
-			if base.RightClicked() {
-				if x, y, _ := base.PointerPosition(); x >= 0 && y >= 0 {
-					if cx, cy := int(x/k.D(mcell)), int(y/k.D(mcell)); cx < cols && cy < rows {
-						f.cur = cy*cols + cx
-						res.Flagged = f.toggle(f.cur)
-					}
-				}
-			}
-			if picked >= 0 && !f.flag[picked] {
-				if !f.laid {
-					f.lay(cols, rows, n, picked, o.Seed, k.Now())
-				}
-				f.reveal(cols, rows, picked, k.Now())
-				res.Won, res.Lost = f.over && f.won, f.over && !f.won
+	pick := func(i int) {
+		if f.over || f.flag[i] {
+			return
+		}
+		c := ui.Current()
+		if !f.laid {
+			f.lay(cols, rows, n, i, o.Seed, c.Now())
+		}
+		f.reveal(cols, rows, i, c.Now())
+		bump()
+		if f.over {
+			slog.Debug("8bit: minesweeper over", "label", label, "won", f.won)
+			if o.OnEnd != nil {
+				o.OnEnd(f.won)
 			}
 		}
-		base.Description(f.say(k, cols, f.cur))
-		shell.Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+	}
+	now := pixel.At(func(t time.Time) time.Time {
+		ver.Get()
+		if !f.laid || f.over {
+			return t
+		}
+		return f.start.Add(time.Duration(f.seconds(t)+1) * time.Second)
+	})
+	left := ui.NewMemo(func() string {
+		ver.Get()
+		flags := 0
+		for _, on := range f.flag {
+			if on {
+				flags++
+			}
+		}
+		return fmt.Sprintf("%03d", max(-99, n-flags))
+	})
+	clock := ui.NewMemo(func() string {
+		ver.Get()
+		return fmt.Sprintf("%03d", min(999, f.seconds(now.Get())))
+	})
+	face := func() *pixel.Sprite {
+		ver.Get()
+		switch {
+		case f.over && f.won:
+			return cool
+		case f.over:
+			return dead
+		}
+		return smile
+	}
+	return col.Children(func() {
+		ui.Row().Style(style.Gap(k.D(12)), style.Align(style.Center)).Children(func() {
+			text.SevenSegment(left, text.SevenSegmentOptions{})
+			input.IconButton(face, k.Msg("new_game"), func() {
+				f = newField(cols * rows)
+				bump()
+				slog.Debug("8bit: minesweeper reset", "label", label)
+				if o.OnRestart != nil {
+					o.OnRestart()
+				}
+			}, input.IconButtonOptions{})
+			text.SevenSegment(clock, text.SevenSegmentOptions{})
+		})
+		el := pixel.Pad(k.Msg("minefield"), pixel.Fixed(pixel.Cells{Cols: cols, N: cols * rows, W: mcell, H: mcell}), cur, pick)
+		el.OnKey(func(ev ui.KeyEvent) bool {
+			if ev.Mods != 0 || ev.Key != ui.KeyF {
+				return false
+			}
+			flag(cur.Peek())
+			return true
+		})
+		el.OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind != ui.PointerPress || ev.Button != 1 || ev.X < 0 || ev.Y < 0 {
+				return
+			}
+			if cx, cy := int(ev.X/k.D(mcell)), int(ev.Y/k.D(mcell)); cx < cols && cy < rows {
+				cur.Set(cy*cols + cx)
+				flag(cur.Peek())
+			}
+		})
+		el.Description(ui.NewMemo(func() string {
+			ver.Get()
+			return f.say(k, cols, cur.Get())
+		}))
+		pixel.Paint(k, el, func(g pixel.Canvas) {
+			st := g.State(el)
 			for i := range f.mine {
 				f.drawCell(g, cols, rows, i%cols*mcell, i/cols*mcell, i)
 			}
 			if st.Focus {
-				x, y := f.cur%cols*mcell, f.cur/cols*mcell
+				x, y := cur.Peek()%cols*mcell, cur.Peek()/cols*mcell
 				g.Rect(x, y, mcell, 1, pixel.Accent)
 				g.Rect(x, y+mcell-1, mcell, 1, pixel.Accent)
 				g.Rect(x, y, 1, mcell, pixel.Accent)
 				g.Rect(x+mcell-1, y, 1, mcell, pixel.Accent)
 			}
 			g.Finish(st)
+		}, func() {
+			cur.Get()
+			ver.Get()
 		})
-		switch {
-		case f.over && f.won:
-			pixel.Text(c, k.Msg("stage_clear"), pixel.TextOptions{Slot: pixel.Good})
-		case f.over:
+		pixel.Show(func() bool { ver.Get(); return f.over && f.won }, func() {
+			pixel.Text(k.Msg("stage_clear"), pixel.TextOptions{Slot: pixel.Good})
+		})
+		pixel.Show(func() bool { ver.Get(); return f.over && !f.won }, func() {
 			// GAME OVER, and the face is the CONTINUE.
-			pixel.Text(c, k.Msg("game_over"), pixel.TextOptions{Slot: pixel.Bad})
-		}
+			pixel.Text(k.Msg("game_over"), pixel.TextOptions{Slot: pixel.Bad})
+		})
 	})
-	if res.Flagged {
-		slog.Debug("8bit: minesweeper flag", "label", label, "cell", f.cur, "on", f.flag[f.cur])
-	}
-	if res.Won || res.Lost {
-		slog.Debug("8bit: minesweeper over", "label", label, "won", res.Won)
-	}
-	return res
 }
 
 func newField(cells int) field {
@@ -135,17 +172,15 @@ func newField(cells int) field {
 }
 
 // seconds since the first click, frozen at the end.
-func (f *field) seconds(c *ui.Context, k pixel.Kit) int {
+func (f *field) seconds(now time.Time) int {
 	switch {
 	case !f.laid:
 		return 0
 	case f.over:
-		return max(0, int(f.end.Sub(f.start)/time.Second))
+		now = f.end
 	}
 	// A clock stepping back holds the count at zero.
-	s := max(0, int(k.Now().Sub(f.start)/time.Second))
-	k.At(c, f.start.Add(time.Duration(s+1)*time.Second))
-	return s
+	return max(0, int(now.Sub(f.start)/time.Second))
 }
 
 // toggle flags or unflags a shut cell, reporting a change.
@@ -187,13 +222,8 @@ func (f *field) lay(cols, rows, n, first int, seed uint64, now time.Time) {
 
 // near counts the mines around a cell.
 func (f *field) near(cols, rows, i int) int {
-	n := 0
-	for _, j := range around(cols, rows, i) {
-		if f.mine[j] {
-			n++
-		}
-	}
-	return n
+	safe := func(j int) bool { return !f.mine[j] }
+	return len(slices.DeleteFunc(around(cols, rows, i), safe))
 }
 
 // around lists a cell's neighbors on the board.

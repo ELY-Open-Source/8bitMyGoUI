@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
@@ -22,30 +23,56 @@ type world struct {
 	reduce, zh, inert bool
 }
 
-// view builds on a fake clock, two pixels a dot.
-func view(w, h int, wd *world, build func(c *ui.Context)) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) {
-		s := pixel.Settings{Palette: pixel.SpringDay, Now: wd.clk.now, Inert: wd.inert}
-		if wd.zh {
-			s.Locale = pixel.Zh
-		}
-		pixel.Use(c, s)
-		build(c)
-	}, w, h)
-	if wd.reduce {
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-		tt.Frame()
+// gen moves each Frame, so test variables are reread.
+var gen = ui.NewSignal(0)
+
+// val follows a plain variable a test changes.
+func val[T any](p *T) func() T {
+	return func() T {
+		gen.Get()
+		return *p
 	}
-	return tt
 }
 
-func find(t *testing.T, tt *ui.Tester, label string) ui.Rect {
+func fix[T any](v T) func() T { return pixel.Fixed(v) }
+
+// window is a uitest window driven by a world's clock.
+type window struct {
+	*uitest.Window
+	wd   *world
+	seen time.Time
+}
+
+// view builds on a world's clock, two pixels a dot.
+func view(t testing.TB, w, h int, wd *world, build func()) *window {
 	t.Helper()
-	r, ok := tt.Find(label)
-	if !ok {
-		t.Fatalf("no %q in %q", label, tt.Texts())
+	o := uitest.Options{Reduce: wd.reduce, Inert: wd.inert, Now: wd.clk.t}
+	if wd.zh {
+		o.Locale = pixel.Zh
 	}
-	return r
+	return &window{uitest.Open(t, float32(w), float32(h), o, build), wd, wd.clk.t}
+}
+
+func (w *window) Frame() {
+	w.Inert.Set(w.wd.inert)
+	gen.Set(gen.Peek() + 1)
+	if d := w.wd.clk.t.Sub(w.seen); d > 0 {
+		w.seen = w.wd.clk.t
+		// Advance ends in a 16 ms frame.
+		w.Advance(max(0, d-16*time.Millisecond))
+		return
+	}
+	w.Window.Frame()
+}
+
+func (w *window) Click(label string) error { return w.Tester.Click(label) }
+
+func (w *window) ClickAt(x, y float32) { w.Tester.ClickAt(ui.Point{X: x, Y: y}) }
+
+// Scroll turns the wheel before a falling veil shows.
+func (w *window) Scroll(x, y, dx, dy float32) {
+	w.Inert.Set(w.wd.inert)
+	w.Tester.Scroll(ui.Point{X: x, Y: y}, dx, dy)
 }
 
 // at is the slot of dot x, y.
@@ -103,3 +130,22 @@ func panics(t *testing.T, what string, fn func()) {
 
 // dots is r's top-left in dots.
 func dots(r ui.Rect) (int, int) { return int(r.X) / 2, int(r.Y) / 2 }
+
+func find(t *testing.T, tt *window, label string) ui.Rect {
+	t.Helper()
+	r, ok := tt.Tester.Find(label)
+	if !ok {
+		t.Fatalf("no %q in %q", label, tt.Texts())
+	}
+	return r
+}
+
+func (w *window) Move(x, y float32) { w.Tester.MoveTo(ui.Point{X: x, Y: y}) }
+
+// repaint samples now, between ticks of the frame grid.
+func (w *window) repaint() {
+	was := w.Palette.Peek()
+	w.Palette.Set(pixel.Find(pixel.Summer, true))
+	w.Palette.Set(was)
+	w.Window.Frame()
+}

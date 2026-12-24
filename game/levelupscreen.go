@@ -3,8 +3,10 @@ package game
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -15,69 +17,98 @@ import (
 
 // Attribute is a stat raised at a level up.
 type Attribute struct {
+	ID   string
 	Name string
 	Base int
 	// Added is the points put in it this time.
 	Added int
 }
 
-type LevelUpScreenOptions struct {
-	Disabled bool
-}
+func attributeID(a Attribute) string { return a.ID }
 
-type LevelUpScreenResult struct {
-	Element ui.Element
-	Changed bool
-	Done    bool
+type LevelUpScreenOptions struct {
+	// OnDone hears DONE.
+	OnDone func()
 }
 
 // back is ◀, the triangle icon turned around.
 var back = icon.TriangleRight.Mirror()
 
 // LevelUpScreen spends points on attributes with ◀ ▶, then DONE.
-func LevelUpScreen(c *ui.Context, title string, attrs []Attribute, points *int, o LevelUpScreenOptions) LevelUpScreenResult {
-	k := pixel.K(c)
-	if *points < 0 {
-		panic(fmt.Sprintf("game: LevelUpScreen has %d points", *points))
-	}
-	name := 0
-	for _, a := range attrs {
-		if a.Base < 0 || a.Added < 0 {
-			panic(fmt.Sprintf("game: attribute %q is %d%+d", a.Name, a.Base, a.Added))
+func LevelUpScreen(title string, attrs *ui.Signal[[]Attribute], points *ui.Signal[int], o LevelUpScreenOptions) ui.Element {
+	k := pixel.K()
+	need("LevelUpScreen", title, "non-nil attrs signal", attrs)
+	need("LevelUpScreen", title, "non-nil points signal", points)
+	left := ui.NewMemo(func() int {
+		p := points.Get()
+		if p < 0 {
+			panic(fmt.Sprintf("game: LevelUpScreen has %d points", p))
 		}
-		name = max(name, pixel.Measure(a.Name))
+		return p
+	})
+	left.Peek()
+	all := followed(attrs.Get, func(list []Attribute) {
+		unique("LevelUpScreen", title, list, attributeID)
+		for _, a := range list {
+			if a.Base < 0 || a.Added < 0 {
+				panic(fmt.Sprintf("game: attribute %q is %d%+d", a.Name, a.Base, a.Added))
+			}
+		}
+	})
+	all.Peek()
+	col := ui.Column().Style(style.Gap(k.D(4))).Role(ui.RoleGroup).Label(title)
+	// spend moves d points into the attribute.
+	spend := func(id string, d int) {
+		list := slices.Clone(attrs.Peek())
+		i := place(list, id, attributeID)
+		if i < 0 || d > 0 && points.Peek() == 0 || d < 0 && list[i].Added == 0 {
+			return
+		}
+		list[i].Added += d
+		attrs.Set(list)
+		points.Set(points.Peek() - d)
+		slog.Debug("8bit: level up", "label", title, "points", points.Peek())
+		col.SetChanged()
 	}
-	col := ui.Column(c).Gap(k.D(4)).Role(ui.RoleGroup).Label(title)
-	res := LevelUpScreenResult{Element: col}
-	col.Children(func() {
-		ui.Row(c).Gap(k.D(10)).AlignItems(ui.End).Children(func() {
-			text.ShadowText(c, k.Msg("level_up"), text.ShadowTextOptions{Scale: 2, Slot: pixel.Warn})
-			pixel.Text(c, fmt.Sprintf(k.Msg("points"), *points), pixel.TextOptions{Slot: pixel.Accent})
+	return col.Children(func() {
+		ui.Row().Style(style.Gap(k.D(10)), style.Align(style.End)).Children(func() {
+			text.ShadowText(k.Msg("level_up"), text.ShadowTextOptions{Scale: 2, Slot: pixel.Warn})
+			pixel.Text(func() string { return fmt.Sprintf(k.Msg("points"), left.Get()) }, pixel.TextOptions{Slot: pixel.Accent})
 		})
-		for i := range attrs {
-			a := &attrs[i]
-			ui.Row(c).Gap(k.D(4)).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Width(k.D(name + 6)).Children(func() { pixel.Text(c, a.Name, pixel.TextOptions{}) })
-				if input.IconButton(c, back, a.Name+" "+k.Msg("down"), input.IconButtonOptions{Size: input.Small, Disabled: o.Disabled || a.Added == 0}).Clicked {
-					a.Added, *points, res.Changed = a.Added-1, *points+1, true
+		name := func() float32 {
+			w := 0
+			for _, a := range all.Get() {
+				w = max(w, pixel.Measure(a.Name))
+			}
+			return k.D(w + 6)
+		}
+		each(all, attributeID, func(id string, a *ui.Memo[Attribute]) {
+			ui.Row().Style(style.Gap(k.D(4)), style.Align(style.Center)).Children(func() {
+				ui.Box().Style(style.Width(name)).Children(func() {
+					pixel.Text(func() string { return a.Get().Name }, pixel.TextOptions{})
+				})
+				step := func(sp *pixel.Sprite, word string, d int, off func() bool) {
+					b := input.IconButton(pixel.Fixed(sp), func() string { return a.Get().Name + " " + k.Msg(word) },
+						func() { spend(id, d) }, input.IconButtonOptions{Size: input.Small})
+					b.Disabled(off)
+					pixel.Park(b, off)
 				}
-				ui.Box(c).Width(k.D(40)).Children(func() {
-					ui.Row(c).Children(func() {
-						pixel.Text(c, strconv.Itoa(a.Base+a.Added), pixel.TextOptions{})
-						if a.Added > 0 {
-							pixel.Text(c, "+"+strconv.Itoa(a.Added), pixel.TextOptions{Slot: pixel.Good})
-						}
+				step(back, "down", -1, func() bool { return a.Get().Added == 0 })
+				ui.Box().Style(style.Width(k.D(40))).Children(func() {
+					ui.Row().Children(func() {
+						pixel.Text(func() string { return strconv.Itoa(a.Get().Base + a.Get().Added) }, pixel.TextOptions{})
+						pixel.Show(func() bool { return a.Get().Added > 0 }, func() {
+							pixel.Text(func() string { return "+" + strconv.Itoa(a.Get().Added) }, pixel.TextOptions{Slot: pixel.Good})
+						})
 					})
 				})
-				if input.IconButton(c, icon.TriangleRight, a.Name+" "+k.Msg("up"), input.IconButtonOptions{Size: input.Small, Disabled: o.Disabled || *points == 0}).Clicked {
-					a.Added, *points, res.Changed = a.Added+1, *points-1, true
-				}
+				step(icon.TriangleRight, "up", 1, func() bool { return left.Get() == 0 })
 			})
-		}
-		res.Done = input.Button(c, k.Msg("done"), input.ButtonOptions{Variant: input.Primary, Disabled: o.Disabled}).Clicked
+		})
+		input.Button(k.Msg("done"), func() {
+			if o.OnDone != nil {
+				o.OnDone()
+			}
+		}, input.ButtonOptions{Variant: pixel.Fixed(input.Primary)})
 	})
-	if res.Changed {
-		slog.Debug("8bit: level up", "label", title, "points", *points)
-	}
-	return res
 }

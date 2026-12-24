@@ -11,38 +11,58 @@ import (
 
 type ResultScreenOptions struct{}
 
+// result is what a result screen counts to.
+type result struct {
+	took  time.Duration
+	score int
+	rank  string
+}
+
 // ResultScreen counts time and score up, then shows the rank.
-func ResultScreen(c *ui.Context, text string, took time.Duration, score int, rank string, o ResultScreenOptions) ui.Element {
-	k := pixel.K(c)
-	if took < 0 || score < 0 || rank == "" {
-		panic(fmt.Sprintf("game: ResultScreen %v, %d, rank %q", took, score, rank))
-	}
-	rows := [][2]string{{k.Msg("time"), ""}, {k.Msg("score"), ""}, {k.Msg("rank"), rank}}
-	label := rows[0][0] + " " + lap(took) + ", " + rows[1][0] + " " + fmt.Sprint(score) + ", " + rows[2][0] + " " + rank
-	e := ui.Box(c).Role(ui.RoleGroup).Label(text).Description(label)
-	// Counts run 1.5 s from showing; reduced, they end.
-	step := 15
-	if !k.Reduce() {
-		step = k.Since(c, start(k, e, 0).at, 10, 15)
-	}
-	rows[0][1] = lap(upTo(took, step, 15))
-	rows[1][1] = fmt.Sprint(upTo(score, step, 15))
-	name := 0
-	for _, r := range rows {
-		name = max(name, pixel.Measure(r[0]))
-	}
-	w := name + 12 + max(pixel.Measure(lap(took)), pixel.Measure(fmt.Sprint(score)), 3*pixel.Measure(rank))
-	return e.Size(k.D(w), k.D(2*pixel.LineHeight+3*pixel.LineHeight)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		for i, row := range rows[:2] {
-			g.Text(0, i*pixel.LineHeight, row[0], pixel.Faint, 1)
-			g.Text(w-pixel.Measure(row[1]), i*pixel.LineHeight, row[1], pixel.Ink, 1)
+func ResultScreen[S ui.StringValue](text string, took func() time.Duration, score func() int, rank S, o ResultScreenOptions) ui.Element {
+	k, c := pixel.K(), ui.Current()
+	need("ResultScreen", text, "non-nil took", took)
+	need("ResultScreen", text, "non-nil score", score)
+	need("ResultScreen", text, "non-nil rank", rank)
+	mark := pixel.Str(rank)
+	read := ui.NewMemo(func() result {
+		r := result{took(), score(), mark.Get()}
+		if r.took < 0 || r.score < 0 || r.rank == "" {
+			panic(fmt.Sprintf("game: ResultScreen %v, %d, rank %q", r.took, r.score, r.rank))
 		}
-		g.Text(0, 2*pixel.LineHeight+pixel.LineHeight, rows[2][0], pixel.Faint, 1)
-		if step == 15 {
-			g.Text(w-3*pixel.Measure(rank), 2*pixel.LineHeight, rank, pixel.Warn, 3)
-		}
+		return r
 	})
+	read.Peek()
+	names := [3]string{k.Msg("time"), k.Msg("score"), k.Msg("rank")}
+	el := ui.Box().Role(ui.RoleGroup).Label(text).Description(func() string {
+		r := read.Get()
+		return names[0] + " " + lap(r.took) + ", " + names[1] + " " + fmt.Sprint(r.score) + ", " + names[2] + " " + r.rank
+	})
+	// Counts run 1.5 s from showing; reduced, they end.
+	shown := c.Now()
+	name := 0
+	for _, n := range names {
+		name = max(name, pixel.Measure(n))
+	}
+	sized(k, el, func() int {
+		r := read.Get()
+		return name + 12 + max(pixel.Measure(lap(r.took)), pixel.Measure(fmt.Sprint(r.score)), 3*pixel.Measure(r.rank))
+	}, func() int { return 5 * pixel.LineHeight })
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		r, step := read.Peek(), 15
+		if !g.Reduce() {
+			step = since(g, shown, 10, 15)
+		}
+		for i, v := range []string{lap(upTo(r.took, step, 15)), fmt.Sprint(upTo(r.score, step, 15))} {
+			g.Text(0, i*pixel.LineHeight, names[i], pixel.Faint, 1)
+			g.Text(g.W-pixel.Measure(v), i*pixel.LineHeight, v, pixel.Ink, 1)
+		}
+		g.Text(0, 3*pixel.LineHeight, names[2], pixel.Faint, 1)
+		if step == 15 {
+			g.Text(g.W-3*pixel.Measure(r.rank), 2*pixel.LineHeight, r.rank, pixel.Warn, 3)
+		}
+	}, func() { read.Get() })
+	return el
 }
 
 // lap prints a duration as M:SS.CC.

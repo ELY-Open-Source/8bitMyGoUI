@@ -1,6 +1,7 @@
 package overlay
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -15,16 +16,26 @@ type PopoverOptions struct {
 const notch = 4
 
 // Popover opens a panel below anchor, notched toward it.
-func Popover(c *ui.Context, text string, anchor ui.Element, open *bool, o PopoverOptions, content func()) ui.Element {
-	k := pixel.K(c)
-	w := pixel.Or("Popover Width", o.Width, 0)
-	ab := anchor.Bounds()
-	return ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
+func Popover(text string, anchor ui.Element, open *ui.Signal[bool], o PopoverOptions, content func()) {
+	who := named("Popover", text)
+	need(who, "open", open)
+	need(who, "content", content)
+	if !anchor.Valid() {
+		need(who, "anchor", nil)
+	}
+	popover(text, anchor, open, pixel.Or("Popover Width", o.Width, 0), content)
+}
+
+// popover is the notched panel; zero w fits it.
+func popover[T ui.StringValue](label T, anchor ui.Element, open *ui.Signal[bool], w int, content func()) {
+	k := pixel.K()
+	pixel.PopoverBase(anchor, open, func(panel ui.Element) {
 		if w > 0 {
-			panel.Width(k.D(w))
+			panel.Style(s.Width(k.D(w)))
 		}
-		panel.Label(text).Padding(k.D(notch+5), k.D(7)).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+		panel.Label(pixel.Str(label)).Style(s.Padding(k.D(notch+5), k.D(7)))
+		panel.Draw(func(p *ui.Painter, r ui.Rect) {
+			g, ab := k.Canvas(p, r), anchor.LayoutBounds()
 			// Flipped above its anchor, the notch points down.
 			up := r.Y >= ab.Y
 			top := notch
@@ -47,6 +58,8 @@ func Popover(c *ui.Context, text string, anchor ui.Element, open *bool, o Popove
 				edge = g.H - notch - 1
 			}
 			g.HLine(x-notch+1, edge, 2*notch-1, pixel.Face)
-		}).Children(content)
+		})
+		k.Follow(panel, nil)
+		content()
 	})
 }

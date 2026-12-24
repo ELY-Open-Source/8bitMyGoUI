@@ -3,6 +3,7 @@ package game
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/egoist/mygo/ui"
 
@@ -11,6 +12,7 @@ import (
 
 // Skill is a node of a skill tree.
 type Skill struct {
+	ID     string
 	Name   string
 	Sprite *pixel.Sprite
 	// At places it on the tree's grid.
@@ -20,27 +22,18 @@ type Skill struct {
 	Learned bool
 }
 
-type SkillTreeOptions struct {
-	Disabled bool
-}
+func skillID(s Skill) string { return s.ID }
 
-type SkillTreeResult struct {
-	Element ui.Element
-	Changed bool
-	// Learned is the skill learned this frame, or -1.
-	Learned int
+type SkillTreeOptions struct {
+	// OnLearn hears each skill learned.
+	OnLearn func(id string)
 }
 
 // node is a node's side; cellPitch adds the gap.
 const node, cellPitch = 20, 28
 
-// SkillTree links skills; points learn the cursor's skill.
-func SkillTree(c *ui.Context, text string, skills []Skill, cursor, points *int, o SkillTreeOptions) SkillTreeResult {
-	k := pixel.K(c)
-	if *cursor < 0 || *cursor >= len(skills) || *points < 0 {
-		panic(fmt.Sprintf("game: SkillTree cursor %d of %d, %d points", *cursor, len(skills), *points))
-	}
-	spots, cols, rows := make([]Spot, len(skills)), 0, 0
+// grown fails on a tree that cannot be drawn.
+func grown(skills []Skill) {
 	for i, s := range skills {
 		if s.Sprite == nil || s.At.X < 0 || s.At.Y < 0 {
 			panic(fmt.Sprintf("game: skill %q needs a sprite and a place on the grid, not %v", s.Name, s.At))
@@ -55,67 +48,150 @@ func SkillTree(c *ui.Context, text string, skills []Skill, cursor, points *int, 
 				panic(fmt.Sprintf("game: skills %q and %q share %v", skills[j].Name, s.Name, s.At))
 			}
 		}
-		spots[i], cols, rows = s.At, max(cols, s.At.X+1), max(rows, s.At.Y+1)
 	}
 	if loop := cycle(skills); loop >= 0 {
 		panic(fmt.Sprintf("game: skill %q needs itself through others", skills[loop].Name))
 	}
-	open := func(i int) bool {
-		for _, n := range skills[i].Needs {
-			if !skills[n].Learned {
-				return false
-			}
+}
+
+// open is whether skill i can be learned.
+func open(skills []Skill, i int) bool {
+	for _, n := range skills[i].Needs {
+		if !skills[n].Learned {
+			return false
 		}
-		return !skills[i].Learned
 	}
-	old := *cursor
-	shell, base, st := pixel.Shell(c, func() ui.Element {
-		return ui.Box(c).Focusable().Role(ui.RoleGroup).Label(text).Disabled(o.Disabled)
+	return !skills[i].Learned
+}
+
+// spread is the grid's size in cells.
+func spread(skills []Skill) (cols, rows int) {
+	for _, s := range skills {
+		cols, rows = max(cols, s.At.X+1), max(rows, s.At.Y+1)
+	}
+	return cols, rows
+}
+
+// SkillTree links skills; points learn the cursor's skill.
+func SkillTree(text string, skills *ui.Signal[[]Skill], cursor *ui.Signal[string], points *ui.Signal[int], o SkillTreeOptions) ui.Element {
+	k := pixel.K()
+	need("SkillTree", text, "non-nil skills signal", skills)
+	need("SkillTree", text, "non-nil cursor signal", cursor)
+	need("SkillTree", text, "non-nil points signal", points)
+	all := followed(skills.Get, func(list []Skill) {
+		unique("SkillTree", text, list, skillID)
+		grown(list)
 	})
-	arrows(base, spots, cursor)
-	learn := pixel.Shortcut(base, 0, ui.KeyEnter) || pixel.Shortcut(base, 0, ui.KeySpace)
+	at := ui.NewMemo(func() int {
+		list, p := all.Get(), points.Get()
+		i := place(list, cursor.Get(), skillID)
+		if i < 0 && len(list) > 0 || p < 0 {
+			panic(fmt.Sprintf("game: SkillTree cursor %d of %d, %d points", i, len(list), p))
+		}
+		return i
+	})
+	if len(skills.Peek()) == 0 {
+		panic(fmt.Sprintf("game: SkillTree cursor -1 of 0, %d points", points.Peek()))
+	}
+	at.Peek()
+	state := func(list []Skill, i int) string {
+		switch {
+		case list[i].Learned:
+			return k.Msg("learned")
+		case open(list, i):
+			return k.Msg("can_learn")
+		}
+		return k.Msg("locked")
+	}
+	caption := func() string {
+		if i := at.Get(); i >= 0 {
+			return all.Get()[i].Name + " · " + state(all.Get(), i)
+		}
+		return ""
+	}
+	left := func() string { return fmt.Sprintf(k.Msg("points"), points.Get()) }
 	top := pixel.LineHeight + 4
+	el := pixel.Shell(ui.Box().Focusable().Role(ui.RoleGroup).Label(text))
+	move := func(i int) {
+		if list := all.Peek(); i >= 0 && i < len(list) && list[i].ID != cursor.Peek() {
+			cursor.Set(list[i].ID)
+			slog.Debug("8bit: skill cursor", "label", text, "skill", list[i].Name)
+			el.SetChanged()
+		}
+	}
+	learn := func() {
+		i, list := at.Peek(), all.Peek()
+		if i < 0 || !open(list, i) || points.Peek() <= 0 {
+			return
+		}
+		next := slices.Clone(skills.Peek())
+		next[i].Learned = true
+		skills.Set(next)
+		points.Set(points.Peek() - 1)
+		slog.Debug("8bit: skill learned", "label", text, "skill", next[i].Name, "points", points.Peek())
+		el.SetChanged()
+		if o.OnLearn != nil {
+			o.OnLearn(next[i].ID)
+		}
+	}
+	el.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 {
+			return false
+		}
+		if ev.Key == ui.KeyEnter || ev.Key == ui.KeySpace {
+			learn()
+			return true
+		}
+		list := all.Peek()
+		spots := make([]Spot, len(list))
+		for i, s := range list {
+			spots[i] = s.At
+		}
+		i := at.Peek()
+		if i < 0 {
+			return false
+		}
+		to, ok := arrowTo(spots, i, ev.Key)
+		if ok {
+			move(to)
+		}
+		return ok
+	})
 	// A click moves the cursor; clicking it again learns.
-	if base.Clicked() {
-		x, y, _ := base.PointerPosition()
-		dx, dy := int(x/k.Dot()), int(y/k.Dot())-top
-		for i, s := range spots {
-			if dx >= s.X*cellPitch && dx < s.X*cellPitch+node && dy >= s.Y*cellPitch && dy < s.Y*cellPitch+node {
-				learn, *cursor = learn || i == *cursor, i
+	el.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind != ui.PointerRelease || ev.Button != 0 || ev.X < 0 || ev.Y < 0 {
+			return
+		}
+		dx, dy := int(ev.X/k.Dot()), int(ev.Y/k.Dot())-top
+		for i, s := range all.Peek() {
+			x, y := s.At.X*cellPitch, s.At.Y*cellPitch
+			if dx >= x && dx < x+node && dy >= y && dy < y+node {
+				if i == at.Peek() {
+					learn()
+				} else {
+					move(i)
+				}
+				return
 			}
 		}
-	}
-	res := SkillTreeResult{Element: shell, Changed: *cursor != old, Learned: -1}
-	if res.Changed {
-		slog.Debug("8bit: skill cursor", "label", text, "skill", skills[*cursor].Name)
-	}
-	if learn && open(*cursor) && *points > 0 {
-		skills[*cursor].Learned, *points, res.Learned = true, *points-1, *cursor
-		slog.Debug("8bit: skill learned", "label", text, "skill", skills[*cursor].Name, "points", *points)
-	}
-	states := make([]string, len(skills))
-	for i := range skills {
-		switch {
-		case skills[i].Learned:
-			states[i] = k.Msg("learned")
-		case open(i):
-			states[i] = k.Msg("can_learn")
-		default:
-			states[i] = k.Msg("locked")
-		}
-	}
-	caption := skills[*cursor].Name + " · " + states[*cursor]
-	cur, shown, left := *cursor, append([]Skill(nil), skills...), fmt.Sprintf(k.Msg("points"), *points)
-	base.Description(caption + " · " + left)
-	opens := make([]bool, len(skills))
-	for i := range skills {
-		opens[i] = open(i)
-	}
-	w := max(cols*cellPitch-(cellPitch-node), pixel.Measure(left)+8+pixel.Measure(caption))
-	shell.Size(k.D(w), k.D(top+rows*cellPitch-(cellPitch-node)+4)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		g.Text(0, 0, left, pixel.Accent, 1)
-		g.Text(w-pixel.Measure(caption), 0, caption, pixel.Faint, 1)
+	})
+	el.Description(func() string { return caption() + " · " + left() })
+	sized(k, el, func() int {
+		cols, _ := spread(all.Get())
+		return max(cols*cellPitch-(cellPitch-node), pixel.Measure(left())+8+pixel.Measure(caption()))
+	}, func() int {
+		_, rows := spread(all.Get())
+		return top + rows*cellPitch - (cellPitch - node) + 4
+	})
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		shown, cur := all.Peek(), at.Peek()
+		var head, note string
+		ui.Untrack(func() bool {
+			head, note = left(), caption()
+			return true
+		})
+		g.Text(0, 0, head, pixel.Accent, 1)
+		g.Text(g.W-pixel.Measure(note), 0, note, pixel.Faint, 1)
 		mid := func(s Spot) (int, int) { return s.X*cellPitch + node/2, top + s.Y*cellPitch + node/2 }
 		for _, s := range shown {
 			for _, n := range s.Needs {
@@ -135,7 +211,7 @@ func SkillTree(c *ui.Context, text string, skills []Skill, cursor, points *int, 
 			case s.Learned:
 				g.Frame(x, y, node, node, pixel.Raised, pixel.Lit)
 				g.Sprite(sx, sy, s.Sprite, 0, pixel.Ink, 1)
-			case opens[i]:
+			case open(shown, i):
 				g.Frame(x, y, node, node, pixel.Flat, pixel.Face)
 				g.Sprite(sx, sy, s.Sprite, 0, pixel.Ink, 1)
 			default:
@@ -149,9 +225,13 @@ func SkillTree(c *ui.Context, text string, skills []Skill, cursor, points *int, 
 				g.VLine(x+node+1, y-2, node+4, pixel.Accent)
 			}
 		}
-		g.Finish(st)
+		g.Finish(g.State(el))
+	}, func() {
+		all.Get()
+		at.Get()
+		points.Get()
 	})
-	return res
+	return el
 }
 
 // cycle finds a skill needing itself, or -1.

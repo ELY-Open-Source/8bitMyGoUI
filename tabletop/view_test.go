@@ -5,56 +5,27 @@ import (
 	"image"
 	"log/slog"
 	"testing"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/ELY-Open-Source/8bitMyGoUI/internal/uitest"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type clock struct{ t time.Time }
-
-func (c *clock) now() time.Time { return c.t }
-
-// world is the settings a test view runs under.
-type world struct {
-	clk           *clock
-	reduce, inert bool
-}
-
-func newWorld() *world {
-	return &world{clk: &clock{time.Date(2026, 9, 2, 10, 30, 0, 0, time.UTC)}}
-}
-
-// view builds on a fake clock, two pixels a dot.
-func view(w, h int, wd *world, build func(c *ui.Context)) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Now: wd.clk.now, Inert: wd.inert, Reduce: wd.reduce})
-		build(c)
-	}, w, h)
-	return tt
-}
-
-// later moves the clock on and builds a frame.
-func later(tt *ui.Tester, wd *world, d time.Duration) {
-	wd.clk.t = wd.clk.t.Add(d)
-	tt.Frame()
-}
-
-func click(t *testing.T, tt *ui.Tester, label string) {
+// view opens a window of two pixels a dot.
+func view(t testing.TB, w, h float32, build func()) *uitest.Window {
 	t.Helper()
-	if err := tt.Click(label); err != nil {
-		t.Fatalf("%v in %q", err, tt.Texts())
-	}
+	return uitest.Open(t, w, h, uitest.Options{}, build)
 }
 
-func find(t *testing.T, tt *ui.Tester, label string) ui.Rect {
+func click(t *testing.T, tt *uitest.Window, label string) {
 	t.Helper()
-	r, ok := tt.Find(label)
-	if !ok {
-		t.Fatalf("no %q in %q", label, tt.Texts())
-	}
-	return r
+	tt.Click(label)
+}
+
+func find(t *testing.T, tt *uitest.Window, label string) ui.Rect {
+	t.Helper()
+	return tt.Find(label)
 }
 
 // none is a color outside the palette.
@@ -89,16 +60,6 @@ func dots(r ui.Rect) (x, y, w, h int) {
 	return int(r.X / 2), int(r.Y / 2), int(r.W / 2), int(r.H / 2)
 }
 
-func mustPanic(t *testing.T, name string, fn func()) {
-	t.Helper()
-	defer func() {
-		if recover() == nil {
-			t.Errorf("%s did not panic", name)
-		}
-	}()
-	fn()
-}
-
 // logged runs fn with the debug log captured.
 func logged(fn func()) string {
 	var buf bytes.Buffer
@@ -107,18 +68,6 @@ func logged(fn func()) string {
 	defer slog.SetDefault(old)
 	fn()
 	return buf.String()
-}
-
-// moves reports whether a view's picture changes over a second.
-func moves(tt *ui.Tester, wd *world) bool {
-	first := append([]byte(nil), tt.Image().Pix...)
-	for range 15 {
-		later(tt, wd, time.Second/15)
-		if !bytes.Equal(first, tt.Image().Pix) {
-			return true
-		}
-	}
-	return false
 }
 
 // spill counts dots drawn outside a box.

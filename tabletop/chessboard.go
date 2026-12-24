@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -35,83 +36,93 @@ type Piece struct {
 }
 
 type ChessboardOptions struct {
-	Disabled bool
+	// OnMove hears a piece move, from one square to another.
+	OnMove func(from, to int)
+	// OnHold hears a pick-up or put-down: held, else -1.
+	OnHold func(square int)
 }
-
-type ChessboardResult struct {
-	Element ui.Element
-	// Moved is this frame's move, From one square To another.
-	Moved    bool
-	From, To int
-	// Changed is a pick-up or put-down; Held, the square.
-	Changed bool
-	Held    int
-}
-
-type chessKey struct{}
-
-// chess is the cursor and the held square, else -1.
-type chess struct{ cur, held int }
 
 const square = 16
 
 // Chessboard: click a piece, then a square to move to.
-func Chessboard(c *ui.Context, text string, board *[64]Piece, o ChessboardOptions) ChessboardResult {
-	k := pixel.K(c)
-	for i, pc := range board {
-		if pc.Kind < None || pc.Kind > King {
-			panic(fmt.Sprintf("tabletop: Chessboard square %d has kind %d", i, pc.Kind))
+func Chessboard(text string, board *ui.Signal[[64]Piece], o ChessboardOptions) ui.Element {
+	need("Chessboard", text, "board signal", board)
+	k := pixel.K()
+	check := func() {
+		for i, pc := range board.Get() {
+			if pc.Kind < None || pc.Kind > King {
+				panic(fmt.Sprintf("tabletop: Chessboard square %d has kind %d", i, pc.Kind))
+			}
 		}
 	}
-	row := ui.Row(c).Gap(k.D(2)).Role(ui.RoleGroup).Label(text)
-	st := ui.Local(row, chessKey{}, func() chess { return chess{held: -1} })
-	res := ChessboardResult{From: -1, To: -1, Held: -1}
-	res.Element = row.Children(func() {
-		ui.Box(c).Size(k.D(5), k.D(8*square)).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+	ui.Untrack(func() bool { check(); return true })
+	ui.Effect(check)
+	cur, held := ui.NewSignal(0), ui.NewSignal(-1)
+	// A held square the caller emptied is let go.
+	ui.Watch(func() bool {
+		at := held.Get()
+		return at >= 0 && board.Get()[at].Kind == None
+	}, func(gone, _ bool) {
+		if gone {
+			held.Set(-1)
+		}
+	})
+	row := ui.Row().Style(s.Gap(k.D(2))).Role(ui.RoleGroup).Label(text)
+	pick := func(picked int) {
+		b, was := board.Peek(), held.Peek()
+		to := -1
+		switch {
+		case picked == was:
+		case was < 0 || b[picked].Kind != None && b[picked].White == b[was].White:
+			// A piece is picked up; its own side swaps it.
+			if b[picked].Kind != None {
+				to = picked
+			}
+		default:
+			b[picked], b[was] = b[was], Piece{}
+			held.Set(-1)
+			board.Set(b)
+			slog.Debug("8bit: chess move", "label", text, "from", squareName(was), "to", squareName(picked))
+			row.SetChanged()
+			if o.OnMove != nil {
+				o.OnMove(was, picked)
+			}
+			return
+		}
+		if to == was {
+			return
+		}
+		held.Set(to)
+		slog.Debug("8bit: chess hold", "label", text, "square", to)
+		if o.OnHold != nil {
+			o.OnHold(to)
+		}
+	}
+	return row.Children(func() {
+		ranks := ui.Box().Style(s.Width(k.D(5)), s.Height(k.D(8*square))).Role(ui.RoleNone)
+		pixel.Paint(k, ranks, func(g pixel.Canvas) {
 			for i := range 8 {
 				g.Micro(1, i*square+6, fmt.Sprint(8-i), pixel.Faint, 1)
 			}
-		})
-		ui.Column(c).Gap(k.D(2)).Children(func() {
-			shell, base, ps, picked := pixel.Pad(c, k.Msg("chessboard"), 8, 64, square, square, &st.cur, o.Disabled)
-			// A held square the caller emptied is let go.
-			if st.held >= 0 && board[st.held].Kind == None {
-				st.held = -1
-			}
-			was := st.held
-			switch {
-			case picked < 0:
-			case picked == st.held:
-				st.held = -1
-			case st.held < 0 || board[picked].Kind != None && board[picked].White == board[st.held].White:
-				// A piece is picked up; its own side swaps it.
-				st.held = -1
-				if board[picked].Kind != None {
-					st.held = picked
-				}
-			default:
-				board[picked], board[st.held] = board[st.held], Piece{}
-				res.Moved, res.From, res.To, st.held = true, st.held, picked, -1
-			}
-			res.Held = st.held
-			if st.held != was && !res.Moved {
-				res.Changed = true
-				slog.Debug("8bit: chess hold", "label", text, "square", st.held)
-			}
-			base.Description(squareName(st.cur) + " " + pieceName(k, board[st.cur]))
-			held, at, shown := st.held, st.cur, *board
-			light, dark := shades(k)
-			shell.Draw(func(p *ui.Painter, r ui.Rect) {
-				g := k.Canvas(p, r)
-				for i, pc := range shown {
+		}, nil)
+		ui.Column().Style(s.Gap(k.D(2))).Children(func() {
+			cells := func() pixel.Cells { return pixel.Cells{Cols: 8, N: 64, W: square, H: square} }
+			pad := pixel.Pad(k.Msg("chessboard"), cells, cur, pick)
+			pad.Description(func() string {
+				at := cur.Get()
+				return squareName(at) + " " + pieceName(k, board.Get()[at])
+			})
+			pixel.Paint(k, pad, func(g pixel.Canvas) {
+				ps, at, hold := g.State(pad), cur.Peek(), held.Peek()
+				light, dark := shades(k.Palette().Peek())
+				for i, pc := range board.Peek() {
 					x, y := i%8*square, i/8*square
 					fill := pixel.Lit
 					if (i%8+i/8)%2 == 1 {
 						fill = pixel.Shade
 					}
 					g.Rect(x, y, square, square, fill)
-					if i == held {
+					if i == hold {
 						g.Rect(x, y, square, square, pixel.AccentLit)
 					}
 					if i == at && ps.Focus {
@@ -122,19 +133,19 @@ func Chessboard(c *ui.Context, text string, board *[64]Piece, o ChessboardOption
 					}
 				}
 				g.Finish(ps)
+			}, func() {
+				board.Get()
+				held.Get()
+				cur.Get()
 			})
-			ui.Box(c).Size(k.D(8*square), k.D(5)).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
-				g := k.Canvas(p, r)
+			files := ui.Box().Style(s.Width(k.D(8*square)), s.Height(k.D(5))).Role(ui.RoleNone)
+			pixel.Paint(k, files, func(g pixel.Canvas) {
 				for i := range 8 {
 					g.Micro(i*square+6, 0, string(rune('A'+i)), pixel.Faint, 1)
 				}
-			})
+			}, nil)
 		})
 	})
-	if res.Moved {
-		slog.Debug("8bit: chess move", "label", text, "from", squareName(res.From), "to", squareName(res.To))
-	}
-	return res
 }
 
 // piece draws a piece outlined, showing on either square.

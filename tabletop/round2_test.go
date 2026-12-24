@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/data"
@@ -13,14 +14,13 @@ import (
 )
 
 func TestChessHoldsAreLoggedAndReported(t *testing.T) {
-	var board [64]tabletop.Piece
-	board[0] = tabletop.Piece{Kind: tabletop.Rook}
+	var at0 [64]tabletop.Piece
+	at0[0] = tabletop.Piece{Kind: tabletop.Rook}
+	board := ui.NewSignal(at0)
 	held := []int{}
 	log := logged(func() {
-		tt := view(600, 400, newWorld(), func(c *ui.Context) {
-			if r := tabletop.Chessboard(c, "B", &board, tabletop.ChessboardOptions{}); r.Changed {
-				held = append(held, r.Held)
-			}
+		tt := view(t, 600, 400, func() {
+			tabletop.Chessboard("B", board, tabletop.ChessboardOptions{OnHold: func(i int) { held = append(held, i) }})
 		})
 		cell(t, tt, "CHESSBOARD", 8, 16, 0)
 		cell(t, tt, "CHESSBOARD", 8, 16, 0)
@@ -34,12 +34,12 @@ func TestChessHoldsAreLoggedAndReported(t *testing.T) {
 }
 
 func TestMeepleSlotIsTheItemSlot(t *testing.T) {
-	got := view(200, 200, newWorld(), func(c *ui.Context) {
-		tabletop.Meeple(c, "M", tabletop.MeepleOptions{Empty: true})
+	got := view(t, 200, 200, func() {
+		tabletop.Meeple("M", tabletop.MeepleOptions{Empty: pixel.Fixed(true)})
 	}).Image().Pix
-	want := view(200, 200, newWorld(), func(c *ui.Context) {
-		k := pixel.K(c)
-		ui.Box(c).Size(k.D(data.SlotSize), k.D(data.SlotSize)).Draw(func(p *ui.Painter, r ui.Rect) {
+	want := view(t, 200, 200, func() {
+		k := pixel.K()
+		ui.Box().Style(style.Width(k.D(data.SlotSize)), style.Height(k.D(data.SlotSize))).Draw(func(p *ui.Painter, r ui.Rect) {
 			data.DrawSlot(k.Canvas(p, r), 0, 0, data.Item{}, data.ItemSlotOptions{})
 		})
 	}).Image().Pix

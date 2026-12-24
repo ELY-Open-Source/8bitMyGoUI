@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/data"
@@ -16,8 +17,8 @@ func TestLetterboxSlidesInSteps(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
 		wd := &world{clk: newClock(), reduce: reduce}
 		on := false
-		tt := view(300, 200, wd, func(c *ui.Context) {
-			game.Letterbox(c, on, game.LetterboxOptions{}, func() { ui.Box(c).Size(pixel.K(c).D(100), pixel.K(c).D(60)) })
+		tt := view(t, 300, 200, wd, func() {
+			game.Letterbox(val(&on), game.LetterboxOptions{}, func() { ui.Box().Style(style.Width(pixel.K().D(100)), style.Height(pixel.K().D(60))) })
 		})
 		bar := func() int { return count(t, tt.Image(), 50, 0, 1, 30, pixel.Ink) }
 		on = true
@@ -48,8 +49,8 @@ func TestLetterboxSlidesInSteps(t *testing.T) {
 
 func TestMissionBriefStarts(t *testing.T) {
 	started := false
-	tt := view(500, 200, &world{clk: newClock()}, func(c *ui.Context) {
-		started = started || game.MissionBrief(c, game.Quest{Title: "Rescue", Objectives: []game.Objective{{Text: "Go", Need: 1}}}, []string{"####", "#..#", "####"}, game.Spot{X: 1, Y: 1}, nil, game.MissionBriefOptions{}).Start
+	tt := view(t, 500, 200, &world{clk: newClock()}, func() {
+		game.MissionBrief(fix(game.Quest{Title: "Rescue", Objectives: []game.Objective{{Text: "Go", Need: 1}}}), []string{"####", "#..#", "####"}, fix(game.Spot{X: 1, Y: 1}), []game.Marker(nil), func() { started = true })
 	})
 	tt.Click("START")
 	if !started {
@@ -58,10 +59,10 @@ func TestMissionBriefStarts(t *testing.T) {
 }
 
 func TestAchievementsHideLockedNames(t *testing.T) {
-	awards := []game.Award{{Sprite: icon.Trophy, Name: "First blood", How: "Win a fight", Unlocked: true}, {Sprite: icon.Coin, Name: "King", How: "Beat the king"}}
-	sel := 0
-	tt := view(400, 200, &world{clk: newClock()}, func(c *ui.Context) {
-		game.Achievements(c, "Awards", awards, &sel, game.AchievementsOptions{})
+	awards := []game.Award{{ID: "f", Sprite: icon.Trophy, Name: "First blood", How: "Win a fight", Unlocked: true}, {ID: "k", Sprite: icon.Coin, Name: "King", How: "Beat the king"}}
+	sel, changes := ui.NewSignal("f"), 0
+	tt := view(t, 400, 200, &world{clk: newClock()}, func() {
+		game.Achievements("Awards", awards, sel, game.AchievementsOptions{}).OnChange(func() { changes++ })
 	})
 	if !tt.HasText("UNLOCKED 1/2") || !tt.HasText("First blood") {
 		t.Fatalf("texts %q", tt.Texts())
@@ -69,7 +70,7 @@ func TestAchievementsHideLockedNames(t *testing.T) {
 	tt.Click("Awards")
 	tt.Key(0, ui.KeyHome)
 	tt.Key(0, ui.KeyRight)
-	if sel != 1 || tt.HasText("King") || !tt.HasText("???") || !tt.HasText("Beat the king") {
+	if sel.Peek() != "k" || changes == 0 || tt.HasText("King") || !tt.HasText("???") || !tt.HasText("Beat the king") {
 		t.Fatalf("a locked award showed %q", tt.Texts())
 	}
 	r := find(t, tt, "Awards")
@@ -78,13 +79,19 @@ func TestAchievementsHideLockedNames(t *testing.T) {
 	if count(t, tt.Image(), x+24, y, 24, 24, pixel.Warn) != 0 || count(t, tt.Image(), x+24, y, 24, 24, pixel.Shade) == 0 {
 		t.Fatal("the locked award is not a silhouette")
 	}
+	n := changes
+	sel.Set("f")
+	tt.Frame()
+	if !tt.HasText("Win a fight") || changes != n {
+		t.Fatalf("an outside set showed %q", tt.Texts())
+	}
 }
 
 func TestResultScreenCountsThenRanks(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
 		wd := &world{clk: newClock(), reduce: reduce}
-		tt := view(400, 200, wd, func(c *ui.Context) {
-			game.ResultScreen(c, "Result", 83*time.Second, 12500, "S", game.ResultScreenOptions{})
+		tt := view(t, 400, 200, wd, func() {
+			game.ResultScreen("Result", fix(83*time.Second), fix(12500), "S", game.ResultScreenOptions{})
 		})
 		rank := func() int { return count(t, tt.Image(), 0, 0, 200, 100, pixel.Warn) }
 		if (rank() > 0) != reduce {
@@ -99,9 +106,9 @@ func TestResultScreenCountsThenRanks(t *testing.T) {
 }
 
 func TestResultScreenFitsABigScore(t *testing.T) {
-	tt := view(600, 200, &world{clk: newClock()}, func(c *ui.Context) {
-		ui.Column(c).Padding(pixel.K(c).D(20)).Children(func() {
-			game.ResultScreen(c, "Result", 83*time.Second, 1000000000000000, "S", game.ResultScreenOptions{})
+	tt := view(t, 600, 200, &world{clk: newClock()}, func() {
+		ui.Column().Style(style.Padding(pixel.K().D(20))).Children(func() {
+			game.ResultScreen("Result", fix(83*time.Second), fix(1000000000000000), "S", game.ResultScreenOptions{})
 		})
 	})
 	if n := count(t, tt.Image(), 0, 0, 20, 100, pixel.Ink); n != 0 {
@@ -116,21 +123,16 @@ func TestCraftingShowsAKnownRecipe(t *testing.T) {
 	grid := make([]data.Item, 9)
 	grid[4] = data.Item{Sprite: icon.Leaf, Name: "Herb"}
 	recipes := []game.Recipe{{Grid: [9]string{4: "Herb"}, Result: data.Item{Sprite: icon.Potion, Name: "Potion"}}}
-	cell, crafted, picked := 0, 0, -1
-	tt := view(500, 200, &world{clk: newClock()}, func(c *ui.Context) {
-		r := game.Crafting(c, "Craft", grid, recipes, &cell, game.CraftingOptions{})
-		if r.Crafted {
-			crafted++
-		}
-		if r.Picked >= 0 {
-			picked = r.Picked
-		}
+	cell, crafted, picked, changes := ui.NewSignal(0), 0, -1, 0
+	tt := view(t, 500, 200, &world{clk: newClock()}, func() {
+		game.Crafting("Craft", val(&grid), recipes, cell, game.CraftingOptions{OnCraft: func(data.Item) { crafted++ }, OnPick: func(i int) { picked = i }}).
+			OnChange(func() { changes++ })
 	})
 	if !tt.HasText("Potion") {
 		t.Fatalf("no result shown: %q", tt.Texts())
 	}
 	tt.Click("CRAFT")
-	grid[4] = data.Item{}
+	grid = make([]data.Item, 9)
 	tt.Frame()
 	tt.Click("CRAFT")
 	if crafted != 1 || tt.HasText("Potion") {
@@ -138,18 +140,22 @@ func TestCraftingShowsAKnownRecipe(t *testing.T) {
 	}
 	r := find(t, tt, "Craft")
 	tt.ClickAt(r.X+float32(2*(22*2+11)), r.Y+float32(2*(22*2+11)))
-	if cell != 8 || picked != 8 {
+	if cell.Peek() != 8 || picked != 8 || changes != 1 {
 		t.Fatalf("clicking the last cell picked %d", picked)
+	}
+	before := string(tt.Image().Pix)
+	cell.Set(0)
+	tt.Frame()
+	if string(tt.Image().Pix) == before || changes != 1 {
+		t.Fatal("an outside set did not show")
 	}
 }
 
 func TestLootPopupRisesAndCloses(t *testing.T) {
 	wd := &world{clk: newClock()}
-	open, closed := true, 0
-	tt := view(500, 300, wd, func(c *ui.Context) {
-		if game.LootPopup(c, data.Item{Sprite: icon.Potion, Name: "POTION", Count: 3}, &open, game.LootPopupOptions{}).Closed {
-			closed++
-		}
+	open, closed := ui.NewSignal(true), 0
+	tt := view(t, 500, 300, wd, func() {
+		game.LootPopup(fix(data.Item{Sprite: icon.Potion, Name: "POTION", Count: 3}), open, game.LootPopupOptions{OnClose: func() { closed++ }})
 	})
 	if !tt.HasText("YOU GOT: POTION ×3!") {
 		t.Fatalf("texts %q", tt.Texts())
@@ -171,23 +177,31 @@ func TestLootPopupRisesAndCloses(t *testing.T) {
 		t.Fatalf("the potion rose %d dots", rose)
 	}
 	tt.Click("OK")
-	if open || closed != 1 {
+	if open.Peek() || closed != 1 {
 		t.Fatal("OK did not close it")
+	}
+	open.Set(true)
+	tt.Frame()
+	if !tt.HasText("YOU GOT: POTION ×3!") {
+		t.Fatalf("an outside open showed %q", tt.Texts())
+	}
+	open.Set(false)
+	tt.Frame()
+	if tt.HasText("YOU GOT: POTION ×3!") || closed != 1 {
+		t.Fatalf("an outside close reported %d closes", closed)
 	}
 }
 
 func TestTreasureChestOpensOnce(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
 		wd := &world{clk: newClock(), reduce: reduce}
-		open, opened := false, 0
-		tt := view(200, 200, wd, func(c *ui.Context) {
-			if game.TreasureChest(c, "Chest", data.Item{Sprite: icon.Gem, Name: "Gem"}, &open, game.TreasureChestOptions{}).Opened {
-				opened++
-			}
+		open, opened := ui.NewSignal(false), 0
+		tt := view(t, 200, 200, wd, func() {
+			game.TreasureChest("Chest", fix(data.Item{Sprite: icon.Gem, Name: "Gem"}), open, game.TreasureChestOptions{}).OnChange(func() { opened++ })
 		})
 		gem := func() int { return count(t, tt.Image(), 0, 0, 24, 21, pixel.Info) }
 		tt.Click("Chest")
-		if !open || opened != 1 || (gem() > 0) != reduce {
+		if !open.Peek() || opened != 1 || (gem() > 0) != reduce {
 			t.Fatalf("reduced %v: the press showed the gem %v", reduce, gem() > 0)
 		}
 		wd.clk.t = wd.clk.t.Add(time.Second)
@@ -196,14 +210,19 @@ func TestTreasureChestOpensOnce(t *testing.T) {
 		if gem() == 0 || opened != 1 {
 			t.Fatalf("reduced %v: no gem, or opened twice", reduce)
 		}
+		open.Set(false)
+		tt.Frame()
+		if gem() != 0 || opened != 1 {
+			t.Fatalf("reduced %v: closed outside, the gem stayed", reduce)
+		}
 	}
 }
 
 func TestTreasureChestGemStaysInside(t *testing.T) {
-	open := true
-	tt := view(200, 200, &world{clk: newClock()}, func(c *ui.Context) {
-		ui.Column(c).Padding(pixel.K(c).D(20)).Children(func() {
-			game.TreasureChest(c, "Chest", data.Item{Sprite: icon.Gem, Name: "Gem"}, &open, game.TreasureChestOptions{})
+	open := ui.NewSignal(true)
+	tt := view(t, 200, 200, &world{clk: newClock()}, func() {
+		ui.Column().Style(style.Padding(pixel.K().D(20))).Children(func() {
+			game.TreasureChest("Chest", fix(data.Item{Sprite: icon.Gem, Name: "Gem"}), open, game.TreasureChestOptions{})
 		})
 	})
 	if n, in := count(t, tt.Image(), 0, 0, 100, 20, pixel.Info), count(t, tt.Image(), 20, 20, 24, 50, pixel.Info); n != 0 || in == 0 {
@@ -216,10 +235,8 @@ func TestGachaReelSpinsAndStops(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
 		wd := &world{clk: newClock(), reduce: reduce}
 		spin, done := 0, 0
-		tt := view(300, 100, wd, func(c *ui.Context) {
-			if game.GachaReel(c, "Reels", faces, [3]int{2, 2, 2}, spin, game.GachaReelOptions{}).Done {
-				done++
-			}
+		tt := view(t, 300, 100, wd, func() {
+			game.GachaReel("Reels", faces, fix([3]int{2, 2, 2}), val(&spin), game.GachaReelOptions{OnDone: func() { done++ }})
 		})
 		coins := func() int { return count(t, tt.Image(), 0, 0, 84, 28, pixel.Warn) }
 		still := coins()
@@ -255,8 +272,8 @@ func TestGachaReelSpinsAndStops(t *testing.T) {
 
 func TestGachaReelRefusesAFaceWithoutSprite(t *testing.T) {
 	panics(t, "a face with no sprite", func() {
-		view(300, 100, &world{clk: newClock()}, func(c *ui.Context) {
-			game.GachaReel(c, "x", []data.Item{{Sprite: icon.Star, Name: "Star"}, {Name: "Blank"}}, [3]int{}, 0, game.GachaReelOptions{})
+		view(t, 300, 100, &world{clk: newClock()}, func() {
+			game.GachaReel("x", []data.Item{{Sprite: icon.Star, Name: "Star"}, {Name: "Blank"}}, fix([3]int{}), fix(0), game.GachaReelOptions{})
 		})
 	})
 }
@@ -264,11 +281,12 @@ func TestGachaReelRefusesAFaceWithoutSprite(t *testing.T) {
 func TestInteractPromptSitsAboveItsTarget(t *testing.T) {
 	var target ui.Element
 	pad := 40
-	tt := view(400, 300, &world{clk: newClock(), reduce: true}, func(c *ui.Context) {
-		ui.Column(c).Padding(pixel.K(c).D(pad)).Children(func() {
-			target = ui.Box(c).Size(pixel.K(c).D(20), pixel.K(c).D(20)).Label("Mayor")
+	tt := view(t, 400, 300, &world{clk: newClock(), reduce: true}, func() {
+		k := pixel.K()
+		ui.Column().Style(style.Padding(func() float32 { return k.D(val(&pad)()) })).Children(func() {
+			target = ui.Box().Style(style.Width(pixel.K().D(20)), style.Height(pixel.K().D(20))).Label("Mayor")
 		})
-		game.InteractPrompt(c, target, "TALK", game.InteractPromptOptions{})
+		game.InteractPrompt(target, "TALK", game.InteractPromptOptions{})
 	})
 	// Right from the start, and after a move.
 	for range 2 {
@@ -280,15 +298,15 @@ func TestInteractPromptSitsAboveItsTarget(t *testing.T) {
 		tt.Frame()
 	}
 	panics(t, "a two-letter key", func() {
-		view(300, 200, &world{clk: newClock()}, func(c *ui.Context) {
-			game.InteractPrompt(c, ui.Box(c), "TALK", game.InteractPromptOptions{Key: "AB"})
+		view(t, 300, 200, &world{clk: newClock()}, func() {
+			game.InteractPrompt(ui.Box(), "TALK", game.InteractPromptOptions{Key: "AB"})
 		})
 	})
 }
 
 func TestTurnOrderRaisesTheActive(t *testing.T) {
-	tt := view(200, 60, &world{clk: newClock()}, func(c *ui.Context) {
-		game.TurnOrder(c, "Turns", []game.Fighter{{Name: "Aria", Portrait: game.Hero}, {Name: "Slime", Portrait: icon.Skull, Foe: true}}, 1, game.TurnOrderOptions{})
+	tt := view(t, 200, 60, &world{clk: newClock()}, func() {
+		game.TurnOrder("Turns", []game.Fighter{{Name: "Aria", Portrait: game.Hero}, {Name: "Slime", Portrait: icon.Skull, Foe: true}}, fix(1), game.TurnOrderOptions{})
 	})
 	img := tt.Image()
 	if at(t, img, 19+8, 0) != pixel.Accent || at(t, img, 8, 0) == pixel.Accent || at(t, img, 8, 5) != pixel.Good {
@@ -298,14 +316,14 @@ func TestTurnOrderRaisesTheActive(t *testing.T) {
 
 func TestBattleLogKeepsTheNewest(t *testing.T) {
 	lines := []game.Line{{Text: "one", Slot: pixel.Good}, {Text: "two"}, {Text: "three"}, {Text: "four"}, {Text: "five", Slot: pixel.Bad}}
-	tt := view(400, 200, &world{clk: newClock()}, func(c *ui.Context) { game.BattleLog(c, "Log", lines, game.BattleLogOptions{}) })
+	tt := view(t, 400, 200, &world{clk: newClock()}, func() { game.BattleLog("Log", val(&lines), game.BattleLogOptions{}) })
 	// 68 dots hold four lines: the first rolled off.
 	if count(t, tt.Image(), 0, 0, 180, 68, pixel.Good) != 0 || count(t, tt.Image(), 0, 50, 180, 18, pixel.Bad) == 0 {
 		t.Fatal("the log does not keep the newest lines at the bottom")
 	}
 	// Two lines sit at the bottom, not the top.
 	lines = lines[3:]
-	lines[0].Slot = pixel.Good
+	lines = []game.Line{{Text: lines[0].Text, Slot: pixel.Good}, lines[1]}
 	tt.Frame()
 	if count(t, tt.Image(), 0, 34, 180, 16, pixel.Good) == 0 || count(t, tt.Image(), 0, 0, 180, 30, pixel.Good) != 0 {
 		t.Fatal("a short log is not at the bottom")
@@ -313,12 +331,10 @@ func TestBattleLogKeepsTheNewest(t *testing.T) {
 }
 
 func TestTargetSelectorMovesTheCursor(t *testing.T) {
-	sel, chosen := 0, -1
-	enemies := []game.Enemy{{Name: "Slime", Sprite: icon.Skull, HP: 3, MaxHP: 9}, {Name: "Bat", Sprite: icon.Bug, HP: 6, MaxHP: 6}}
-	tt := view(300, 200, &world{clk: newClock()}, func(c *ui.Context) {
-		if r := game.TargetSelector(c, "Targets", enemies, &sel, game.TargetSelectorOptions{}); r.Chosen >= 0 {
-			chosen = r.Chosen
-		}
+	sel, chosen, changes := ui.NewSignal("s"), "", 0
+	enemies := []game.Enemy{{ID: "s", Name: "Slime", Sprite: icon.Skull, HP: 3, MaxHP: 9}, {ID: "b", Name: "Bat", Sprite: icon.Bug, HP: 6, MaxHP: 6}}
+	tt := view(t, 300, 200, &world{clk: newClock()}, func() {
+		game.TargetSelector("Targets", val(&enemies), sel, game.TargetSelectorOptions{OnChoose: func(id string) { chosen = id }}).OnChange(func() { changes++ })
 	})
 	cursor := func(i int) int { return count(t, tt.Image(), i*40, 0, 40, 12, pixel.Accent) }
 	if cursor(0) == 0 || cursor(1) != 0 {
@@ -328,11 +344,17 @@ func TestTargetSelectorMovesTheCursor(t *testing.T) {
 	tt.Key(0, ui.KeyHome)
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyEnter)
-	if sel != 1 || chosen != 1 || cursor(1) == 0 {
-		t.Fatalf("Right, Enter chose %d", chosen)
+	if sel.Peek() != "b" || chosen != "b" || changes == 0 || cursor(1) == 0 {
+		t.Fatalf("Right, Enter chose %s", chosen)
+	}
+	n := changes
+	sel.Set("s")
+	tt.Frame()
+	if cursor(0) == 0 || changes != n {
+		t.Fatal("an outside set did not move the ▼")
 	}
 	// A long name stays in its 40-dot cell.
-	enemies[0].Name = "Slime of the Very Long Name"
+	enemies = []game.Enemy{{ID: "s", Name: "Slime of the Very Long Name", Sprite: icon.Skull, HP: 3, MaxHP: 9}, enemies[1]}
 	tt.Frame()
 	if n := count(t, tt.Image(), 80, 36, 60, 20, pixel.Ink); n != 0 {
 		t.Fatalf("%d name dots spilled past the cells", n)
@@ -343,7 +365,7 @@ func TestATBGaugeFlashesReady(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
 		wd := &world{clk: newClock(), reduce: reduce}
 		v := 0.5
-		tt := view(200, 60, wd, func(c *ui.Context) { game.ATBGauge(c, "ARIA", v, game.ATBGaugeOptions{}) })
+		tt := view(t, 200, 60, wd, func() { game.ATBGauge("ARIA", val(&v), game.ATBGaugeOptions{}) })
 		if count(t, tt.Image(), 0, 9, 64, 1, pixel.Info) != 30 {
 			t.Fatal("half a gauge is not 30 dots")
 		}
@@ -359,18 +381,18 @@ func TestATBGaugeFlashesReady(t *testing.T) {
 			t.Fatalf("reduced %v: READY dots %v", reduce, ready)
 		}
 	}
-	zh := view(200, 60, &world{clk: newClock(), zh: true}, func(c *ui.Context) { game.ATBGauge(c, "ARIA", 1, game.ATBGaugeOptions{}) })
+	zh := view(t, 200, 60, &world{clk: newClock(), zh: true}, func() { game.ATBGauge("ARIA", 1.0, game.ATBGaugeOptions{}) })
 	// 就绪 needs a 14-row label line above the 8-row bar.
 	if count(t, zh.Image(), 20, 0, 44, 14, pixel.Warn) == 0 || find(t, zh, "ARIA").H != 2*(14+8) {
 		t.Fatal("a Chinese READY is missing or crowds the bar")
 	}
 	panics(t, "a gauge too narrow", func() {
-		view(200, 60, &world{clk: newClock()}, func(c *ui.Context) { game.ATBGauge(c, "ARIA", 1, game.ATBGaugeOptions{Width: 10}) })
+		view(t, 200, 60, &world{clk: newClock()}, func() { game.ATBGauge("ARIA", 1.0, game.ATBGaugeOptions{Width: 10}) })
 	})
 }
 
 func TestStaminaBarDithersThePartBlock(t *testing.T) {
-	tt := view(200, 60, &world{clk: newClock()}, func(c *ui.Context) { game.StaminaBar(c, "STAMINA", 0.65, game.StaminaBarOptions{}) })
+	tt := view(t, 200, 60, &world{clk: newClock()}, func() { game.StaminaBar("STAMINA", 0.65, game.StaminaBarOptions{}) })
 	img := tt.Image()
 	// Six blocks full, the seventh half, the rest empty.
 	if full, part, empty := count(t, img, 0, 7, 36, 6, pixel.Good), count(t, img, 36, 7, 5, 6, pixel.Good), count(t, img, 42, 7, 18, 6, pixel.Good); full != 180 || part == 0 || part == 30 || empty != 0 {

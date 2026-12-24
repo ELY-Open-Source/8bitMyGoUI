@@ -1,335 +1,301 @@
 package overlay_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/overlay"
-	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-func TestDialogActsClosesAndHandsFocusBack(t *testing.T) {
-	open, action, closed := false, -1, 0
-	tt := view(640, 400, newClock(), false, func(c *ui.Context) {
-		if input.Button(c, "OPEN", input.ButtonOptions{}).Clicked {
-			open = true
-		}
-		r := overlay.Dialog(c, "Save game?", &open, overlay.DialogOptions{Actions: []string{"LATER", "SAVE"}}, func() {
-			pixel.Text(c, "Slot 1 is free.", pixel.TextOptions{})
-		})
-		if r.Action >= 0 {
-			action = r.Action
-		}
-		if r.Closed {
-			closed++
-		}
+func TestDialogClosesAndHandsFocusBack(t *testing.T) {
+	open, got, closed := sig(false), []string{}, 0
+	w := view(t, 640, 400, false, func() {
+		btn("OPEN", func() { open.Set(true) })
+		overlay.Dialog("Save game?", open, overlay.DialogOptions{Actions: acts("LATER", "SAVE"),
+			OnAction: func(id string) { got = append(got, id) }, OnClose: func() { closed++ }}, func() { say("Slot 1 is free.") })
 	})
-	click(t, tt, "OPEN")
-	if !shows(tt, "Slot 1 is free.") {
+	w.Click("OPEN")
+	if !w.Shows("Slot 1 is free.") {
 		t.Fatal("the dialog did not open")
 	}
-	click(t, tt, "SAVE")
-	if open || action != 1 || shows(tt, "Slot 1 is free.") {
-		t.Fatalf("SAVE left open %v, action %d", open, action)
+	w.Click("SAVE")
+	if open.Peek() || !slices.Equal(got, []string{"SAVE"}) || w.Shows("Slot 1 is free.") {
+		t.Fatalf("SAVE left open %v, actions %q", open.Peek(), got)
 	}
-	if !tt.Focused("OPEN") {
+	if !w.Focused("OPEN") {
 		t.Fatal("closing did not hand the focus back")
 	}
-	tt.Key(0, ui.KeyEnter)
-	tt.Key(0, ui.KeyEscape)
-	if open || closed != 1 {
-		t.Fatalf("Escape left open %v, %d closes", open, closed)
+	w.Key(0, ui.KeyEnter)
+	w.Key(0, ui.KeyEscape)
+	if open.Peek() || closed != 1 {
+		t.Fatalf("Escape left open %v, %d closes", open.Peek(), closed)
 	}
-	keeps(t, tt.Image())
+	w.Dots().Keep()
 }
 
 func TestAlertDialogEnterPressesDefault(t *testing.T) {
-	open, pressed := true, -1
-	tt := view(640, 400, newClock(), false, func(c *ui.Context) {
-		if r := overlay.AlertDialog(c, "Low HP", "Heal before the boss?", &open, overlay.AlertDialogOptions{Buttons: []string{"NO", "HEAL"}, Default: 1}); r.Pressed >= 0 {
-			pressed = r.Pressed
-		}
-	})
-	tt.Key(0, ui.KeyEnter)
-	if open || pressed != 1 {
-		t.Fatalf("Enter pressed %d, open %v", pressed, open)
+	open, got := sig(true), ""
+	o := overlay.AlertDialogOptions{Buttons: acts("NO", "HEAL"), Default: 1, OnAction: func(id string) { got = id }}
+	w := view(t, 640, 400, false, func() { overlay.AlertDialog("Low HP", "Heal before the boss?", open, o) })
+	w.Key(0, ui.KeyEnter)
+	if open.Peek() || got != "HEAL" {
+		t.Fatalf("Enter pressed %q, open %v", got, open.Peek())
 	}
-	open = true
-	tt.Frame()
-	click(t, tt, "NO")
-	if open || pressed != 0 {
-		t.Fatalf("NO pressed %d", pressed)
+	open.Set(true)
+	w.Frame()
+	w.Click("NO")
+	if open.Peek() || got != "NO" {
+		t.Fatalf("NO pressed %q", got)
 	}
 	defer func() {
 		if recover() == nil {
 			t.Fatal("a Default past the buttons did not panic")
 		}
 	}()
-	view(100, 100, newClock(), false, func(c *ui.Context) {
-		overlay.AlertDialog(c, "x", "y", &open, overlay.AlertDialogOptions{Default: 1})
-	})
+	view(t, 100, 100, false, func() { overlay.AlertDialog("x", "y", open, overlay.AlertDialogOptions{Default: 1}) })
 }
 
 func TestConfirmDialogStartsOnNo(t *testing.T) {
-	open, yes, no := true, 0, 0
-	tt := view(640, 400, newClock(), false, func(c *ui.Context) {
-		r := overlay.ConfirmDialog(c, "Drop the sword?", &open, overlay.ConfirmDialogOptions{})
-		if r.Confirmed {
-			yes++
-		}
-		if r.Canceled {
-			no++
-		}
+	open, yes, no := sig(true), 0, 0
+	w := view(t, 640, 400, false, func() {
+		overlay.ConfirmDialog("Drop the sword?", open, overlay.ConfirmDialogOptions{
+			OnAction: func(id string) {
+				if id == "yes" {
+					yes++
+				} else {
+					no++
+				}
+			},
+			OnClose: func() { no++ },
+		})
 	})
-	if !shows(tt, "ARE YOU SURE?") {
-		t.Fatalf("texts %q", tt.Texts())
+	if !w.Shows("ARE YOU SURE?") {
+		t.Fatalf("texts %q", w.Texts())
 	}
-	tt.Key(0, ui.KeyEnter)
-	if open || yes != 0 || no != 1 {
+	w.Key(0, ui.KeyEnter)
+	if open.Peek() || yes != 0 || no != 1 {
 		t.Fatalf("Enter on the start gave yes %d no %d", yes, no)
 	}
-	open = true
-	tt.Frame()
-	tt.Key(0, ui.KeyUp)
-	tt.Key(0, ui.KeyEnter)
-	if open || yes != 1 {
+	open.Set(true)
+	w.Frame()
+	w.Key(0, ui.KeyUp)
+	w.Key(0, ui.KeyEnter)
+	if open.Peek() || yes != 1 {
 		t.Fatalf("Up, Enter gave yes %d", yes)
 	}
-	open = true
-	tt.Frame()
-	click(t, tt, "YES")
-	tt.Frame()
-	open = true
-	tt.Frame()
-	tt.Key(0, ui.KeyEscape)
+	open.Set(true)
+	w.Frame()
+	w.Click("YES")
+	w.Frame()
+	open.Set(true)
+	w.Frame()
+	w.Key(0, ui.KeyEscape)
 	if yes != 2 || no != 2 {
 		t.Fatalf("click YES then Escape gave yes %d no %d", yes, no)
 	}
-	keeps(t, tt.Image())
+	w.Dots().Keep()
 }
 
 func TestChoicePromptTakesDigitsArrowsAndClicks(t *testing.T) {
-	open, chosen, canceled := true, -1, 0
-	choices := []string{"Fight", "Talk", "Flee"}
-	tt := view(640, 400, newClock(), false, func(c *ui.Context) {
-		r := overlay.ChoicePrompt(c, "A slime appears!", choices, &open, overlay.ChoicePromptOptions{})
-		if r.Chosen >= 0 {
-			chosen = r.Chosen
-		}
-		if r.Canceled {
-			canceled++
-		}
+	open, chosen, canceled := sig(true), "", 0
+	w := view(t, 640, 400, false, func() {
+		overlay.ChoicePrompt("A slime appears!", acts("Fight", "Talk", "Flee"), open, overlay.ChoicePromptOptions{
+			OnAction: func(id string) { chosen = id }, OnClose: func() { canceled++ }})
 	})
-	tt.Key(0, ui.Key3)
-	if open || chosen != 2 {
-		t.Fatalf("3 chose %d", chosen)
+	w.Key(0, ui.Key3)
+	if open.Peek() || chosen != "Flee" {
+		t.Fatalf("3 chose %q", chosen)
 	}
-	open = true
-	tt.Frame()
-	tt.Key(0, ui.KeyDown)
-	tt.Key(0, ui.KeySpace)
-	if chosen != 1 {
-		t.Fatalf("Down, Space chose %d", chosen)
+	open.Set(true)
+	w.Frame()
+	w.Key(0, ui.KeyDown)
+	w.Key(0, ui.KeySpace)
+	if chosen != "Talk" {
+		t.Fatalf("Down, Space chose %q", chosen)
 	}
-	open = true
-	tt.Frame()
-	click(t, tt, "Flee")
-	open = true
-	tt.Frame()
-	tt.Key(0, ui.KeyEscape)
-	if chosen != 2 || canceled != 1 || open {
-		t.Fatalf("click Flee, Escape: chosen %d, %d cancels", chosen, canceled)
+	open.Set(true)
+	w.Frame()
+	w.Click("Flee")
+	open.Set(true)
+	w.Frame()
+	w.Key(0, ui.KeyEscape)
+	if chosen != "Flee" || canceled != 1 || open.Peek() {
+		t.Fatalf("click Flee, Escape: chosen %q, %d cancels", chosen, canceled)
 	}
 }
 
 func TestPauseMenuResumesAndChooses(t *testing.T) {
-	paused, chosen := true, -1
-	tt := view(640, 400, newClock(), false, func(c *ui.Context) {
-		if r := overlay.PauseMenu(c, &paused, overlay.PauseMenuOptions{}); r.Chosen >= 0 {
-			chosen = r.Chosen
-		}
+	paused, chosen := sig(true), ""
+	w := view(t, 640, 400, false, func() {
+		overlay.PauseMenu(paused, overlay.PauseMenuOptions{OnAction: func(id string) { chosen = id }})
 	})
-	if !shows(tt, "PAUSED") {
-		t.Fatalf("texts %q", tt.Texts())
+	if !w.Shows("PAUSED") {
+		t.Fatalf("texts %q", w.Texts())
 	}
-	tt.Key(0, ui.KeyDown)
-	tt.Key(0, ui.KeyEnter)
-	if !paused || chosen != 1 {
-		t.Fatalf("OPTIONS left paused %v, chosen %d", paused, chosen)
+	w.Key(0, ui.KeyDown)
+	w.Key(0, ui.KeyEnter)
+	if !paused.Peek() || chosen != "options" {
+		t.Fatalf("OPTIONS left paused %v, chosen %q", paused.Peek(), chosen)
 	}
-	tt.Key(0, ui.KeyEscape)
-	if paused || chosen != 0 {
-		t.Fatalf("Escape left paused %v, chosen %d", paused, chosen)
+	w.Key(0, ui.KeyEscape)
+	if paused.Peek() || chosen != "resume" {
+		t.Fatalf("Escape left paused %v, chosen %q", paused.Peek(), chosen)
 	}
-	keeps(t, tt.Image())
+	w.Dots().Keep()
 }
 
 func TestPromptDialogSubmitsAndCancels(t *testing.T) {
-	open, name, sent, canceled := true, "", 0, 0
-	tt := view(640, 400, newClock(), false, func(c *ui.Context) {
-		r := overlay.PromptDialog(c, "ENTER YOUR NAME", &name, &open, overlay.PromptDialogOptions{MaxLength: 8})
-		if r.Submitted {
-			sent++
-		}
-		if r.Canceled {
-			canceled++
-		}
+	open, name, sent, canceled := sig(true), sig(""), 0, 0
+	w := view(t, 640, 400, false, func() {
+		overlay.PromptDialog("ENTER YOUR NAME", name, open, overlay.PromptDialogOptions{MaxLength: 8, OnAction: func(id string) {
+			if id == "ok" {
+				sent++
+			} else {
+				canceled++
+			}
+		}})
 	})
-	tt.Type("LINK")
-	tt.Key(0, ui.KeyEnter)
-	if open || name != "LINK" || sent != 1 {
-		t.Fatalf("typing, Enter left %q, open %v, %d sent", name, open, sent)
+	w.Type("LINK")
+	w.Key(0, ui.KeyEnter)
+	if open.Peek() || name.Peek() != "LINK" || sent != 1 {
+		t.Fatalf("typing, Enter left %q, open %v, %d sent", name.Peek(), open.Peek(), sent)
 	}
-	open = true
-	tt.Frame()
-	click(t, tt, "CANCEL")
-	if open || canceled != 1 {
-		t.Fatalf("CANCEL left open %v, %d cancels", open, canceled)
+	name.Set("ZELDA")
+	open.Set(true)
+	w.Frame()
+	if info, ok := w.AccessByRole(ui.RoleTextField, "ENTER YOUR NAME"); !ok || info.Value != "ZELDA" {
+		t.Fatalf("a set value does not show: %v %q", ok, info.Value)
+	}
+	w.Click("CANCEL")
+	if open.Peek() || canceled != 1 {
+		t.Fatalf("CANCEL left open %v, %d cancels", open.Peek(), canceled)
 	}
 }
 
 func TestProgressDialogCancels(t *testing.T) {
-	open, canceled := true, 0
-	tt := view(640, 400, newClock(), false, func(c *ui.Context) {
-		if overlay.ProgressDialog(c, "Saving", 0.5, &open, overlay.ProgressDialogOptions{}).Canceled {
-			canceled++
-		}
+	open, canceled := sig(true), 0
+	w := view(t, 640, 400, false, func() {
+		overlay.ProgressDialog("Saving", 0.5, open, overlay.ProgressDialogOptions{OnAction: func(string) { canceled++ }})
 	})
-	if !shows(tt, "Saving") {
-		t.Fatalf("texts %q", tt.Texts())
+	if !w.Shows("Saving") {
+		t.Fatalf("texts %q", w.Texts())
 	}
-	click(t, tt, "CANCEL")
-	if open || canceled != 1 {
-		t.Fatalf("CANCEL left open %v", open)
+	w.Click("CANCEL")
+	if open.Peek() || canceled != 1 {
+		t.Fatalf("CANCEL left open %v", open.Peek())
 	}
-	keeps(t, tt.Image())
+	w.Dots().Keep()
 }
 
 func TestOffDialogsTakeNoAnswers(t *testing.T) {
 	for _, inert := range []bool{false, true} {
-		open, action := true, -1
-		tt := view(640, 400, newClock(), inert, func(c *ui.Context) {
-			if r := overlay.Dialog(c, "Quest", &open, overlay.DialogOptions{Actions: []string{"ACCEPT"}, Disabled: !inert}, func() {}); r.Action >= 0 {
-				action = r.Action
-			}
+		disabled := func() bool { return !inert }
+		open, taken := sig(true), ""
+		take := func(id string) { taken = id }
+		w := view(t, 640, 400, inert, func() {
+			overlay.Dialog("Quest", open, overlay.DialogOptions{Actions: acts("ACCEPT"), Disabled: disabled, OnAction: take}, func() {})
 		})
-		click(t, tt, "ACCEPT")
-		if action >= 0 || !open {
-			t.Fatalf("inert %v: a dialog took action %d", inert, action)
+		w.ClickAt(w.Find("ACCEPT").Center())
+		if taken != "" || !open.Peek() {
+			t.Fatalf("inert %v: a dialog took action %q", inert, taken)
 		}
-		alert, pressed := true, -1
-		tt = view(640, 400, newClock(), inert, func(c *ui.Context) {
-			if r := overlay.AlertDialog(c, "Warn", "Careful.", &alert, overlay.AlertDialogOptions{Disabled: !inert}); r.Pressed >= 0 {
-				pressed = r.Pressed
-			}
+		alert := sig(true)
+		w = view(t, 640, 400, inert, func() {
+			overlay.AlertDialog("Warn", "Careful.", alert, overlay.AlertDialogOptions{Disabled: disabled, OnAction: take})
 		})
-		tt.Key(0, ui.KeyEnter)
-		click(t, tt, "OK")
-		if pressed >= 0 || !alert {
-			t.Fatalf("inert %v: an alert took button %d", inert, pressed)
+		w.Key(0, ui.KeyEnter)
+		w.ClickAt(w.Find("OK").Center())
+		if taken != "" || !alert.Peek() {
+			t.Fatalf("inert %v: an alert took button %q", inert, taken)
 		}
 	}
 }
 
 func TestInertMenusTakeNoPicks(t *testing.T) {
-	open, paused, chosen, picked := true, true, -1, -1
-	tt := view(640, 400, newClock(), true, func(c *ui.Context) {
-		if r := overlay.ChoicePrompt(c, "Go?", []string{"Yes", "No"}, &open, overlay.ChoicePromptOptions{}); r.Chosen >= 0 {
-			chosen = r.Chosen
-		}
+	open, paused, picked := sig(true), sig(true), ""
+	w := view(t, 640, 400, true, func() {
+		overlay.ChoicePrompt("Go?", acts("Yes", "No"), open, overlay.ChoicePromptOptions{OnAction: func(id string) { picked = id }})
 	})
-	tt.Key(0, ui.Key1)
-	click(t, tt, "No")
-	tt2 := view(640, 400, newClock(), true, func(c *ui.Context) {
-		if r := overlay.PauseMenu(c, &paused, overlay.PauseMenuOptions{}); r.Chosen > 0 {
-			picked = r.Chosen
-		}
+	w.Key(0, ui.Key1)
+	w.ClickAt(w.Find("No").Center())
+	w2 := view(t, 640, 400, true, func() {
+		overlay.PauseMenu(paused, overlay.PauseMenuOptions{OnAction: func(id string) { picked = id }})
 	})
-	click(t, tt2, "QUIT")
-	if chosen >= 0 || picked >= 0 || !open {
-		t.Fatalf("inert menus picked %d and %d", chosen, picked)
+	w2.ClickAt(w2.Find("QUIT").Center())
+	if picked != "" || !open.Peek() {
+		t.Fatalf("inert menus picked %q", picked)
 	}
 }
 
 func TestDisabledMenusAndPromptsTakeNoAnswers(t *testing.T) {
-	open, chosen, sure, paused, picked, prompt, name, sent := true, -1, true, true, -1, true, "", 0
-	tt := view(640, 400, newClock(), false, func(c *ui.Context) {
-		if r := overlay.ChoicePrompt(c, "Go?", []string{"Yes", "No"}, &open, overlay.ChoicePromptOptions{Disabled: true}); r.Chosen >= 0 {
-			chosen = r.Chosen
-		}
+	open, sure, paused, prompt, name, picked := sig(true), sig(true), sig(true), sig(true), sig(""), ""
+	take := func(id string) { picked = id }
+	w := view(t, 640, 400, false, func() {
+		overlay.ChoicePrompt("Go?", acts("Yes", "No"), open, overlay.ChoicePromptOptions{Disabled: on, OnAction: take})
 	})
-	tt.Key(0, ui.Key1)
-	tt2 := view(640, 400, newClock(), false, func(c *ui.Context) {
-		if overlay.ConfirmDialog(c, "Sure?", &sure, overlay.ConfirmDialogOptions{Disabled: true}).Confirmed {
-			chosen = 99
-		}
+	w.Key(0, ui.Key1)
+	w = view(t, 640, 400, false, func() {
+		overlay.ConfirmDialog("Sure?", sure, overlay.ConfirmDialogOptions{Disabled: on, OnAction: take})
 	})
-	click(t, tt2, "YES")
-	tt3 := view(640, 400, newClock(), false, func(c *ui.Context) {
-		if r := overlay.PauseMenu(c, &paused, overlay.PauseMenuOptions{Disabled: true}); r.Chosen > 0 {
-			picked = r.Chosen
-		}
+	w.ClickAt(w.Find("YES").Center())
+	w = view(t, 640, 400, false, func() {
+		overlay.PauseMenu(paused, overlay.PauseMenuOptions{Disabled: on, OnAction: take})
 	})
-	click(t, tt3, "QUIT")
-	tt4 := view(640, 400, newClock(), false, func(c *ui.Context) {
-		if overlay.PromptDialog(c, "NAME", &name, &prompt, overlay.PromptDialogOptions{Disabled: true}).Submitted {
-			sent++
-		}
+	w.ClickAt(w.Find("QUIT").Center())
+	w = view(t, 640, 400, false, func() {
+		overlay.PromptDialog("NAME", name, prompt, overlay.PromptDialogOptions{Disabled: on, OnAction: take})
 	})
-	tt4.Type("AB")
-	click(t, tt4, "OK")
-	if chosen >= 0 || picked >= 0 || sent != 0 || name != "" || !open || !sure || !prompt {
-		t.Fatalf("disabled answers: chosen %d picked %d sent %d name %q", chosen, picked, sent, name)
+	w.Type("AB")
+	w.ClickAt(w.Find("OK").Center())
+	if picked != "" || name.Peek() != "" || !open.Peek() || !sure.Peek() || !prompt.Peek() {
+		t.Fatalf("disabled answers: picked %q name %q", picked, name.Peek())
 	}
 }
 
 func TestFocusComesBackAfterAnOffSpellInADialog(t *testing.T) {
-	inert, disabled := false, false
-	open, action := true, -1
-	tt := ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Inert: inert})
-		if r := overlay.Dialog(c, "Quest", &open, overlay.DialogOptions{Actions: []string{"ACCEPT"}}, func() {}); r.Action >= 0 {
-			action = r.Action
-		}
-	}, 640, 400)
-	tt.Key(0, ui.KeyTab)
-	if !tt.Focused("ACCEPT") {
+	open, got := sig(true), ""
+	w := view(t, 640, 400, false, func() {
+		overlay.Dialog("Quest", open, overlay.DialogOptions{Actions: acts("ACCEPT"), OnAction: func(id string) { got = id }}, func() {})
+	})
+	w.Key(0, ui.KeyTab)
+	if !w.Focused("ACCEPT") {
 		t.Fatal("Tab did not reach ACCEPT")
 	}
-	inert = true
-	tt.Frame()
-	inert = false
-	tt.Frame()
-	tt.Key(0, ui.KeyEnter)
-	if action != 0 {
-		t.Fatalf("Enter after the veil gave action %d", action)
+	w.Inert.Set(true)
+	w.Frame()
+	w.Inert.Set(false)
+	w.Frame()
+	w.Frame()
+	w.Key(0, ui.KeyEnter)
+	if got != "ACCEPT" {
+		t.Fatalf("Enter after the veil gave action %q", got)
 	}
-	chosen, choice := -1, true
-	tt = view(640, 400, newClock(), false, func(c *ui.Context) {
-		if r := overlay.ChoicePrompt(c, "Go?", []string{"Yes", "No"}, &choice, overlay.ChoicePromptOptions{Disabled: disabled}); r.Chosen >= 0 {
-			chosen = r.Chosen
-		}
+	disabled, chosen, choice := sig(false), "", sig(true)
+	w = view(t, 640, 400, false, func() {
+		overlay.ChoicePrompt("Go?", acts("Yes", "No"), choice, overlay.ChoicePromptOptions{Disabled: disabled.Get, OnAction: func(id string) { chosen = id }})
 	})
-	disabled = true
-	tt.Frame()
-	disabled = false
-	tt.Frame()
-	tt.Key(0, ui.KeyEnter)
-	if chosen != 0 {
-		t.Fatalf("Enter after a disabled spell chose %d", chosen)
+	disabled.Set(true)
+	w.Frame()
+	disabled.Set(false)
+	w.Frame()
+	w.Frame()
+	w.Key(0, ui.KeyEnter)
+	if chosen != "Yes" {
+		t.Fatalf("Enter after a disabled spell chose %q", chosen)
 	}
-	name, prompt := "", true
-	tt = view(640, 400, newClock(), false, func(c *ui.Context) {
-		overlay.PromptDialog(c, "NAME", &name, &prompt, overlay.PromptDialogOptions{Disabled: disabled})
+	name, prompt := sig(""), sig(true)
+	w = view(t, 640, 400, false, func() {
+		overlay.PromptDialog("NAME", name, prompt, overlay.PromptDialogOptions{Disabled: disabled.Get})
 	})
-	disabled = true
-	tt.Frame()
-	disabled = false
-	tt.Frame()
-	tt.Type("AB")
-	if name != "AB" {
-		t.Fatalf("typing after a disabled spell gave %q", name)
+	disabled.Set(true)
+	w.Frame()
+	disabled.Set(false)
+	w.Frame()
+	w.Frame()
+	w.Type("AB")
+	if name.Peek() != "AB" {
+		t.Fatalf("typing after a disabled spell gave %q", name.Peek())
 	}
 }

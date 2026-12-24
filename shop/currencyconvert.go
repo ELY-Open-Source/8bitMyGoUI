@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"math"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
@@ -13,44 +14,57 @@ import (
 
 type CurrencyConvertOptions struct {
 	// Rate is gold per gem; zero means 100.
-	Rate     int
-	Disabled bool
+	Rate int
+	// OnConvert hears how many gems were bought.
+	OnConvert func(gems int)
 }
-
-type CurrencyConvertResult struct {
-	Element ui.Element
-	// Converted is the gems bought this frame.
-	Converted int
-}
-
-type convertKey struct{}
 
 // CurrencyConvert trades gold for gems at a rate.
-func CurrencyConvert(c *ui.Context, text string, gold, gems *int, o CurrencyConvertOptions) CurrencyConvertResult {
-	k := pixel.K(c)
+func CurrencyConvert(text string, gold, gems *ui.Signal[int], o CurrencyConvertOptions) ui.Element {
+	need("CurrencyConvert", text, gold != nil, "gold")
+	need("CurrencyConvert", text, gems != nil, "gems")
+	k := pixel.K()
 	rate := pixel.Or("CurrencyConvert Rate", o.Rate, 100)
-	amount("CurrencyConvert gold", *gold)
-	amount("CurrencyConvert gems", *gems)
 	// No more gems than gold buys or an int holds.
-	most := min(*gold/rate, math.MaxInt-*gems)
-	col := ui.Column(c).Gap(k.D(4)).Role(ui.RoleGroup).Label(text)
-	n := ui.Local(col, convertKey{}, func() int { return 1 })
-	*n = max(1, min(*n, most))
-	var res CurrencyConvertResult
-	res.Element = col.Children(func() {
-		pixel.Text(c, fmt.Sprintf(k.Msg("rate"), rate), pixel.TextOptions{Slot: pixel.Faint})
-		if most < 1 {
-			pixel.Text(c, k.Msg("not_enough"), pixel.TextOptions{Slot: pixel.Bad})
-		} else {
-			ui.Row(c).Gap(k.D(6)).AlignItems(ui.Center).Children(func() {
-				Quantity(c, k.Msg("gems"), n, QuantityOptions{Min: 1, Max: most, Disabled: o.Disabled})
-				money(c, k, Gold, *n*rate, pixel.Ink)
-			})
-		}
-		if input.Button(c, k.Msg("convert"), input.ButtonOptions{Variant: input.Primary, Disabled: o.Disabled || most < 1}).Clicked {
-			*gold, *gems, res.Converted = *gold-*n*rate, *gems+*n, *n
-			slog.Debug("8bit: convert", "label", text, "gems", *n)
-		}
+	most := ui.NewMemo(func() int {
+		g, m := gold.Get(), gems.Get()
+		amount("CurrencyConvert gold", g)
+		amount("CurrencyConvert gems", m)
+		return min(g/rate, math.MaxInt-m)
 	})
-	return res
+	n := ui.NewSignal(1)
+	ui.Watch(most.Get, func(most, _ int) { n.Set(max(1, min(n.Peek(), most))) })
+	short := func() bool { return most.Get() < 1 }
+	root := ui.Column().Role(ui.RoleGroup).Label(text)
+	root.Style(style.Gap(k.D(4)))
+	return root.Children(func() {
+		pixel.Text(fmt.Sprintf(k.Msg("rate"), rate), pixel.TextOptions{Slot: pixel.Faint})
+		pixel.Show(short, func() {
+			pixel.Text(k.Msg("not_enough"), pixel.TextOptions{Slot: pixel.Bad})
+		}, func() {
+			row := ui.Row()
+			row.Style(style.Gap(k.D(6)), style.Align(style.Center))
+			row.Children(func() {
+				// n may lag a falling limit by one effect.
+				Quantity(k.Msg("gems"), n, QuantityOptions{Min: 1, Max: func() int { return max(1, most.Get(), n.Get()) }})
+				money(k, Gold, func() int { return n.Get() * rate }, pixel.Ink)
+			})
+		})
+		convert := input.Button(k.Msg("convert"), func() {
+			// The signals may have moved since the last frame.
+			bought := min(n.Peek(), most.Peek())
+			if bought < 1 {
+				return
+			}
+			// Spent and bought together, so n is clamped once.
+			gold.Set(gold.Peek() - bought*rate)
+			gems.Set(gems.Peek() + bought)
+			slog.Debug("8bit: convert", "label", text, "gems", bought)
+			root.SetChanged()
+			if o.OnConvert != nil {
+				o.OnConvert(bought)
+			}
+		}, input.ButtonOptions{Variant: pixel.Fixed(input.Primary)}).Disabled(short)
+		pixel.Park(convert, short)
+	})
 }

@@ -11,33 +11,46 @@ import (
 )
 
 type LootPopupOptions struct {
-	Disabled bool
-}
-
-type LootPopupResult struct {
-	Element ui.Element
-	// Closed is OK, Escape or a click outside.
-	Closed bool
+	Disabled func() bool
+	// OnClose hears OK, Escape or a click outside.
+	OnClose func()
 }
 
 // LootPopup announces YOU GOT: an item, rising, until OK.
-func LootPopup(c *ui.Context, it data.Item, open *bool, o LootPopupOptions) LootPopupResult {
-	k := pixel.K(c)
-	if it.Sprite == nil {
-		panic(fmt.Sprintf("game: LootPopup item %q has no sprite", it.Name))
-	}
-	title := fmt.Sprintf(k.Msg("you_got"), it.String())
-	w := max(140, pixel.Measure(title)+24)
-	r := overlay.Dialog(c, title, open, overlay.DialogOptions{Actions: []string{k.Msg("ok")}, Width: w, Disabled: o.Disabled}, func() {
-		sp := it.Sprite
-		e := ui.Box(c).Size(k.D(w-24), k.D(3*sp.H+12)).Role(ui.RoleImage).Label(it.String())
-		// The item rises 8 dots; reduced, it starts up.
-		rise := 8
-		if !k.Reduce() {
-			rise = k.Since(c, start(k, e, 0).at, 15, 8)
+func LootPopup(it func() data.Item, open *ui.Signal[bool], o LootPopupOptions) {
+	k := pixel.K()
+	need("LootPopup", "", "non-nil it", it)
+	need("LootPopup", "", "non-nil open signal", open)
+	item := ui.NewMemo(func() data.Item {
+		now := it()
+		if now.Sprite == nil {
+			panic(fmt.Sprintf("game: LootPopup item %q has no sprite", now.Name))
 		}
-		e.Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+		return now
+	})
+	item.Peek()
+	title := func() string { return fmt.Sprintf(k.Msg("you_got"), item.Get().String()) }
+	// The width is fixed as the popup is made.
+	w := max(140, pixel.Measure(ui.Untrack(title))+24)
+	closed := func() {
+		if o.OnClose != nil {
+			o.OnClose()
+		}
+	}
+	overlay.Dialog(title, open, overlay.DialogOptions{
+		Actions: []overlay.Action{{ID: "ok", Label: k.Msg("ok")}}, Width: w, Disabled: o.Disabled,
+		OnAction: func(string) { closed() }, OnClose: closed,
+	}, func() {
+		c := ui.Current()
+		el := ui.Box().Role(ui.RoleImage).Label(func() string { return item.Get().String() })
+		sized(k, el, func() int { return w - 24 }, func() int { return 3*item.Get().Sprite.H + 12 })
+		// The item rises 8 dots; reduced, it starts up.
+		shown := c.Now()
+		pixel.Paint(k, el, func(g pixel.Canvas) {
+			sp, rise := item.Peek().Sprite, 8
+			if !g.Reduce() {
+				rise = since(g, shown, 15, 8)
+			}
 			x := (g.W - 3*sp.W) / 2
 			g.Sprite(x, g.H-3*sp.H-rise-2, sp, 0, pixel.Ink, 3)
 			if rise == 8 {
@@ -45,7 +58,6 @@ func LootPopup(c *ui.Context, it data.Item, open *bool, o LootPopupOptions) Loot
 					g.Rect(x+d[0], d[1], 2, 2, pixel.Warn)
 				}
 			}
-		})
+		}, func() { item.Get() })
 	})
-	return LootPopupResult{Element: r.Element, Closed: r.Action == 0 || r.Closed}
 }

@@ -2,6 +2,7 @@ package game
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/egoist/mygo/ui"
 
@@ -17,10 +18,11 @@ type BossBarOptions struct {
 }
 
 // BossBar is a wide bar under the name, phases marked.
-func BossBar(c *ui.Context, name string, hp, full int, o BossBarOptions) ui.Element {
-	k := pixel.K(c)
-	amount("BossBar hp", hp, full)
-	for _, f := range o.Phases {
+func BossBar(name string, hp, full func() int, o BossBarOptions) ui.Element {
+	k := pixel.K()
+	read := vitals("BossBar hp", name, hp, full)
+	phases := slices.Clone(o.Phases)
+	for _, f := range phases {
 		if !(f > 0 && f < 1) {
 			panic(fmt.Sprintf("game: BossBar phase %v outside 0–1", f))
 		}
@@ -29,15 +31,18 @@ func BossBar(c *ui.Context, name string, hp, full int, o BossBarOptions) ui.Elem
 	if need := icon.Skull.W + 3 + pixel.Measure(name); w < need {
 		panic(fmt.Sprintf("game: BossBar Width %d is under the %d its name needs", w, need))
 	}
-	return ui.Box(c).Role(ui.RoleMeter).Label(name).Description(ratio(hp, full)).Size(k.D(w), k.D(pixel.LineHeight+12)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := ui.Box().Role(ui.RoleMeter).Label(name).Description(func() string { return ratio(read.Get().v, read.Get().most) })
+	sized(k, el, func() int { return w }, func() int { return pixel.LineHeight + 12 })
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		now := read.Peek()
 		g.Sprite(0, 2, icon.Skull, 0, pixel.Bad, 1)
 		g.Text(icon.Skull.W+3, 0, name, pixel.Ink, 1)
-		meter(g, 0, pixel.LineHeight, w, 12, float64(hp)/float64(full), pixel.Bad)
-		for _, f := range o.Phases {
+		meter(g, 0, pixel.LineHeight, w, 12, float64(now.v)/float64(now.most), pixel.Bad)
+		for _, f := range phases {
 			x := 2 + int(f*float64(w-4))
 			g.VLine(x, pixel.LineHeight-2, 14, pixel.Ink)
 			g.Rect(x-1, pixel.LineHeight-2, 3, 1, pixel.Ink)
 		}
-	})
+	}, func() { read.Get() })
+	return el
 }

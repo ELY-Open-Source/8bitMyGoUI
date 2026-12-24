@@ -33,8 +33,8 @@ func (l Level) word(k pixel.Kit) string {
 
 // Label is a named tag in a palette slot.
 type Label struct {
-	Name string
-	Slot pixel.Slot
+	ID, Name string
+	Slot     pixel.Slot
 }
 
 // month is a month's short name in the frame's locale.
@@ -52,9 +52,38 @@ func hms(d time.Duration) string {
 	return fmt.Sprintf("%02d:%02d", m, s)
 }
 
-// show draws s unnamed, beside an element that names it.
-func show(c *ui.Context, k pixel.Kit, s string, slot pixel.Slot, w int) ui.Element {
-	return ui.Box(c).Size(k.D(w), k.D(pixel.LineHeight)).Draw(func(p *ui.Painter, r ui.Rect) {
-		k.Canvas(p, r).Text(0, 0, pixel.Wrap(s, w, 1)[0], slot, 1)
-	})
+// need panics on a missing required value.
+func need(component, label, what string, v any) {
+	switch {
+	case v != nil && !pixel.IsNil(v):
+	case label == "":
+		panic(fmt.Sprintf("project: %s requires non-nil %s", component, what))
+	default:
+		panic(fmt.Sprintf("project: %s %q requires non-nil %s", component, label, what))
+	}
+}
+
+// unique panics on twin keys, naming the component.
+func unique(component, label string, seen map[string]bool, id string) {
+	if seen[id] {
+		panic(fmt.Sprintf("%s duplicate key %v (keys must be unique)", fmt.Sprintf("project: %s %q", component, label), id))
+	}
+	seen[id] = true
+}
+
+// reader reads items, following them in a binding.
+func reader[T any, V ui.ListValue[T]](items V) func() []T {
+	switch x := any(items).(type) {
+	case []T:
+		return func() []T { return x }
+	case func() []T:
+		return x
+	}
+	return any(items).(interface{ Get() []T }).Get
+}
+
+// fixedEmpty tells a plain empty slice; followed lists may empty.
+func fixedEmpty[T any](items any) bool {
+	x, ok := items.([]T)
+	return ok && len(x) == 0
 }

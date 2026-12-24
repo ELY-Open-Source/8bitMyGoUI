@@ -12,52 +12,66 @@ import (
 
 // Save is a slot; an empty Place reads NEW GAME.
 type Save struct {
+	ID       string
 	Place    string
 	Played   time.Duration
 	Portrait *pixel.Sprite
 }
 
-type SaveSlotsOptions struct {
-	Disabled bool
-}
+func saveID(s Save) string { return s.ID }
 
-type SaveSlotsResult struct {
-	Element ui.Element
-	Changed bool
-	// Chosen is the slot opened this frame, or -1.
-	Chosen int
+type SaveSlotsOptions struct {
+	// OnChoose hears Enter or a click on a slot.
+	OnChoose func(id string)
 }
 
 // card is a save slot's size in dots.
 const cardW, cardH = 180, 32
 
 // SaveSlots stacks save cards: portrait, place and play time.
-func SaveSlots(c *ui.Context, text string, saves []Save, selected *int, o SaveSlotsOptions) SaveSlotsResult {
-	k := pixel.K(c)
-	if len(saves) == 0 || *selected < 0 || *selected >= len(saves) {
-		panic(fmt.Sprintf("game: SaveSlots slot %d of %d", *selected, len(saves)))
-	}
-	captions := make([]string, len(saves))
-	for i, s := range saves {
-		if s.Played < 0 || s.Place == "" && (s.Played != 0 || s.Portrait != nil) {
-			panic(fmt.Sprintf("game: save %d is empty but played %v", i, s.Played))
+func SaveSlots[V ui.ListValue[Save]](text string, saves V, selected *ui.Signal[string], o SaveSlotsOptions) ui.Element {
+	k := pixel.K()
+	need("SaveSlots", text, "non-nil selected signal", selected)
+	all := followed(reader[Save]("SaveSlots", text, saves), func(list []Save) {
+		unique("SaveSlots", text, list, saveID)
+		for i, s := range list {
+			if s.Played < 0 || s.Place == "" && (s.Played != 0 || s.Portrait != nil) {
+				panic(fmt.Sprintf("game: save %d is empty but played %v", i, s.Played))
+			}
 		}
-		captions[i] = fmt.Sprintf(k.Msg("file"), i+1) + " " + k.Msg("new_game")
-		if s.Place != "" {
-			captions[i] = fmt.Sprintf(k.Msg("file"), i+1) + " " + s.Place + " " + clockTime(s.Played)
+	})
+	bad := func(at, n int) { panic(fmt.Sprintf("game: SaveSlots slot %d of %d", at, n)) }
+	if x, ok := any(saves).([]Save); ok && len(x) == 0 {
+		bad(-1, 0)
+	}
+	at, cur := cursor(all, saveID, selected, bad)
+	newGame := k.Msg("new_game")
+	el := pixel.Pad(text, func() pixel.Cells { return pixel.Cells{Cols: 1, N: len(all.Get()), W: cardW, H: cardH + 3} }, cur, func(i int) {
+		id := all.Peek()[i].ID
+		slog.Debug("8bit: save slots", "label", text, "slot", i, "chosen", i)
+		if o.OnChoose != nil {
+			o.OnChoose(id)
 		}
-	}
-	old := *selected
-	shell, base, st, chosen := pixel.Pad(c, text, 1, len(saves), cardW, cardH+3, selected, o.Disabled)
-	res := SaveSlotsResult{Element: shell, Changed: *selected != old, Chosen: chosen}
-	base.Description(captions[*selected])
-	if res.Changed || res.Chosen >= 0 {
-		slog.Debug("8bit: save slots", "label", text, "slot", *selected, "chosen", res.Chosen)
-	}
-	sel, shown, newGame := *selected, append([]Save(nil), saves...), k.Msg("new_game")
-	shell.Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		for i, s := range shown {
+	})
+	// Added first, it sets selected before the caller's OnChange.
+	el.OnChange(func() {
+		selected.Set(all.Peek()[cur.Peek()].ID)
+		slog.Debug("8bit: save slots", "label", text, "slot", cur.Peek(), "chosen", -1)
+	})
+	el.Description(func() string {
+		i := at()
+		if i < 0 {
+			return ""
+		}
+		s := all.Get()[i]
+		if s.Place == "" {
+			return fmt.Sprintf(k.Msg("file"), i+1) + " " + newGame
+		}
+		return fmt.Sprintf(k.Msg("file"), i+1) + " " + s.Place + " " + clockTime(s.Played)
+	})
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		sel := cur.Peek()
+		for i, s := range all.Peek() {
 			y, fill := i*(cardH+3), pixel.Face
 			if i == sel {
 				fill = pixel.Lit
@@ -75,12 +89,15 @@ func SaveSlots(c *ui.Context, text string, saves []Save, selected *int, o SaveSl
 			g.Text(44, y+2, pixel.Wrap(s.Place, cardW-48, 1)[0], pixel.Ink, 1)
 			g.Text(44, y+cardH-pixel.LineHeight-1, clockTime(s.Played), pixel.Faint, 1)
 		}
-		if i := sel; i >= 0 {
-			g.Rect(0, i*(cardH+3)+cardH-2, cardW, 2, pixel.Accent)
+		if sel >= 0 {
+			g.Rect(0, sel*(cardH+3)+cardH-2, cardW, 2, pixel.Accent)
 		}
-		g.Finish(st)
+		g.Finish(g.State(el))
+	}, func() {
+		all.Get()
+		cur.Get()
 	})
-	return res
+	return el
 }
 
 // clockTime prints play time as H:MM.

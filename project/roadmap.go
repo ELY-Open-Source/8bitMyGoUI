@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -12,6 +13,7 @@ import (
 
 // Bar is work on a lane from Start to End.
 type Bar struct {
+	ID         string
 	Title      string
 	Start, End time.Time
 	// Slot colors the bar's cap; zero picks one by order.
@@ -20,6 +22,7 @@ type Bar struct {
 
 // Lane is a row of bars: a team or theme.
 type Lane struct {
+	ID   string
 	Name string
 	Bars []Bar
 }
@@ -35,32 +38,48 @@ var capSlots = []pixel.Slot{pixel.Info, pixel.Good, pixel.Warn, pixel.Magic, pix
 
 const laneH = pixel.LineHeight + 8
 
+type plan struct {
+	lanes []Lane
+	nameW int
+	said  string
+}
+
 // Roadmap lays bars on lanes under months, from from's.
-func Roadmap(c *ui.Context, text string, from time.Time, lanes []Lane, o RoadmapOptions) ui.Element {
-	k := pixel.K(c)
+func Roadmap[V ui.ListValue[Lane]](text string, from time.Time, lanes V, o RoadmapOptions) ui.Element {
+	need("Roadmap", text, "lanes", lanes)
+	k, read := pixel.K(), reader[Lane](lanes)
 	months, mw := pixel.Or("Roadmap Months", o.Months, 6), pixel.Or("Roadmap MonthWidth", o.MonthWidth, 44)
-	if len(lanes) == 0 || months > 120 {
-		panic(fmt.Sprintf("project: Roadmap of %d lanes over %d months", len(lanes), months))
+	if fixedEmpty[Lane](lanes) || months > 120 {
+		panic(fmt.Sprintf("project: Roadmap of %d lanes over %d months", len(ui.Untrack(read)), months))
 	}
-	nameW, said := 0, make([]string, len(lanes))
-	for i, l := range lanes {
-		var bs []string
-		for _, b := range l.Bars {
-			if b.Title == "" || !b.Start.Before(b.End) {
-				panic(fmt.Sprintf("project: Roadmap bar %q runs %v to %v", b.Title, b.Start, b.End))
+	view := ui.NewMemoFunc(func() plan {
+		p, seen := plan{lanes: read()}, map[string]bool{}
+		said := make([]string, len(p.lanes))
+		for i, l := range p.lanes {
+			var bs []string
+			bars := map[string]bool{}
+			for _, b := range l.Bars {
+				if b.Title == "" || !b.Start.Before(b.End) {
+					panic(fmt.Sprintf("project: Roadmap bar %q runs %v to %v", b.Title, b.Start, b.End))
+				}
+				unique("Roadmap", text, bars, b.ID)
+				bs = append(bs, b.Title+" "+b.Start.Format("01-02")+"–"+b.End.Format("01-02"))
 			}
-			bs = append(bs, b.Title+" "+b.Start.Format("01-02")+"–"+b.End.Format("01-02"))
+			if l.Name == "" {
+				panic("project: Roadmap has a lane with no name")
+			}
+			unique("Roadmap", text, seen, l.ID)
+			p.nameW, said[i] = max(p.nameW, pixel.Measure(l.Name)), l.Name+": "+strings.Join(bs, ", ")
 		}
-		if l.Name == "" {
-			panic("project: Roadmap has a lane with no name")
-		}
-		nameW, said[i] = max(nameW, pixel.Measure(l.Name)), l.Name+": "+strings.Join(bs, ", ")
-	}
-	nameW += 8
+		p.nameW += 8
+		p.said = strings.Join(said, "; ")
+		return p
+	}, nil)
+	view.Peek()
 	start := time.Date(from.Year(), from.Month(), 1, 0, 0, 0, 0, from.Location())
 	end := start.AddDate(0, months, 0)
 	// x places a time in its month's column, within view.
-	x := func(t time.Time) int {
+	x := func(nameW int, t time.Time) int {
 		if !start.Before(t) {
 			return nameW
 		}
@@ -73,9 +92,14 @@ func Roadmap(c *ui.Context, text string, from time.Time, lanes []Lane, o Roadmap
 		return nameW + m*mw + int(f*float64(mw))
 	}
 	top := pixel.LineHeight + 4
-	w, h, now := nameW+months*mw, top+len(lanes)*laneH, k.Now()
-	return ui.Box(c).Size(k.D(w), k.D(h)).Role(ui.RoleImage).Label(text).Description(strings.Join(said, "; ")).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := ui.Box().Role(ui.RoleImage).Label(text).Description(func() string { return view.Get().said })
+	el.Style(
+		s.Width(func() float32 { return k.D(view.Get().nameW + months*mw) }),
+		s.Height(func() float32 { return k.D(top + len(view.Get().lanes)*laneH) }),
+	)
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		p, now := view.Peek(), g.Now()
+		nameW, h := p.nameW, top+len(p.lanes)*laneH
 		for m := range months {
 			mx := nameW + m*mw
 			g.Text(mx+3, 0, month(k, start.AddDate(0, m, 0).Month()), pixel.Faint, 1)
@@ -84,12 +108,12 @@ func Roadmap(c *ui.Context, text string, from time.Time, lanes []Lane, o Roadmap
 			}
 		}
 		g.HLine(nameW, top-2, months*mw, pixel.Shade)
-		for i, l := range lanes {
+		for i, l := range p.lanes {
 			y := top + i*laneH
 			g.Text(0, y+4, l.Name, pixel.Ink, 1)
 			for j, b := range l.Bars {
 				// Bars outside the months shrink to nothing.
-				x0, x1 := x(b.Start), x(b.End)
+				x0, x1 := x(nameW, b.Start), x(nameW, b.End)
 				if x1-x0 < 4 {
 					continue
 				}
@@ -104,9 +128,10 @@ func Roadmap(c *ui.Context, text string, from time.Time, lanes []Lane, o Roadmap
 		}
 		// Today is a dashed Accent line, while in view.
 		if !now.Before(start) && now.Before(end) {
-			for tx, y := x(now), top-2; y < h; y += 3 {
+			for tx, y := x(nameW, now), top-2; y < h; y += 3 {
 				g.Rect(tx, y, 1, 2, pixel.Accent)
 			}
 		}
-	})
+	}, func() { view.Get() })
+	return el
 }

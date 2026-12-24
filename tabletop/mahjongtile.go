@@ -3,6 +3,7 @@ package tabletop
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -32,7 +33,7 @@ type Tile struct {
 
 type MahjongTileOptions struct {
 	// Back shows the tile face down.
-	Back bool
+	Back func() bool
 }
 
 // spots are where 1–9 dots or sticks stand, on 3×3.
@@ -51,34 +52,37 @@ var (
 const tileW, tileH = 26, 34
 
 // MahjongTile is a suit or honor tile, or its back.
-func MahjongTile(c *ui.Context, t Tile, o MahjongTileOptions) ui.Element {
-	k := pixel.K(c)
+func MahjongTile(t Tile, o MahjongTileOptions) ui.Element {
+	k := pixel.K()
 	if t.Family < Dots || t.Family > Dragons || t.Rank < 1 || t.Rank > families[t.Family].ranks {
 		panic(fmt.Sprintf("tabletop: MahjongTile %+v", t))
 	}
-	name := k.Msg("tile_back")
-	switch {
-	case o.Back:
-	case t.Family == Winds:
-		name = k.Msg(winds[t.Rank-1])
-	case t.Family == Dragons:
-		name = k.Msg(dragons[t.Rank-1])
-	default:
-		name = fmt.Sprintf(k.Msg("tile_name"), t.Rank, k.Msg(families[t.Family].msg))
+	back := pixel.Flag(o.Back)
+	name := func() string {
+		switch {
+		case back.Get():
+			return k.Msg("tile_back")
+		case t.Family == Winds:
+			return k.Msg(winds[t.Rank-1])
+		case t.Family == Dragons:
+			return k.Msg(dragons[t.Rank-1])
+		}
+		return fmt.Sprintf(k.Msg("tile_name"), t.Rank, k.Msg(families[t.Family].msg))
 	}
-	return ui.Box(c).Size(k.D(tileW), k.D(tileH)).Role(ui.RoleImage).Label(name).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := ui.Box().Style(s.Width(k.D(tileW)), s.Height(k.D(tileH))).Role(ui.RoleImage).Label(name)
+	pixel.Paint(k, el, func(g pixel.Canvas) {
 		// The green back shows as a rim below, right.
 		g.Frame(2, 2, tileW-2, tileH-2, pixel.Flat, pixel.Good)
 		face := pixel.Lit
-		if o.Back {
+		if back.Peek() {
 			face = pixel.Good
 		}
 		g.Frame(0, 0, tileW-2, tileH-2, pixel.Flat, face)
-		if !o.Back {
+		if !back.Peek() {
 			tileFace(g, t)
 		}
-	})
+	}, func() { back.Get() })
+	return el
 }
 
 // tileFace paints a tile's face in its 24×32 front.

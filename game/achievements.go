@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -11,6 +12,7 @@ import (
 
 // Award is an achievement; locked ones show as silhouettes.
 type Award struct {
+	ID     string
 	Sprite *pixel.Sprite
 	Name   string
 	// How tells how it is earned.
@@ -18,52 +20,67 @@ type Award struct {
 	Unlocked bool
 }
 
+func awardID(a Award) string { return a.ID }
+
 type AchievementsOptions struct {
 	// Columns is the grid's width; zero means 6.
-	Columns  int
-	Disabled bool
-}
-
-type AchievementsResult struct {
-	Element ui.Element
-	Changed bool
+	Columns int
 }
 
 // tile is an award's cell, in dots.
 const tile = 24
 
 // Achievements grids awards; arrows read each one's name and how.
-func Achievements(c *ui.Context, text string, awards []Award, selected *int, o AchievementsOptions) AchievementsResult {
-	k := pixel.K(c)
+func Achievements[V ui.ListValue[Award]](text string, awards V, selected *ui.Signal[string], o AchievementsOptions) ui.Element {
+	k := pixel.K()
+	need("Achievements", text, "non-nil selected signal", selected)
 	cols := pixel.Or("Achievements Columns", o.Columns, 6)
-	if len(awards) == 0 || *selected < 0 || *selected >= len(awards) {
-		panic(fmt.Sprintf("game: Achievements award %d of %d", *selected, len(awards)))
+	all := followed(reader[Award]("Achievements", text, awards), func(list []Award) {
+		unique("Achievements", text, list, awardID)
+		for _, a := range list {
+			if a.Sprite == nil {
+				panic(fmt.Sprintf("game: award %q has no sprite", a.Name))
+			}
+		}
+	})
+	bad := func(at, n int) { panic(fmt.Sprintf("game: Achievements award %d of %d", at, n)) }
+	if x, ok := any(awards).([]Award); ok && len(x) == 0 {
+		bad(-1, 0)
 	}
-	got := 0
-	for _, a := range awards {
-		if a.Sprite == nil {
-			panic(fmt.Sprintf("game: award %q has no sprite", a.Name))
+	at, cur := cursor(all, awardID, selected, bad)
+	chosen := func() Award {
+		if i := at(); i >= 0 {
+			return all.Get()[i]
 		}
-		if a.Unlocked {
-			got++
-		}
+		return Award{}
 	}
-	old := *selected
-	col := ui.Column(c).Gap(k.D(4))
-	res := AchievementsResult{Element: col}
-	col.Children(func() {
-		pixel.Text(c, fmt.Sprintf(k.Msg("unlocked"), got, len(awards)), pixel.TextOptions{Slot: pixel.Accent})
-		shell, base, st, _ := pixel.Pad(c, text, cols, len(awards), tile, tile, selected, o.Disabled)
-		a := awards[*selected]
-		name := a.Name
-		if !a.Unlocked {
-			name = k.Msg("unknown")
+	name := func() string {
+		if a := chosen(); a.Unlocked {
+			return a.Name
 		}
-		base.Description(name + ": " + a.How)
-		sel, shown := *selected, append([]Award(nil), awards...)
-		shell.Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
-			for i, a := range shown {
+		return k.Msg("unknown")
+	}
+	col := ui.Column().Style(style.Gap(k.D(4)))
+	return col.Children(func() {
+		pixel.Text(func() string {
+			got := 0
+			for _, a := range all.Get() {
+				if a.Unlocked {
+					got++
+				}
+			}
+			return fmt.Sprintf(k.Msg("unlocked"), got, len(all.Get()))
+		}, pixel.TextOptions{Slot: pixel.Accent})
+		el := pixel.Pad(text, func() pixel.Cells { return pixel.Cells{Cols: cols, N: len(all.Get()), W: tile, H: tile} }, cur, nil)
+		// Added first, it sets selected before the caller's OnChange.
+		el.OnChange(func() {
+			selected.Set(all.Peek()[cur.Peek()].ID)
+			slog.Debug("8bit: achievement", "label", text, "award", cur.Peek())
+			col.SetChanged()
+		})
+		el.Description(func() string { return name() + ": " + chosen().How })
+		pixel.Paint(k, el, func(g pixel.Canvas) {
+			for i, a := range all.Peek() {
 				x, y := i%cols*tile, i/cols*tile
 				sx, sy := x+(tile-a.Sprite.W)/2, y+(tile-a.Sprite.H)/2
 				if a.Unlocked {
@@ -73,21 +90,19 @@ func Achievements(c *ui.Context, text string, awards []Award, selected *int, o A
 					g.Frame(x+1, y+1, tile-2, tile-2, pixel.Sunken, pixel.Well)
 					g.Silhouette(sx, sy, a.Sprite, 0, pixel.Shade, 1)
 				}
-				if i == sel {
+				if i == cur.Peek() {
 					g.Rect(x, y, tile, 1, pixel.Accent)
 					g.Rect(x, y+tile-1, tile, 1, pixel.Accent)
 					g.Rect(x, y, 1, tile, pixel.Accent)
 					g.Rect(x+tile-1, y, 1, tile, pixel.Accent)
 				}
 			}
-			g.Finish(st)
+			g.Finish(g.State(el))
+		}, func() {
+			all.Get()
+			cur.Get()
 		})
-		pixel.Text(c, name, pixel.TextOptions{})
-		pixel.Text(c, a.How, pixel.TextOptions{Slot: pixel.Faint, Wrap: true})
+		pixel.Text(name, pixel.TextOptions{})
+		pixel.Text(func() string { return chosen().How }, pixel.TextOptions{Slot: pixel.Faint, Wrap: true})
 	})
-	res.Changed = *selected != old
-	if res.Changed {
-		slog.Debug("8bit: achievement", "label", text, "award", *selected)
-	}
-	return res
 }

@@ -3,6 +3,7 @@ package project
 import (
 	"log/slog"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/display"
@@ -12,6 +13,7 @@ import (
 
 // Task is a thing to do.
 type Task struct {
+	ID       string
 	Title    string
 	Done     bool
 	Priority Level
@@ -19,37 +21,41 @@ type Task struct {
 	Assignee string
 }
 
-type TaskItemOptions struct {
-	Disabled bool
-}
-
-type TaskItemResult struct {
-	Element ui.Element
-	Changed bool
-}
-
 // TaskItem is a checkbox, title, priority and assignee.
-func TaskItem(c *ui.Context, t *Task, o TaskItemOptions) TaskItemResult {
-	k := pixel.K(c)
-	if t.Title == "" {
-		panic("project: TaskItem has no title")
-	}
-	var res TaskItemResult
-	res.Element = ui.Row(c).FillWidth().Gap(k.D(6)).AlignItems(ui.Center).Children(func() {
-		res.Changed = input.Checkbox(c, t.Title, &t.Done, input.CheckboxOptions{Disabled: o.Disabled}).Changed
-		ui.Box(c).Grow(1)
-		Priority(c, t.Priority, PriorityOptions{})
-		// Nobody shows as an empty dotted seat.
-		if t.Assignee == "" {
-			ui.Box(c).Size(k.D(16), k.D(16)).Role(ui.RoleImage).Label(k.Msg("nobody")).Draw(func(p *ui.Painter, r ui.Rect) {
-				k.Canvas(p, r).Veil(0, 0, 16, 16, pixel.Shade, 8)
-			})
-			return
+func TaskItem(task *ui.Signal[Task]) ui.Element {
+	need("TaskItem", "", "task signal", task)
+	k := pixel.K()
+	title := ui.NewMemo(func() string {
+		t := task.Get().Title
+		if t == "" {
+			panic("project: TaskItem has no title")
 		}
-		display.Avatar(c, t.Assignee, display.AvatarOptions{})
+		return t
 	})
-	if res.Changed {
-		slog.Debug("8bit: task", "done", t.Done)
-	}
-	return res
+	title.Peek()
+	row := ui.Row().Style(s.Width(s.Fill), s.Gap(k.D(6)), s.Align(s.Center))
+	return row.Children(func() {
+		done := func() bool { return task.Get().Done }
+		tick := ui.NewSignal(ui.Untrack(done))
+		ui.Watch(done, func(now, _ bool) { tick.Set(now) })
+		box := input.Checkbox(title.Get, tick)
+		box.OnChange(func() {
+			t := task.Peek()
+			t.Done = tick.Peek()
+			task.Set(t)
+			slog.Debug("8bit: task", "done", t.Done)
+			row.SetChanged()
+		})
+		ui.Box().Style(s.Grow(1))
+		Priority(func() Level { return task.Get().Priority }, PriorityOptions{})
+		// Nobody shows as an empty dotted seat.
+		pixel.DynamicOn(func() string { return task.Get().Assignee }, func(who string) {
+			if who != "" {
+				display.Avatar(who, display.AvatarOptions{})
+				return
+			}
+			seat := ui.Box().Style(s.Width(k.D(16)), s.Height(k.D(16))).Role(ui.RoleImage).Label(k.Msg("nobody"))
+			pixel.Paint(k, seat, func(g pixel.Canvas) { g.Veil(0, 0, 16, 16, pixel.Shade, 8) }, nil)
+		})
+	})
 }

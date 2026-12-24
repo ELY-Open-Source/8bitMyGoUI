@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/overlay"
@@ -12,58 +13,46 @@ import (
 
 // TrayIcon is a small icon by the clock, tipped.
 type TrayIcon struct {
+	ID   string
 	Icon *pixel.Sprite
 	Tip  string
 }
 
-type TrayIconsOptions struct {
-	Disabled bool
-}
-
-type TrayIconsResult struct {
-	Element ui.Element
-	// Clicked is the icon pressed this frame, else -1.
-	Clicked int
-}
-
 // TrayIcons are small icons; hover or focus shows tips.
-func TrayIcons(c *ui.Context, text string, icons []TrayIcon, o TrayIconsOptions) TrayIconsResult {
-	k := pixel.K(c)
-	seen := map[string]bool{}
-	for i, t := range icons {
-		sprite("TrayIcons", t.Icon)
-		if t.Tip == "" || seen[t.Tip] {
-			panic(fmt.Sprintf("desk: TrayIcons icon %d tip %q is blank or twice", i, t.Tip))
-		}
-		seen[t.Tip] = true
-	}
-	res := TrayIconsResult{Clicked: -1}
-	res.Element = ui.Row(c).Gap(k.D(1)).FocusGroup(ui.Horizontal).Role(ui.RoleToolbar).Label(text).Children(func() {
-		for i, t := range icons {
-			// Keyed by tip: icons come and go.
-			ui.Box(c).Key(t.Tip).Children(func() {
-				overlay.Tooltip(c, t.Tip, overlay.TooltipOptions{}, func() {
-					shell, base, st := pixel.Shell(c, func() ui.Element {
-						return ui.Box(c).Focusable().Role(ui.RoleButton).Label(t.Tip).Disabled(o.Disabled)
-					})
-					if !base.IsDisabled() && base.Clicked() {
-						res.Clicked = i
-					}
-					shell.Size(k.D(14), k.D(14)).Draw(func(p *ui.Painter, r ui.Rect) {
-						g := k.Canvas(p, r)
-						dy := 0
-						if st.Press {
-							dy = 1
-						}
-						g.Sprite(1, 1+dy, t.Icon, 0, pixel.Ink, 1)
-						g.Finish(st)
-					})
-				})
-			})
+func TrayIcons[V ui.ListValue[TrayIcon]](text string, icons V, onClick func(id string)) ui.Element {
+	k := pixel.K()
+	need(onClick != nil, "TrayIcons", text, "non-nil onClick")
+	id := func(t TrayIcon) string { return t.ID }
+	all := listed("TrayIcons", text, icons, id, func(list []TrayIcon) {
+		seen := map[string]bool{}
+		for i, t := range list {
+			sprite("TrayIcons", t.Icon)
+			if t.Tip == "" || seen[t.Tip] {
+				panic(fmt.Sprintf("desk: TrayIcons icon %d tip %q is blank or twice", i, t.Tip))
+			}
+			seen[t.Tip] = true
 		}
 	})
-	if res.Clicked >= 0 {
-		slog.Debug("8bit: tray icon clicked", "label", text, "tip", icons[res.Clicked].Tip)
-	}
-	return res
+	return ui.Row().Style(style.Gap(k.D(1))).FocusGroup(ui.Horizontal).Role(ui.RoleToolbar).Label(text).Children(func() {
+		// Keyed by ID: icons come and go.
+		pixel.For(all, id, func(t TrayIcon) {
+			overlay.Tooltip(t.Tip, overlay.TooltipOptions{}, func() {
+				el := pixel.Shell(ui.Box().Focusable().Role(ui.RoleButton).Label(t.Tip))
+				el.OnClick(func() {
+					slog.Debug("8bit: tray icon clicked", "label", text, "tip", t.Tip)
+					onClick(t.ID)
+				})
+				el.Style(style.Width(k.D(14)), style.Height(k.D(14)))
+				pixel.Paint(k, el, func(g pixel.Canvas) {
+					st := g.State(el)
+					dy := 0
+					if st.Press {
+						dy = 1
+					}
+					g.Sprite(1, 1+dy, t.Icon, 0, pixel.Ink, 1)
+					g.Finish(st)
+				}, nil)
+			})
+		})
+	})
 }

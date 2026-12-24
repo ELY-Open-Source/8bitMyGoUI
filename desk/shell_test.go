@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/desk"
@@ -13,10 +14,10 @@ import (
 )
 
 func TestDesktopFillsColumnsFirst(t *testing.T) {
-	tt := view(700, 400, newWorld(), func(c *ui.Context) {
-		desk.Desktop(c, "Desk", desk.DesktopOptions{Height: 140}, func() {
+	tt := view(t, 700, 400, newWorld(), func() {
+		desk.Desktop("Desk", desk.DesktopOptions{Height: 140}, func() {
 			for _, name := range []string{"A", "B", "C"} {
-				desk.DesktopIcon(c, name, icon.File, desk.DesktopIconOptions{})
+				desk.DesktopIcon(name, icon.File, desk.DesktopIconOptions{})
 			}
 		})
 	})
@@ -28,16 +29,10 @@ func TestDesktopFillsColumnsFirst(t *testing.T) {
 }
 
 func TestDesktopIconChoosesOpensAndInverts(t *testing.T) {
-	chosen, clicks, opens, off := false, 0, 0, false
-	tt := view(300, 200, newWorld(), func(c *ui.Context) {
-		r := desk.DesktopIcon(c, "NOTES", icon.FileText, desk.DesktopIconOptions{Chosen: chosen, Disabled: off})
-		if r.Clicked {
-			clicks++
-			chosen = true
-		}
-		if r.Opened {
-			opens++
-		}
+	chosen, clicks, opens, off := ui.NewSignal(false), 0, 0, ui.NewSignal(false)
+	tt := view(t, 300, 200, newWorld(), func() {
+		desk.DesktopIcon("NOTES", icon.FileText, desk.DesktopIconOptions{Chosen: chosen.Get,
+			OnClick: func() { clicks++; chosen.Set(true) }, OnOpen: func() { opens++ }}).Disabled(off)
 	})
 	x, y, w, h := dots(find(t, tt, "NOTES"))
 	if count(tt.Image(), x, y, w, h, pixel.Accent) > 0 {
@@ -48,13 +43,15 @@ func TestDesktopIconChoosesOpensAndInverts(t *testing.T) {
 		t.Fatalf("one click: %d clicks, %d opens, or it did not invert", clicks, opens)
 	}
 	// The second quick click is a double click: it opens.
-	click(t, tt, "NOTES")
+	mid := find(t, tt, "NOTES").Center()
+	tt.PressButton(mid, 0, 2)
+	tt.ReleaseButton(mid, 0)
 	tt.Key(0, ui.KeyEnter)
 	if opens != 2 {
 		t.Fatalf("double click and Enter opened %d times", opens)
 	}
 	// A key sent as it turns off still does nothing.
-	off = true
+	set(tt, off, true)
 	tt.Key(0, ui.KeyEnter)
 	if opens != 2 {
 		t.Fatal("a disabled icon opened")
@@ -62,33 +59,36 @@ func TestDesktopIconChoosesOpensAndInverts(t *testing.T) {
 }
 
 func TestTaskbarSwitchesMinimizesAndTellsTheTime(t *testing.T) {
-	active, launched, trayed := 0, "", -1
-	wd := newWorld()
-	progs := []desk.Program{{Name: "GAMES", Icon: icon.Folder, Programs: []desk.Program{{Name: "SNAKE", Icon: icon.Bolt}}}, {Name: "RUN", Icon: icon.Terminal}}
-	tt := view(700, 300, wd, func(c *ui.Context) {
-		r := desk.Taskbar(c, "Bar", []string{"ONE", "TWO"}, &active, desk.TaskbarOptions{Programs: progs, Tray: []desk.TrayIcon{{Icon: icon.Wifi, Tip: "ONLINE"}}})
-		if r.Launched != "" {
-			launched = r.Launched
-		}
-		if r.Tray >= 0 {
-			trayed = r.Tray
-		}
+	active, launched, trayed, changed := ui.NewSignal("one"), "", "", 0
+	progs := []desk.Program{{ID: "g", Name: "GAMES", Icon: icon.Folder, Programs: []desk.Program{{ID: "s", Name: "SNAKE", Icon: icon.Bolt}}}, {ID: "r", Name: "RUN", Icon: icon.Terminal}}
+	tt := view(t, 700, 300, newWorld(), func() {
+		desk.Taskbar("Bar", []desk.TaskWindow{{ID: "one", Title: "ONE"}, {ID: "two", Title: "TWO"}}, active, desk.TaskbarOptions{
+			Programs: func() []desk.Program { return progs },
+			Tray:     func() []desk.TrayIcon { return []desk.TrayIcon{{ID: "w", Icon: icon.Wifi, Tip: "ONLINE"}} },
+			OnLaunch: func(path string) { launched = path },
+			OnTray:   func(id string) { trayed = id },
+		}).OnChange(func() { changed++ })
 	})
 	tt.Frame()
 	find(t, tt, "10:30")
 	x, y, w, h := dots(find(t, tt, "OPEN WINDOWS"))
 	// The second button chooses TWO; pressing it again minimizes.
-	tt.ClickAt(float32(2*(x+w*3/4)), float32(2*(y+h/2)))
-	if active != 1 {
-		t.Fatalf("active %d after pressing TWO", active)
+	tt.ClickAt(ui.Point{X: float32(2 * (x + w*3/4)), Y: float32(2 * (y + h/2))})
+	if active.Peek() != "two" || changed != 1 {
+		t.Fatalf("active %q after pressing TWO, %d changes", active.Peek(), changed)
 	}
 	tt.Key(0, ui.KeyEnter)
-	if active != -1 {
-		t.Fatalf("pressing the active window left %d", active)
+	if active.Peek() != "" || changed != 2 {
+		t.Fatalf("pressing the active window left %q", active.Peek())
+	}
+	shot := append([]byte(nil), tt.Image().Pix...)
+	set(tt, active, "one")
+	if string(shot) == string(tt.Image().Pix) || changed != 2 {
+		t.Fatalf("set from outside: %d changes, or no new look", changed)
 	}
 	click(t, tt, "ONLINE")
-	if trayed != 0 {
-		t.Fatalf("tray click gave %d", trayed)
+	if trayed != "w" {
+		t.Fatalf("tray click gave %q", trayed)
 	}
 	click(t, tt, "START")
 	tt.Key(0, ui.KeyEnter)
@@ -99,18 +99,16 @@ func TestTaskbarSwitchesMinimizesAndTellsTheTime(t *testing.T) {
 }
 
 func TestStartMenuCascades(t *testing.T) {
-	launched, off := "", false
+	launched, off := "", ui.NewSignal(false)
 	progs := []desk.Program{
-		{Name: "PROGRAMS", Icon: icon.Folder, Programs: []desk.Program{
-			{Name: "GAMES", Icon: icon.Folder, Programs: []desk.Program{{Name: "SNAKE", Icon: icon.Bolt}, {Name: "MINES", Icon: icon.Flag}}},
-			{Name: "NOTEPAD", Icon: icon.FileText},
+		{ID: "PROGRAMS", Name: "PROGRAMS", Icon: icon.Folder, Programs: []desk.Program{
+			{ID: "GAMES", Name: "GAMES", Icon: icon.Folder, Programs: []desk.Program{{ID: "SNAKE", Name: "SNAKE", Icon: icon.Bolt}, {ID: "MINES", Name: "MINES", Icon: icon.Flag}}},
+			{ID: "NOTEPAD", Name: "NOTEPAD", Icon: icon.FileText},
 		}},
-		{Name: "HELP", Icon: icon.Question},
+		{ID: "HELP", Name: "HELP", Icon: icon.Question},
 	}
-	tt := view(700, 500, newWorld(), func(c *ui.Context) {
-		if r := desk.StartMenu(c, "Start", progs, desk.StartMenuOptions{Disabled: off}); r.Launched != "" {
-			launched = r.Launched
-		}
+	tt := view(t, 700, 500, newWorld(), func() {
+		desk.StartMenu("Start", progs, func(path string) { launched = path }).Disabled(off)
 	})
 	click(t, tt, "Start")
 	if _, ok := tt.Find("PROGRAMS"); !ok {
@@ -141,7 +139,7 @@ func TestStartMenuCascades(t *testing.T) {
 	}
 	// Turned off while open, it closes.
 	click(t, tt, "Start")
-	off = true
+	set(tt, off, true)
 	tt.Frame()
 	if _, ok := tt.Find("PROGRAMS"); ok {
 		t.Fatal("a START turned off stayed open")
@@ -153,12 +151,12 @@ func TestStartMenuCascades(t *testing.T) {
 }
 
 func TestStartMenuOpensSubmenusUnderThePointer(t *testing.T) {
-	progs := []desk.Program{{Name: "TOOLS", Icon: icon.Folder, Programs: []desk.Program{{Name: "HAMMER", Icon: icon.Sword}}}, {Name: "QUIT", Icon: icon.Power}}
-	tt := view(700, 500, newWorld(), func(c *ui.Context) { desk.StartMenu(c, "Start", progs, desk.StartMenuOptions{}) })
+	progs := []desk.Program{{ID: "TOOLS", Name: "TOOLS", Icon: icon.Folder, Programs: []desk.Program{{ID: "HAMMER", Name: "HAMMER", Icon: icon.Sword}}}, {ID: "QUIT", Name: "QUIT", Icon: icon.Power}}
+	tt := view(t, 700, 500, newWorld(), func() { desk.StartMenu("Start", progs, func(string) {}) })
 	click(t, tt, "Start")
 	tt.Key(0, ui.KeyDown)
 	r := find(t, tt, "TOOLS")
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if _, ok := tt.Find("HAMMER"); !ok {
 		t.Fatalf("pointing at TOOLS did not open it: %q", tt.Texts())
@@ -166,17 +164,15 @@ func TestStartMenuOpensSubmenusUnderThePointer(t *testing.T) {
 }
 
 func TestTrayIconsAreOneTabStop(t *testing.T) {
-	clicked := -1
-	tt := view(400, 200, newWorld(), func(c *ui.Context) {
-		if i := desk.TrayIcons(c, "Tray", []desk.TrayIcon{{Icon: icon.Wifi, Tip: "ONLINE"}, {Icon: icon.Volume, Tip: "LOUD"}}, desk.TrayIconsOptions{}).Clicked; i >= 0 {
-			clicked = i
-		}
+	clicked := ""
+	tt := view(t, 400, 200, newWorld(), func() {
+		desk.TrayIcons("Tray", []desk.TrayIcon{{ID: "w", Icon: icon.Wifi, Tip: "ONLINE"}, {ID: "v", Icon: icon.Volume, Tip: "LOUD"}}, func(id string) { clicked = id })
 	})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyEnter)
-	if clicked != 1 || !tt.Focused("LOUD") {
-		t.Fatalf("Tab, Right, Enter clicked %d", clicked)
+	if clicked != "v" || !tt.Focused("LOUD") {
+		t.Fatalf("Tab, Right, Enter clicked %q", clicked)
 	}
 	// Focused, the tip shows in a bubble too.
 	if n := strings.Count(strings.Join(tt.Texts(), "|"), "LOUD"); n < 2 {
@@ -188,11 +184,9 @@ func TestDockRaisesAndLaunches(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
 		wd := newWorld()
 		wd.reduce = reduce
-		launched := -1
-		tt := view(400, 200, wd, func(c *ui.Context) {
-			if i := desk.Dock(c, "Dock", []desk.DockApp{{Name: "MAIL", Icon: icon.Mail}, {Name: "MUSIC", Icon: icon.Music}}, desk.DockOptions{}).Launched; i >= 0 {
-				launched = i
-			}
+		launched := ""
+		tt := view(t, 400, 200, wd, func() {
+			desk.Dock("Dock", []desk.DockApp{{ID: "m", Name: "MAIL", Icon: icon.Mail}, {ID: "u", Name: "MUSIC", Icon: icon.Music}}, func(id string) { launched = id })
 		})
 		x, y, _, _ := dots(find(t, tt, "MAIL"))
 		top := func() int {
@@ -206,69 +200,68 @@ func TestDockRaisesAndLaunches(t *testing.T) {
 		rest := top()
 		tt.Key(0, ui.KeyTab)
 		first := top()
-		later(tt, wd, time.Second)
+		later(tt, time.Second)
 		up := top()
 		// Focused, it rises eight dots: stepping, or at once reduced.
 		if up != rest-8 || reduce != (first == up) {
 			t.Errorf("reduce %v: rest %d, first %d, risen %d", reduce, rest, first, up)
 		}
 		tt.Key(0, ui.KeyEnter)
-		if launched != 0 {
-			t.Errorf("Enter launched %d", launched)
+		if launched != "m" {
+			t.Errorf("Enter launched %q", launched)
 		}
 	}
 }
 
 func TestControlPanelOpensByKeysAndClicks(t *testing.T) {
-	opened := -1
-	applets := []desk.Applet{{Name: "SOUND", Icon: icon.Volume}, {Name: "CLOCK", Icon: icon.Clock}, {Name: "POWER", Icon: icon.Power}}
-	tt := view(500, 200, newWorld(), func(c *ui.Context) {
-		if i := desk.ControlPanel(c, "Panel", applets, desk.ControlPanelOptions{}).Opened; i >= 0 {
-			opened = i
-		}
+	opened := ""
+	applets := []desk.Applet{{ID: "s", Name: "SOUND", Icon: icon.Volume}, {ID: "c", Name: "CLOCK", Icon: icon.Clock}, {ID: "p", Name: "POWER", Icon: icon.Power}}
+	tt := view(t, 500, 200, newWorld(), func() {
+		desk.ControlPanel("Panel", applets, func(id string) { opened = id })
 	})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnd)
 	tt.Key(0, ui.KeyEnter)
-	if opened != 2 {
-		t.Fatalf("End, Enter opened %d", opened)
+	if opened != "p" {
+		t.Fatalf("End, Enter opened %q", opened)
 	}
 	r := find(t, tt, "Panel")
-	tt.ClickAt(r.X+2*33, r.Y+2*20)
-	if opened != 0 {
-		t.Fatalf("a click on SOUND opened %d", opened)
+	tt.ClickAt(ui.Point{X: r.X + 2*33, Y: r.Y + 2*20})
+	if opened != "s" {
+		t.Fatalf("a click on SOUND opened %q", opened)
 	}
 }
 
 func TestWallpaperPickerChooses(t *testing.T) {
-	paper, changed := desk.Checks, 0
-	tt := view(500, 300, newWorld(), func(c *ui.Context) {
-		if desk.WallpaperPicker(c, "Paper", &paper, desk.WallpaperPickerOptions{}).Changed {
-			changed++
-		}
+	paper, changed := ui.NewSignal(desk.Checks), 0
+	tt := view(t, 500, 300, newWorld(), func() {
+		desk.WallpaperPicker("Paper", paper).OnChange(func() { changed++ })
 	})
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	if paper != desk.Dots || changed != 1 {
-		t.Fatalf("Down, Enter chose %d, %d changes", paper, changed)
+	if paper.Peek() != desk.Dots || changed != 1 {
+		t.Fatalf("Down, Enter chose %d, %d changes", paper.Peek(), changed)
 	}
 	find(t, tt, "DOTS")
+	shot := append([]byte(nil), tt.Image().Pix...)
+	set(tt, paper, desk.Waves)
+	if string(shot) == string(tt.Image().Pix) || changed != 1 {
+		t.Fatalf("set from outside: %d changes, or no new look", changed)
+	}
 }
 
 func TestStartMenuHoldsStillAsSubmenusOpen(t *testing.T) {
 	progs := []desk.Program{
-		{Name: "TOOLS", Icon: icon.Folder, Programs: []desk.Program{{Name: "SAW", Icon: icon.Sword}, {Name: "AXE", Icon: icon.Sword}, {Name: "HOE", Icon: icon.Leaf}}},
-		{Name: "QUIT", Icon: icon.Power},
+		{ID: "TOOLS", Name: "TOOLS", Icon: icon.Folder, Programs: []desk.Program{{ID: "SAW", Name: "SAW", Icon: icon.Sword}, {ID: "AXE", Name: "AXE", Icon: icon.Sword}, {ID: "HOE", Name: "HOE", Icon: icon.Leaf}}},
+		{ID: "QUIT", Name: "QUIT", Icon: icon.Power},
 	}
 	for _, low := range []bool{false, true} {
 		launched := ""
-		tt := view(700, 500, newWorld(), func(c *ui.Context) {
+		tt := view(t, 700, 500, newWorld(), func() {
 			// Low on the window, the menu opens upward.
-			ui.Box(c).Height(map[bool]float32{false: 0, true: 420}[low])
-			if r := desk.StartMenu(c, "Start", progs, desk.StartMenuOptions{}); r.Launched != "" {
-				launched = r.Launched
-			}
+			ui.Box().Style(style.Height(map[bool]float32{false: 0, true: 420}[low]))
+			desk.StartMenu("Start", progs, func(path string) { launched = path })
 		})
 		click(t, tt, "Start")
 		before := find(t, tt, "TOOLS")

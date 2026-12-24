@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -11,86 +12,83 @@ import (
 
 // DockApp is an app on the dock.
 type DockApp struct {
-	Name string
-	Icon *pixel.Sprite
+	ID, Name string
+	Icon     *pixel.Sprite
 }
-
-type DockOptions struct {
-	Disabled bool
-}
-
-type DockResult struct {
-	Element ui.Element
-	// Launched is the app pressed this frame, else -1.
-	Launched int
-}
-
-type dockKey struct{}
 
 const dockCell = 30
 
 // Dock: a shelf of apps; the pointed or focused rises.
-func Dock(c *ui.Context, text string, apps []DockApp, o DockOptions) DockResult {
-	k := pixel.K(c)
-	if len(apps) == 0 {
-		panic("desk: Dock has no apps")
-	}
-	seen := map[string]bool{}
-	for i, a := range apps {
-		sprite("Dock", a.Icon)
-		if a.Name == "" || seen[a.Name] {
-			panic(fmt.Sprintf("desk: Dock app %d %q is nameless or twice", i, a.Name))
+func Dock[V ui.ListValue[DockApp]](text string, apps V, onLaunch func(id string)) ui.Element {
+	k := pixel.K()
+	need(onLaunch != nil, "Dock", text, "non-nil onLaunch")
+	id := func(a DockApp) string { return a.ID }
+	all := listed("Dock", text, apps, id, func(list []DockApp) {
+		if len(list) == 0 {
+			panic("desk: Dock has no apps")
 		}
-		seen[a.Name] = true
-	}
-	w := len(apps) * dockCell
-	col := ui.Column(c).Width(k.D(w + 8)).AlignItems(ui.Center)
-	// lit is the risen app, read when the names paint.
-	lit := ui.Local(col, dockKey{}, func() int { return -1 })
-	*lit = -1
-	res := DockResult{Launched: -1}
-	res.Element = col.Children(func() {
-		ui.Box(c).Size(k.D(w+8), k.D(pixel.LineHeight)).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
-			if *lit < 0 {
-				return
+		seen := map[string]bool{}
+		for i, a := range list {
+			sprite("Dock", a.Icon)
+			if a.Name == "" || seen[a.Name] {
+				panic(fmt.Sprintf("desk: Dock app %d %q is nameless or twice", i, a.Name))
 			}
-			g := k.Canvas(p, r)
-			name := pixel.Wrap(apps[*lit].Name, w+8, 1)[0]
-			x := max(0, min(g.W-pixel.Measure(name), 4+*lit*dockCell+dockCell/2-pixel.Measure(name)/2))
-			g.Text(x, 0, name, pixel.Ink, 1)
+			seen[a.Name] = true
+		}
+	})
+	// lit is the risen app's ID, for the names.
+	lit := ui.NewSignal("")
+	col := ui.Column().Style(style.Width(func() float32 { return k.D(len(all.Get())*dockCell + 8) }), style.Align(style.Center))
+	return col.Children(func() {
+		names := ui.Box().Role(ui.RoleNone).Style(style.Width(func() float32 { return k.D(len(all.Get())*dockCell + 8) }), style.Height(k.D(pixel.LineHeight)))
+		pixel.Paint(k, names, func(g pixel.Canvas) {
+			for i, a := range all.Peek() {
+				if a.ID != lit.Peek() {
+					continue
+				}
+				name := pixel.Wrap(a.Name, len(all.Peek())*dockCell+8, 1)[0]
+				x := max(0, min(g.W-pixel.Measure(name), 4+i*dockCell+dockCell/2-pixel.Measure(name)/2))
+				g.Text(x, 0, name, pixel.Ink, 1)
+			}
+		}, func() {
+			lit.Get()
+			all.Get()
 		})
-		ui.Row(c).Padding(0, k.D(4)).FocusGroup(ui.Horizontal).Role(ui.RoleToolbar).Label(text).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+		row := ui.Row().Style(style.Padding(0, k.D(4))).FocusGroup(ui.Horizontal).Role(ui.RoleToolbar).Label(text)
+		pixel.Paint(k, row, func(g pixel.Canvas) {
 			g.Rect(0, g.H-6, g.W, 6, pixel.Face)
 			g.HLine(0, g.H-6, g.W, pixel.Lit)
 			g.HLine(0, g.H-1, g.W, pixel.Edge)
-		}).Children(func() {
-			for i, a := range apps {
-				// Keyed by name: apps come and go.
-				ui.Box(c).Key(a.Name).Children(func() {
-					shell, base, st := pixel.Shell(c, func() ui.Element {
-						return ui.Box(c).Focusable().Role(ui.RoleButton).Label(a.Name).Disabled(o.Disabled)
-					})
-					up := st.Hover || st.Focus
-					if up {
-						*lit = i
+		}, nil)
+		row.Children(func() {
+			// Keyed by ID: apps come and go.
+			pixel.For(all, id, func(a DockApp) {
+				el := pixel.Shell(ui.Box().Focusable().Role(ui.RoleButton).Label(a.Name))
+				hover := ui.NewSignal(false)
+				el.OnHover(hover.Set)
+				up := func() bool { return hover.Get() || el.FocusVisible() }
+				ui.Watch(up, func(on, was bool) {
+					switch {
+					case on:
+						lit.Set(a.ID)
+					case was && lit.Peek() == a.ID:
+						lit.Set("")
 					}
-					// It rises eight dots in four steps, and sinks back.
-					rise := 2 * k.Toward(c, shell, up, 15, 4)
-					if !base.IsDisabled() && base.Clicked() {
-						res.Launched = i
-					}
-					shell.Size(k.D(dockCell), k.D(40)).Draw(func(p *ui.Painter, r ui.Rect) {
-						g := k.Canvas(p, r)
-						g.Sprite((dockCell-2*a.Icon.W)/2, 10-rise+2*(12-a.Icon.H), a.Icon, 0, pixel.Ink, 2)
-						g.Finish(st)
-					})
 				})
-			}
+				// It rises eight dots in four steps, and sinks back.
+				rise := pixel.Toward(el, up, 15, 4)
+				el.OnClick(func() {
+					slog.Debug("8bit: dock launched", "label", text, "app", a.Name)
+					onLaunch(a.ID)
+				})
+				el.Style(style.Width(k.D(dockCell)), style.Height(k.D(40)))
+				el.Draw(func(p *ui.Painter, r ui.Rect) {
+					g := k.Canvas(p, r)
+					g.Sprite((dockCell-2*a.Icon.W)/2, 10-2*g.Slide(rise)+2*(12-a.Icon.H), a.Icon, 0, pixel.Ink, 2)
+					g.Finish(g.State(el))
+				})
+				k.Follow(el, nil)
+			})
 		})
 	})
-	if res.Launched >= 0 {
-		slog.Debug("8bit: dock launched", "label", text, "app", apps[res.Launched].Name)
-	}
-	return res
 }

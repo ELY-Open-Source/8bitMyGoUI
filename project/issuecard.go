@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/display"
@@ -21,56 +22,62 @@ type Issue struct {
 
 type IssueCardOptions struct {
 	// Width is in dots; zero means 160.
-	Width    int
-	Disabled bool
+	Width int
 }
 
-type IssueCardResult struct {
-	Element ui.Element
-	Clicked bool
+type card struct {
+	Issue
+	lines []string
+	said  string
 }
 
 // IssueCard shows an issue's id, title, labels and assignee.
-func IssueCard(c *ui.Context, is Issue, o IssueCardOptions) IssueCardResult {
-	k := pixel.K(c)
-	if is.ID == "" || is.Title == "" {
-		panic("project: IssueCard needs an id and a title")
-	}
-	said := make([]string, 0, len(is.Labels)+2)
-	for _, l := range is.Labels {
-		if l.Name == "" {
-			panic("project: IssueCard has a label with no name")
-		}
-		said = append(said, l.Name)
-	}
-	who := is.Assignee
-	if who == "" {
-		who = k.Msg("nobody")
-	}
-	said = append(said, is.Priority.word(k), who)
+func IssueCard(issue func() Issue, onClick func(), o IssueCardOptions) ui.Element {
+	need("IssueCard", "", "issue", issue)
+	need("IssueCard", "", "onClick", onClick)
+	k := pixel.K()
 	w := pixel.Or("IssueCard Width", o.Width, 160)
-	lines := pixel.Wrap(is.Title, w-8, 2)
-	// The shell draws the card; the button stays bare.
-	shell, base, st := pixel.Shell(c, func() ui.Element {
-		return ui.ButtonBase(c).Label(is.ID + " " + is.Title).Disabled(o.Disabled)
+	read := ui.NewMemoFunc(func() card {
+		is := issue()
+		if is.ID == "" || is.Title == "" {
+			panic("project: IssueCard needs an id and a title")
+		}
+		said := make([]string, 0, len(is.Labels)+2)
+		for _, l := range is.Labels {
+			if l.Name == "" {
+				panic("project: IssueCard has a label with no name")
+			}
+			said = append(said, l.Name)
+		}
+		who := is.Assignee
+		if who == "" {
+			who = k.Msg("nobody")
+		}
+		said = append(said, is.Priority.word(k), who)
+		return card{is, pixel.Wrap(is.Title, w-8, 2), strings.Join(said, ", ")}
+	}, nil)
+	high := func() int { return 3 + pixel.LineHeight*(len(read.Get().lines)+2) + 6 }
+	el := pixel.Shell(ui.ButtonBase().Label(func() string { return read.Get().ID + " " + read.Get().Title }))
+	el.Description(func() string { return read.Get().said })
+	el.Style(s.Width(k.D(w)), s.Height(func() float32 { return k.D(high()) }))
+	el.OnClick(func() {
+		slog.Debug("8bit: issue card", "id", read.Peek().ID)
+		onClick()
 	})
-	base.Description(strings.Join(said, ", "))
-	res := IssueCardResult{Element: shell, Clicked: base.Clicked()}
-	h := 3 + pixel.LineHeight*(len(lines)+2) + 6
-	shell.Size(k.D(w), k.D(h)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		is, st := read.Peek(), g.State(el)
 		fill := pixel.Face
 		if st.Hover {
 			fill = pixel.Lit
 		}
-		g.Frame(0, 0, w, h, pixel.Raised, fill)
+		g.Frame(0, 0, w, g.H, pixel.Raised, fill)
 		g.Text(4, 3, is.ID, pixel.Faint, 1)
 		mark(g, w-16, 5, is.Priority, 1)
-		for i, l := range lines {
+		for i, l := range is.lines {
 			g.Text(4, 3+pixel.LineHeight*(i+1), l, pixel.Ink, 1)
 		}
 		// Labels run until the assignee's seat; the rest wait.
-		y, x := 3+pixel.LineHeight*(len(lines)+1)+2, 4
+		y, x := 3+pixel.LineHeight*(len(is.lines)+1)+2, 4
 		for _, l := range is.Labels {
 			cw := 10 + pixel.Measure(l.Name)
 			if x+cw > w-24 {
@@ -87,9 +94,6 @@ func IssueCard(c *ui.Context, is Issue, o IssueCardOptions) IssueCardResult {
 			display.Face(g, w-20, y, is.Assignee, 1)
 		}
 		g.Finish(st)
-	})
-	if res.Clicked {
-		slog.Debug("8bit: issue card", "id", is.ID)
-	}
-	return res
+	}, func() { read.Get() })
+	return el
 }

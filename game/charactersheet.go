@@ -2,9 +2,11 @@ package game
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -28,36 +30,55 @@ type Character struct {
 type CharacterSheetOptions struct{}
 
 // CharacterSheet shows a portrait, name, class, level and stats.
-func CharacterSheet(c *ui.Context, h Character, o CharacterSheetOptions) ui.Element {
-	k := pixel.K(c)
-	if h.Portrait == nil || h.Level < 1 {
-		panic(fmt.Sprintf("game: character %q needs a portrait and a level (%d)", h.Name, h.Level))
+func CharacterSheet(h func() Character, o CharacterSheetOptions) ui.Element {
+	k := pixel.K()
+	need("CharacterSheet", "", "non-nil h", h)
+	read := ui.NewMemoFunc(func() Character {
+		who := h()
+		if who.Portrait == nil || who.Level < 1 {
+			panic(fmt.Sprintf("game: character %q needs a portrait and a level (%d)", who.Name, who.Level))
+		}
+		who.Stats = slices.Clone(who.Stats)
+		return who
+	}, nil)
+	read.Peek()
+	// Stats stand in a column: names Faint, values right-aligned.
+	columns := func() (w int) {
+		name, value := 0, 0
+		for _, s := range read.Get().Stats {
+			name, value = max(name, pixel.Measure(s.Name)), max(value, pixel.Measure(strconv.Itoa(s.Value)))
+		}
+		return name + 8 + value
 	}
-	name, value := 0, 0
-	stats := make([]string, len(h.Stats))
-	for i, s := range h.Stats {
-		name, value = max(name, pixel.Measure(s.Name)), max(value, pixel.Measure(strconv.Itoa(s.Value)))
-		stats[i] = s.Name + " " + strconv.Itoa(s.Value)
-	}
-	return ui.Row(c).Gap(k.D(8)).AlignItems(ui.Start).Role(ui.RoleGroup).Label(h.Name).Children(func() {
-		ui.Box(c).Size(k.D(40), k.D(40)).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+	root := ui.Row().Style(style.Gap(k.D(8)), style.Align(style.Start)).Role(ui.RoleGroup).Label(func() string { return read.Get().Name })
+	return root.Children(func() {
+		face := ui.Box()
+		sized(k, face, func() int { return 40 }, func() int { return 40 })
+		pixel.Paint(k, face, func(g pixel.Canvas) {
 			g.Frame(0, 0, 40, 40, pixel.Sunken, pixel.Well)
-			g.Sprite(2, 2, h.Portrait, 0, pixel.Ink, 3)
-		})
-		ui.Column(c).Gap(k.D(3)).Children(func() {
-			text.ShadowText(c, h.Name, text.ShadowTextOptions{Scale: 2})
-			pixel.Text(c, h.Class+"  "+fmt.Sprintf(k.Msg("level"), h.Level), pixel.TextOptions{Slot: pixel.Faint})
-			// Stats stand in a column: names Faint, values right-aligned.
-			w := name + 8 + value
-			ui.Box(c).Role(ui.RoleText).Label(strings.Join(stats, ", ")).Size(k.D(w), k.D(len(h.Stats)*pixel.LineHeight)).Draw(func(p *ui.Painter, r ui.Rect) {
-				g := k.Canvas(p, r)
-				for i, s := range h.Stats {
+			g.Sprite(2, 2, read.Peek().Portrait, 0, pixel.Ink, 3)
+		}, func() { read.Get() })
+		ui.Column().Style(style.Gap(k.D(3))).Children(func() {
+			text.ShadowText(func() string { return read.Get().Name }, text.ShadowTextOptions{Scale: 2})
+			pixel.Text(func() string {
+				who := read.Get()
+				return who.Class + "  " + fmt.Sprintf(k.Msg("level"), who.Level)
+			}, pixel.TextOptions{Slot: pixel.Faint})
+			stats := ui.Box().Role(ui.RoleText).Label(func() string {
+				var parts []string
+				for _, s := range read.Get().Stats {
+					parts = append(parts, s.Name+" "+strconv.Itoa(s.Value))
+				}
+				return strings.Join(parts, ", ")
+			})
+			sized(k, stats, columns, func() int { return len(read.Get().Stats) * pixel.LineHeight })
+			pixel.Paint(k, stats, func(g pixel.Canvas) {
+				for i, s := range read.Peek().Stats {
 					n := strconv.Itoa(s.Value)
 					g.Text(0, i*pixel.LineHeight, s.Name, pixel.Faint, 1)
-					g.Text(w-pixel.Measure(n), i*pixel.LineHeight, n, pixel.Ink, 1)
+					g.Text(g.W-pixel.Measure(n), i*pixel.LineHeight, n, pixel.Ink, 1)
 				}
-			})
+			}, func() { read.Get() })
 		})
 	})
 }

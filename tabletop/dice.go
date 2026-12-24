@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -11,27 +12,33 @@ import (
 
 type DiceOptions struct {
 	// Cue rolls it: a new cue tumbles, then lands it.
-	Cue int
+	Cue func() int
 }
 
 // hop is how high a tumbling die flies, each frame.
 var hop = [...]int{0, 3, 5, 6, 6, 5, 3, 1}
 
 // Dice is a d6 showing value; new Cues tumble it.
-func Dice(c *ui.Context, text string, value int, o DiceOptions) ui.Element {
-	k := pixel.K(c)
-	if value < 1 || value > 6 {
-		panic(fmt.Sprintf("tabletop: Dice value %d", value))
-	}
-	e := ui.Box(c).Size(k.D(20), k.D(26)).Role(ui.RoleImage).Label(text).Description(strconv.Itoa(value))
+func Dice(text string, value func() int, o DiceOptions) ui.Element {
+	need("Dice", text, "value", value)
+	k := pixel.K()
+	v := follow(func() int {
+		n := value()
+		if n < 1 || n > 6 {
+			panic(fmt.Sprintf("tabletop: Dice value %d", n))
+		}
+		return n
+	})
+	e := ui.Box().Style(s.Width(k.D(20)), s.Height(k.D(26))).Role(ui.RoleImage).Label(text).
+		Description(func() string { return strconv.Itoa(v.Get()) })
 	// A roll tumbles eight frames; reduced, it lands at once.
-	f := max(0, k.Shot(c, e, o.Cue, 12, len(hop)))
-	return e.Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
-		face, y, h := value, 8, 16
+	roll := pixel.Cued(e, pixel.Flag(o.Cue).Get, 12, len(hop))
+	pixel.Paint(k, e, func(g pixel.Canvas) {
+		f := g.Shot(roll)
+		face, y, h := v.Peek(), 8, 16
 		if f < len(hop) {
 			// Turning, it shows other faces, squashed every other frame.
-			face, y = (value+f*5)%6+1, 8-hop[f]
+			face, y = (face+f*5)%6+1, 8-hop[f]
 			if f%2 == 1 {
 				y, h = y+2, 12
 			}
@@ -44,5 +51,6 @@ func Dice(c *ui.Context, text string, value int, o DiceOptions) ui.Element {
 		if h == 16 {
 			pips(g, 2, y, 16, face, ink)
 		}
-	})
+	}, func() { v.Get() })
+	return e
 }

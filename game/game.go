@@ -3,9 +3,12 @@ package game
 
 import (
 	"fmt"
+	"reflect"
+	"slices"
 	"strconv"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -87,16 +90,19 @@ func nearest(spots []Spot, from, dx, dy int) int {
 	return best
 }
 
-// arrows moves cur among spots by arrow keys.
-func arrows(base ui.Element, spots []Spot, cur *int) {
-	for _, m := range []struct {
-		key    ui.Key
-		dx, dy int
-	}{{ui.KeyLeft, -1, 0}, {ui.KeyRight, 1, 0}, {ui.KeyUp, 0, -1}, {ui.KeyDown, 0, 1}} {
-		if pixel.Shortcut(base, 0, m.key) {
-			*cur = nearest(spots, *cur, m.dx, m.dy)
-		}
+// arrowTo is the next spot the arrow key names.
+func arrowTo(spots []Spot, from int, key ui.Key) (int, bool) {
+	switch key {
+	case ui.KeyLeft:
+		return nearest(spots, from, -1, 0), true
+	case ui.KeyRight:
+		return nearest(spots, from, 1, 0), true
+	case ui.KeyUp:
+		return nearest(spots, from, 0, -1), true
+	case ui.KeyDown:
+		return nearest(spots, from, 0, 1), true
 	}
+	return from, false
 }
 
 func abs(n int) int {
@@ -106,20 +112,90 @@ func abs(n int) int {
 	return n
 }
 
-type startKey struct{}
-
-// begun is a cue, its start and its run count.
-type begun struct {
-	cue, run int
-	at       time.Time
+// need panics on a required value the caller left out.
+func need(name, label, what string, v any) {
+	if v == nil || pixel.IsNil(v) {
+		if label != "" {
+			name = fmt.Sprintf("%s %q", name, label)
+		}
+		panic(fmt.Sprintf("game: %s requires %s", name, what))
+	}
 }
 
-// start is e's first showing, or its last cue change.
-func start(k pixel.Kit, e ui.Element, cue int) begun {
-	s := ui.Local(e, startKey{}, func() begun { return begun{cue: cue, at: k.Now()} })
-	if s.cue != cue {
-		s.cue, s.at, s.run = cue, k.Now(), s.run+1
+// reader reads any list value.
+func reader[T any, V ui.ListValue[T]](name, label string, items V) func() []T {
+	need(name, label, "non-nil items", items)
+	switch x := any(items).(type) {
+	case []T:
+		return func() []T { return x }
+	case func() []T:
+		return x
+	case *ui.Signal[[]T]:
+		return x.Get
+	case *ui.Memo[[]T]:
+		return x.Get
+	case *ui.Async[[]T]:
+		return x.Get
 	}
-	k.Elapsed(&s.at)
-	return *s
+	return reflect.ValueOf(items).Convert(reflect.TypeFor[func() []T]()).Interface().(func() []T)
+}
+
+// followed is read's list, checked and copied each change.
+func followed[T any](read func() []T, check func([]T)) *ui.Memo[[]T] {
+	return ui.NewMemoFunc(func() []T {
+		all := read()
+		check(all)
+		return slices.Clone(all)
+	}, nil)
+}
+
+// unique panics on twin IDs.
+func unique[T any](name, label string, all []T, id func(T) string) {
+	seen := map[string]bool{}
+	for _, it := range all {
+		if seen[id(it)] {
+			panic(fmt.Sprintf("%s duplicate key %v (keys must be unique)", fmt.Sprintf("game: %s %q", name, label), id(it)))
+		}
+		seen[id(it)] = true
+	}
+}
+
+// place is id's index, or -1.
+func place[T any](all []T, id string, key func(T) string) int {
+	return slices.IndexFunc(all, func(it T) bool { return key(it) == id })
+}
+
+// cursor follows selected as an index for a pixel.Pad.
+func cursor[T any](all *ui.Memo[[]T], key func(T) string, selected *ui.Signal[string], bad func(at, n int)) (func() int, *ui.Signal[int]) {
+	at := func() int {
+		list := all.Get()
+		i := place(list, selected.Get(), key)
+		if i < 0 && len(list) > 0 {
+			bad(i, len(list))
+		}
+		return i
+	}
+	cur := ui.NewSignal(ui.Untrack(at))
+	ui.Watch(at, func(i, _ int) { cur.Set(i) })
+	return at, cur
+}
+
+// sized follows a size in dots.
+func sized(k pixel.Kit, el ui.Element, w, h func() int) ui.Element {
+	return el.Style(style.Width(func() float32 { return k.D(w()) }), style.Height(func() float32 { return k.D(h()) }))
+}
+
+// since counts frames of fps after at, up to end.
+func since(g pixel.Canvas, at time.Time, fps, end int) int {
+	n := int(min(max(0, g.Now().Sub(at))/(time.Second/time.Duration(fps)), time.Duration(end)))
+	if n < end {
+		g.Busy(fps)
+	}
+	return n
+}
+
+// after turns true once d passed since at.
+func after(at *ui.Signal[time.Time], d func() time.Duration) *ui.Memo[bool] {
+	now := pixel.At(func(time.Time) time.Time { return at.Get().Add(d()) })
+	return ui.NewMemo(func() bool { return !now.Get().Before(at.Get().Add(d())) })
 }

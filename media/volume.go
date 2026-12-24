@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -13,35 +14,41 @@ import (
 
 type VolumeOptions struct {
 	// Bars is how many steps; zero means 8.
-	Bars     int
-	Disabled bool
+	Bars int
 }
 
-type VolumeResult struct {
-	Element ui.Element
-	Changed bool
-}
-
-// Volume sets *level in stepped bars; the speaker mutes.
-func Volume(c *ui.Context, text string, level *int, muted *bool, o VolumeOptions) VolumeResult {
-	k := pixel.K(c)
+// Volume sets level in stepped bars; the speaker mutes.
+func Volume(text string, level *ui.Signal[int], muted *ui.Signal[bool], o VolumeOptions) ui.Element {
+	need("Volume", text, "level", level)
+	need("Volume", text, "muted", muted)
+	k := pixel.K()
 	n := pixel.Or("Volume Bars", o.Bars, 8)
-	if n < 2 || *level < 0 || *level > n {
-		panic(fmt.Sprintf("media: Volume level %d of %d bars", *level, n))
-	}
-	var res VolumeResult
-	res.Element = ui.Row(c).Gap(k.D(3)).AlignItems(ui.Center).Children(func() {
-		sp := icon.Volume
-		if *muted {
-			sp = icon.Mute
+	check(func() {
+		if v := level.Get(); n < 2 || v < 0 || v > n {
+			panic(fmt.Sprintf("media: Volume level %d of %d bars", v, n))
 		}
-		mute := input.Toggle(c, "", muted, input.ToggleOptions{Icon: sp, Label: k.Msg("mute"), Disabled: o.Disabled}).Changed
-		v := float64(*level)
-		shell, st, moved := input.SlideBase(c, text, &v, input.RailOptions{Max: float64(n), Step: 1, Disabled: o.Disabled})
-		*level = int(v)
-		lit, quiet := *level, *muted
-		shell.Size(k.D(4*n), k.D(14)).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+	})
+	v := part(level, func(l int) float64 { return float64(l) })
+	row := ui.Row().Style(style.Gap(k.D(3)), style.Align(style.Center))
+	changed := func() {
+		slog.Debug("8bit: volume", "label", text, "level", level.Peek(), "muted", muted.Peek())
+		row.SetChanged()
+	}
+	return row.Children(func() {
+		sp := func() *pixel.Sprite {
+			if muted.Get() {
+				return icon.Mute
+			}
+			return icon.Volume
+		}
+		input.Toggle("", muted, input.ToggleOptions{Icon: sp, Label: k.Msg("mute")}).OnChange(changed)
+		el := input.SlideBase(text, v, input.RailOptions{Max: float64(n), Step: 1}).Style(size(k, 4*n, 14))
+		el.OnChange(func() {
+			level.Set(int(v.Peek()))
+			changed()
+		})
+		pixel.Paint(k, el, func(g pixel.Canvas) {
+			lit, quiet := level.Peek(), muted.Peek()
 			for i := range n {
 				h := 4 + i*10/(n-1)
 				s := pixel.Well
@@ -56,12 +63,10 @@ func Volume(c *ui.Context, text string, level *int, muted *bool, o VolumeOptions
 				}
 				g.Frame(4*i, 14-h, 3, h, pixel.Flat, s)
 			}
-			g.Finish(st)
+			g.Finish(g.State(el))
+		}, func() {
+			level.Get()
+			muted.Get()
 		})
-		res.Changed = mute || moved
 	})
-	if res.Changed {
-		slog.Debug("8bit: volume", "label", text, "level", *level, "muted", *muted)
-	}
-	return res
 }

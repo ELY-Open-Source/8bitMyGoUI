@@ -3,7 +3,9 @@ package project
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/feedback"
@@ -13,49 +15,66 @@ import (
 
 type ChecklistOptions struct {
 	// Width is in dots; zero means 200.
-	Width    int
-	Disabled bool
-}
-
-type ChecklistResult struct {
-	Element ui.Element
-	Changed bool
+	Width int
 }
 
 // Checklist ticks off subtasks under a progress bar.
-func Checklist(c *ui.Context, text string, items []string, done []bool, o ChecklistOptions) ChecklistResult {
-	k := pixel.K(c)
-	if len(items) == 0 || len(done) != len(items) {
-		panic(fmt.Sprintf("project: Checklist has %d items and %d marks", len(items), len(done)))
+func Checklist[V ui.ListValue[input.Option]](text string, items V, done *ui.Signal[[]string], o ChecklistOptions) ui.Element {
+	need("Checklist", text, "items", items)
+	need("Checklist", text, "done signal", done)
+	k, read := pixel.K(), reader[input.Option](items)
+	if fixedEmpty[input.Option](items) {
+		panic(fmt.Sprintf("project: Checklist has %d items and %d marks", 0, len(done.Peek())))
 	}
 	w := pixel.Or("Checklist Width", o.Width, 200)
 	// The bar leaves room for the widest count, "9/9".
-	bar := w - 4 - pixel.Measure(fmt.Sprintf("%d/%d", len(items), len(items)))
-	if bar < 8 {
-		panic(fmt.Sprintf("project: Checklist Width %d leaves a %d-dot bar", w, bar))
-	}
-	n := 0
-	for _, d := range done {
-		if d {
-			n++
+	bar := ui.NewMemo(func() int {
+		seen, list := map[string]bool{}, read()
+		for _, it := range list {
+			unique("Checklist", text, seen, it.ID)
 		}
-	}
-	var res ChecklistResult
-	res.Element = ui.Column(c).Width(k.D(w)).Gap(k.D(3)).Role(ui.RoleGroup).Label(text).Children(func() {
-		ui.Row(c).FillWidth().Gap(k.D(4)).AlignItems(ui.Center).Children(func() {
-			feedback.Progress(c, text, float64(n)/float64(len(items)), feedback.ProgressOptions{Width: bar})
-			pixel.Text(c, fmt.Sprintf("%d/%d", n, len(items)), pixel.TextOptions{Slot: pixel.Faint})
-		})
-		for i, it := range items {
-			res.Changed = input.Checkbox(c, it, &done[i], input.CheckboxOptions{Disabled: o.Disabled}).Changed || res.Changed
+		bar := w - 4 - pixel.Measure(fmt.Sprintf("%d/%d", len(list), len(list)))
+		if bar < 8 {
+			panic(fmt.Sprintf("project: Checklist Width %d leaves a %d-dot bar", w, bar))
 		}
-		// A full list says so, as a quest log would.
-		if n == len(items) {
-			pixel.Text(c, k.Msg("quest_complete"), pixel.TextOptions{Slot: pixel.Good})
-		}
+		return bar
 	})
-	if res.Changed {
-		slog.Debug("8bit: checklist", "label", text)
-	}
-	return res
+	bar.Peek()
+	count := ui.NewMemo(func() (n int) {
+		for _, it := range read() {
+			if slices.Contains(done.Get(), it.ID) {
+				n++
+			}
+		}
+		return n
+	})
+	share := func() float64 { return float64(count.Get()) / float64(max(1, len(read()))) }
+	col := ui.Column().Style(s.Width(k.D(w)), s.Gap(k.D(3))).Role(ui.RoleGroup).Label(text)
+	return col.Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(k.D(4)), s.Align(s.Center)).Children(func() {
+			pixel.DynamicOn(bar.Get, func(wide int) {
+				feedback.Progress(text, share, feedback.ProgressOptions{Width: wide})
+			})
+			pixel.Text(func() string { return fmt.Sprintf("%d/%d", count.Get(), len(read())) }, pixel.TextOptions{Slot: pixel.Faint})
+		})
+		pixel.For(items, func(it input.Option) string { return it.ID }, func(it input.Option) {
+			has := func() bool { return slices.Contains(done.Get(), it.ID) }
+			tick := ui.NewSignal(ui.Untrack(has))
+			ui.Watch(has, func(now, _ bool) { tick.Set(now) })
+			el := input.Checkbox(it.Label, tick)
+			el.OnChange(func() {
+				next := slices.DeleteFunc(slices.Clone(done.Peek()), func(id string) bool { return id == it.ID })
+				if tick.Peek() {
+					next = append(next, it.ID)
+				}
+				done.Set(next)
+				slog.Debug("8bit: checklist", "label", text)
+				col.SetChanged()
+			})
+		})
+		// A full list says so, as a quest log would.
+		pixel.Show(func() bool { return len(read()) > 0 && count.Get() == len(read()) }, func() {
+			pixel.Text(k.Msg("quest_complete"), pixel.TextOptions{Slot: pixel.Good})
+		})
+	})
 }

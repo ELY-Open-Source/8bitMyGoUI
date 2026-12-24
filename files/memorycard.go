@@ -39,7 +39,13 @@ func MemoryCard[V ui.ListValue[Save]](text string, saves V, chosen *ui.Signal[in
 		if len(all) > blocks || at < 0 || at >= blocks {
 			panic(fmt.Sprintf("files: MemoryCard has %d saves, block %d chosen", len(all), at))
 		}
+		ids := map[string]bool{}
 		for _, sv := range all {
+			if ids[sv.ID] {
+				who := fmt.Sprintf("files: MemoryCard %q", text)
+				panic(fmt.Sprintf("%s duplicate key %v (keys must be unique)", who, sv.ID))
+			}
+			ids[sv.ID] = true
 			if sv.Title == "" || sv.Icon == nil || sv.Icon.W > 16 || sv.Icon.H > 16 {
 				panic(fmt.Sprintf("files: MemoryCard save %q needs an icon of 16 dots at most", sv.Title))
 			}

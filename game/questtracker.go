@@ -1,6 +1,7 @@
 package game
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -12,17 +13,34 @@ import (
 type QuestTrackerOptions struct{}
 
 // QuestTracker lists a quest's objectives with counts, met ones ticked.
-func QuestTracker(c *ui.Context, q Quest, o QuestTrackerOptions) ui.Element {
-	k := pixel.K(c)
-	q.check()
-	w := icon.Star.W + 2 + pixel.Measure(q.Title)
-	parts := make([]string, len(q.Objectives))
-	for i, ob := range q.Objectives {
-		parts[i] = ob.Text + " " + ratio(ob.Have, ob.Need)
-		w = max(w, 11+pixel.Measure(ob.Text)+6+pixel.MicroWidth(ratio(ob.Have, ob.Need)))
+func QuestTracker(q func() Quest, o QuestTrackerOptions) ui.Element {
+	k := pixel.K()
+	need("QuestTracker", "", "non-nil q", q)
+	read := ui.NewMemoFunc(func() Quest {
+		now := q()
+		now.check()
+		now.Objectives = slices.Clone(now.Objectives)
+		return now
+	}, nil)
+	read.Peek()
+	width := func() int {
+		q := read.Get()
+		w := icon.Star.W + 2 + pixel.Measure(q.Title)
+		for _, ob := range q.Objectives {
+			w = max(w, 11+pixel.Measure(ob.Text)+6+pixel.MicroWidth(ratio(ob.Have, ob.Need)))
+		}
+		return w
 	}
-	return ui.Box(c).Role(ui.RoleGroup).Label(q.Title).Description(strings.Join(parts, "; ")).Size(k.D(w), k.D((1+len(q.Objectives))*pixel.LineHeight)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := ui.Box().Role(ui.RoleGroup).Label(func() string { return read.Get().Title }).Description(func() string {
+		var parts []string
+		for _, ob := range read.Get().Objectives {
+			parts = append(parts, ob.Text+" "+ratio(ob.Have, ob.Need))
+		}
+		return strings.Join(parts, "; ")
+	})
+	sized(k, el, width, func() int { return (1 + len(read.Get().Objectives)) * pixel.LineHeight })
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		q := read.Peek()
 		g.Sprite(0, 2, icon.Star, 0, pixel.Warn, 1)
 		g.Text(icon.Star.W+2, 0, q.Title, pixel.Warn, 1)
 		for i, ob := range q.Objectives {
@@ -35,8 +53,9 @@ func QuestTracker(c *ui.Context, q Quest, o QuestTrackerOptions) ui.Element {
 			g.Text(11, y, ob.Text, ink, 1)
 			if ob.Need > 1 {
 				n := ratio(ob.Have, ob.Need)
-				g.Micro(w-pixel.MicroWidth(n), y+6, n, ink, 1)
+				g.Micro(g.W-pixel.MicroWidth(n), y+6, n, ink, 1)
 			}
 		}
-	})
+	}, func() { read.Get() })
+	return el
 }

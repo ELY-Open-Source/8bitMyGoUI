@@ -3,6 +3,7 @@ package shop
 import (
 	"fmt"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -15,8 +16,8 @@ type PriceTagOptions struct {
 }
 
 // PriceTag is a coin and amount; sales strike the old.
-func PriceTag(c *ui.Context, price int, o PriceTagOptions) ui.Element {
-	k := pixel.K(c)
+func PriceTag(price int, o PriceTagOptions) ui.Element {
+	k := pixel.K()
 	sp, word := coin(k, o.Currency)
 	now, was := amount("PriceTag", price), amount("PriceTag Was", o.Was)
 	if o.Was != 0 && o.Was <= price {
@@ -27,8 +28,9 @@ func PriceTag(c *ui.Context, price int, o PriceTagOptions) ui.Element {
 		say += ", " + fmt.Sprintf(k.Msg("was"), was)
 		wasW = pixel.Measure(was) + 6
 	}
-	return ui.Box(c).Size(k.D(w+wasW), k.D(pixel.LineHeight)).Role(ui.RoleText).Label(say).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := ui.Box().Role(ui.RoleText).Label(say)
+	el.Style(style.Width(k.D(w+wasW)), style.Height(k.D(pixel.LineHeight)))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
 		g.Sprite(0, 2, sp, 0, pixel.Ink, 1)
 		ink := pixel.Ink
 		// On sale the old price is struck, the new red.
@@ -38,5 +40,6 @@ func PriceTag(c *ui.Context, price int, o PriceTagOptions) ui.Element {
 			ink = pixel.Bad
 		}
 		g.Text(14+wasW, 0, now, ink, 1)
-	})
+	}, nil)
+	return el
 }

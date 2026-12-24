@@ -1,6 +1,7 @@
 package shop
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -13,22 +14,32 @@ type WalletOptions struct {
 }
 
 // Wallet shows gold and gem balances that roll on change.
-func Wallet(c *ui.Context, gold, gems int, o WalletOptions) ui.Element {
-	k := pixel.K(c)
-	g, m := amount("Wallet gold", gold), amount("Wallet gems", gems)
+func Wallet(gold, gems func() int, o WalletOptions) ui.Element {
+	need("Wallet", "", gold != nil, "gold")
+	need("Wallet", "", gems != nil, "gems")
+	k := pixel.K()
 	_, gw := coin(k, Gold)
 	_, mw := coin(k, Gems)
-	return ui.Column(c).Gap(k.D(2)).Role(ui.RoleGroup).Label(k.Msg("wallet")).Description(g + " " + gw + ", " + m + " " + mw).Children(func() {
+	said := ui.NewMemo(func() string {
+		g, m := amount("Wallet gold", gold()), amount("Wallet gems", gems())
+		return g + " " + gw + ", " + m + " " + mw
+	})
+	// Checked before an odometer can meet a negative.
+	ui.Effect(func() { said.Get() })
+	root := ui.Column().Role(ui.RoleGroup).Label(k.Msg("wallet")).Description(said)
+	root.Style(style.Gap(k.D(2)))
+	return root.Children(func() {
 		for _, row := range []struct {
 			cur Currency
-			n   int
+			n   func() int
 		}{{Gold, gold}, {Gems, gems}} {
 			sp, _ := coin(k, row.cur)
-			ui.Row(c).Gap(k.D(4)).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(k.D(12), k.D(12)).Draw(func(p *ui.Painter, r ui.Rect) {
-					k.Canvas(p, r).Sprite(0, 0, sp, 0, pixel.Ink, 1)
-				})
-				text.Odometer(c, row.n, text.OdometerOptions{Digits: o.Digits})
+			line := ui.Row()
+			line.Style(style.Gap(k.D(4)), style.Align(style.Center))
+			line.Children(func() {
+				art := ui.Box().Style(style.Width(k.D(12)), style.Height(k.D(12)))
+				pixel.Paint(k, art, func(g pixel.Canvas) { g.Sprite(0, 0, sp, 0, pixel.Ink, 1) }, nil)
+				text.Odometer(row.n, text.OdometerOptions{Digits: o.Digits})
 			})
 		}
 	})

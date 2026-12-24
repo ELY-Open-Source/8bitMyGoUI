@@ -11,34 +11,36 @@ import (
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type SkillButtonOptions struct {
-	Disabled bool
-}
-
-type SkillButtonResult struct {
-	Element ui.Element
-	// Clicked is a press while the skill is ready.
-	Clicked bool
-}
-
 // SkillButton shows a skill, its key and a cooldown wipe.
-func SkillButton(c *ui.Context, text string, sprite *pixel.Sprite, key string, cooldown float64, o SkillButtonOptions) SkillButtonResult {
-	k := pixel.K(c)
-	if sprite == nil || !(cooldown >= 0 && cooldown <= 1) || !pixel.MicroOK(key) {
-		panic(fmt.Sprintf("game: SkillButton %q needs a sprite, a micro key %q, a cooldown in 0–1 (%v)", text, key, cooldown))
-	}
-	shell, base, st := pixel.Shell(c, func() ui.Element { return ui.ButtonBase(c).Label(text).Disabled(o.Disabled) })
-	res := SkillButtonResult{Element: shell, Clicked: base.Clicked() && cooldown == 0}
-	if res.Clicked {
-		slog.Debug("8bit: skill", "label", text)
-	}
-	state := k.Msg("ready")
-	if cooldown > 0 {
-		state = strconv.Itoa(int(math.Ceil(cooldown*100))) + "%"
-	}
-	base.Description(state)
-	shell.Size(k.D(24), k.D(24)).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+func SkillButton[V ui.FloatValue](text string, sprite *pixel.Sprite, key string, cooldown V, onClick func()) ui.Element {
+	k := pixel.K()
+	need("SkillButton", text, "non-nil cooldown", cooldown)
+	need("SkillButton", text, "non-nil onClick", onClick)
+	num := pixel.Num(cooldown)
+	read := ui.NewMemo(func() float64 {
+		v := num.Get()
+		if sprite == nil || !(v >= 0 && v <= 1) || !pixel.MicroOK(key) {
+			panic(fmt.Sprintf("game: SkillButton %q needs a sprite, a micro key %q, a cooldown in 0–1 (%v)", text, key, v))
+		}
+		return v
+	})
+	read.Peek()
+	el := pixel.Shell(ui.ButtonBase().Label(text))
+	el.OnClick(func() {
+		if read.Peek() == 0 {
+			slog.Debug("8bit: skill", "label", text)
+			onClick()
+		}
+	})
+	el.Description(func() string {
+		if v := read.Get(); v > 0 {
+			return strconv.Itoa(int(math.Ceil(v*100))) + "%"
+		}
+		return k.Msg("ready")
+	})
+	sized(k, el, func() int { return 24 }, func() int { return 24 })
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		st, cooldown := g.State(el), read.Peek()
 		style := pixel.Raised
 		if st.Press {
 			style = pixel.Sunken
@@ -61,6 +63,6 @@ func SkillButton(c *ui.Context, text string, sprite *pixel.Sprite, key string, c
 		g.Rect(1, 1, kw+3, 8, pixel.Lit)
 		g.Micro(2, 2, key, pixel.Ink, 1)
 		g.Finish(st)
-	})
-	return res
+	}, func() { read.Get() })
+	return el
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -12,32 +13,40 @@ import (
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type clock struct{ t time.Time }
-
-func (c *clock) now() time.Time { return c.t }
-
 // world is the settings a test view runs under.
 type world struct {
-	clk           *clock
-	reduce, inert bool
+	reduce bool
+	inert  *ui.Signal[bool]
 }
 
-func newWorld() *world {
-	return &world{clk: &clock{time.Date(2026, 9, 2, 10, 30, 0, 0, time.UTC)}}
-}
+func newWorld() *world { return &world{inert: ui.NewSignal(false)} }
 
-// view builds on a fake clock, two pixels a dot.
-func view(w, h int, wd *world, build func(c *ui.Context)) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) {
-		pixel.Use(c, pixel.Settings{Palette: pixel.SpringDay, Now: wd.clk.now, Inert: wd.inert, Reduce: wd.reduce})
-		build(c)
-	}, w, h)
+// view builds on the tester's clock, two pixels a dot.
+func view(t *testing.T, w, h float32, wd *world, build func()) *ui.Tester {
+	t.Helper()
+	tt := ui.NewTesterWith(func() {
+		pixel.Use(pixel.Settings{Palette: pixel.Fixed(pixel.SpringDay), Inert: wd.inert.Get})
+		ui.Current().Root().Disabled(wd.inert)
+		build()
+	}, w, h, ui.TesterOptions{Now: time.Date(2026, 9, 2, 10, 30, 0, 0, time.UTC), ReduceMotion: wd.reduce})
+	t.Cleanup(func() {
+		if r := slices.Concat(tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects(), tt.StoreWrites()); len(r) > 0 {
+			t.Errorf("misplaced reads and writes: %q", r)
+		}
+		tt.Close()
+	})
 	return tt
 }
 
-// later moves the clock on and builds a frame.
-func later(tt *ui.Tester, wd *world, d time.Duration) {
-	wd.clk.t = wd.clk.t.Add(d)
+// later moves the clock on and builds the frames.
+func later(tt *ui.Tester, d time.Duration) {
+	tt.Advance(d)
+	tt.Frame()
+}
+
+// set changes a signal from outside and shows the frame.
+func set[T any](tt *ui.Tester, s *ui.Signal[T], v T) {
+	s.Set(v)
 	tt.Frame()
 }
 
@@ -110,10 +119,10 @@ func logged(fn func()) string {
 }
 
 // moves reports whether a view's picture changes over a second.
-func moves(tt *ui.Tester, wd *world) bool {
+func moves(tt *ui.Tester) bool {
 	first := append([]byte(nil), tt.Image().Pix...)
 	for range 15 {
-		later(tt, wd, time.Second/15)
+		later(tt, time.Second/15)
 		if !bytes.Equal(first, tt.Image().Pix) {
 			return true
 		}

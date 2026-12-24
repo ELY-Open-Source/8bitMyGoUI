@@ -1,6 +1,9 @@
 package tabletop
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestAnswerWinsBlocksThenFills(t *testing.T) {
 	for _, tc := range []struct {
@@ -32,6 +35,18 @@ func TestFullSeesEveryLine(t *testing.T) {
 		m[l[4]] = true
 		if !full(&m) {
 			t.Fatalf("%v is not full", l)
+		}
+	}
+}
+
+func TestTossesTakeAClockStepBack(t *testing.T) {
+	start := time.Unix(3_000_000, 0)
+	for _, done := range []int{len(hop), len(turns), 15} {
+		if got := stepAt(start, start.Add(-time.Second), 15, done); got != 0 {
+			t.Errorf("a clock stepping back gave step %d", got)
+		}
+		if got := stepAt(start, start.Add(3*time.Second), 15, done); got != done {
+			t.Errorf("3 s on, step %d of %d", got, done)
 		}
 	}
 }

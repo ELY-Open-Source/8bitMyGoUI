@@ -36,15 +36,34 @@ func FilePreview(name string, pv func() Preview, o FilePreviewOptions) ui.Elemen
 		layout.Panel(layout.PanelOptions{Style: pixel.Sunken, Fill: pixel.Well, Padding: 2}, func() {
 			pane := ui.Column().Style(s.Width(k.D(w)), s.Height(k.D(h)), s.Align(s.Center), s.Justify(s.Center))
 			pane.Children(func() {
-				pixel.Dynamic(func() {
-					v := pv()
+				now := ui.NewMemoFunc(pv, nil)
+				type shown struct {
+					picture, text bool
+					w, h          int
+				}
+				// Same sort and size keep the pane and its focus.
+				pixel.DynamicOn(func() shown {
+					v := now.Get()
+					if v.Picture == nil {
+						return shown{text: v.Text != ""}
+					}
+					pw, ph := fit(v.Picture.Bounds(), w, h)
+					return shown{picture: true, w: pw, h: ph}
+				}, func(sh shown) {
 					switch {
-					case v.Picture != nil:
-						pw, ph := fit(v.Picture.Bounds(), w, h)
-						display.Picture(func() image.Image { return v.Picture }, display.PictureOptions{W: pw, H: ph, Label: k.Msg("preview")})
-					case v.Text != "":
+					case sh.picture:
+						last := now.Peek().Picture
+						// A leaving picture is kept until the pane goes.
+						img := func() image.Image {
+							if next := now.Get().Picture; next != nil {
+								last = next
+							}
+							return last
+						}
+						display.Picture(img, display.PictureOptions{W: sh.w, H: sh.h, Label: k.Msg("preview")})
+					case sh.text:
 						layout.ScrollArea(scroll, layout.ScrollAreaOptions{Label: k.Msg("preview")}, func() {
-							pixel.Text(v.Text, pixel.TextOptions{Wrap: true})
+							pixel.Text(func() string { return now.Get().Text }, pixel.TextOptions{Wrap: true})
 						}).Style(s.Width(k.D(w)), s.Height(k.D(h)))
 					default:
 						pixel.Text(k.Msg("no_preview"), pixel.TextOptions{Slot: pixel.Faint})

@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
@@ -69,4 +72,30 @@ func portrait(name string, p *pixel.Sprite) *pixel.Sprite {
 		panic(fmt.Sprintf("agent: %s portrait is %dx%d, over 12", name, p.W, p.H))
 	}
 	return p
+}
+
+// need panics on a nil signal, func or list.
+func need(name, label, part string, v any) {
+	if pixel.IsNil(v) {
+		if label != "" {
+			name = fmt.Sprintf("%s %q", name, label)
+		}
+		panic(fmt.Sprintf("agent: %s requires non-nil %s", name, part))
+	}
+}
+
+// listed reads any list; fixed marks a plain slice.
+func listed[T any, V ui.ListValue[T]](items V) (read func() []T, fixed bool) {
+	switch x := any(items).(type) {
+	case []T:
+		return func() []T { return x }, true
+	case func() []T:
+		return x, false
+	}
+	return any(items).(interface{ Get() []T }).Get, false
+}
+
+// sized sizes el to w by h dots, followed.
+func sized(k pixel.Kit, el ui.Element, w, h func() int) ui.Element {
+	return el.Style(style.Width(func() float32 { return k.D(w()) }), style.Height(func() float32 { return k.D(h()) }))
 }

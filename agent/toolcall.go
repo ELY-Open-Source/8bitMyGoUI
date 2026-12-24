@@ -3,6 +3,7 @@ package agent
 import (
 	"fmt"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -28,37 +29,57 @@ type ToolCallOptions struct {
 var glow = []pixel.Slot{pixel.Magic, pixel.Info, pixel.Accent}
 
 // ToolCall is a spell card: CAST, then OK or FAILED.
-func ToolCall(c *ui.Context, tool string, out Outcome, o ToolCallOptions) ui.Element {
-	k := pixel.K(c)
-	if tool == "" || out < Casting || out > Failed {
-		panic(fmt.Sprintf("agent: ToolCall %q with outcome %d", tool, out))
+func ToolCall(tool string, out func() Outcome, o ToolCallOptions) ui.Element {
+	need("ToolCall", tool, "out", out)
+	k := pixel.K()
+	if tool == "" {
+		panic(fmt.Sprintf("agent: ToolCall %q with outcome %d", tool, ui.Untrack(out)))
 	}
 	w := pixel.Or("ToolCall Width", o.Width, 200)
 	spell := fmt.Sprintf(k.Msg("cast_tool"), tool)
-	word, ink, mark := k.Msg("casting"), pixel.Info, (*pixel.Sprite)(nil)
-	switch out {
-	case OK:
-		word, ink, mark = k.Msg("ok"), pixel.Good, icon.Check
-	case Failed:
-		word, ink, mark = k.Msg("failed"), pixel.Bad, icon.Close
+	type card struct {
+		word string
+		ink  pixel.Slot
+		mark *pixel.Sprite
+		side int
 	}
-	// The outcome takes the right; the spell keeps some room.
-	side := 13
-	if mark != nil {
-		side = 16 + pixel.Measure(word)
-	}
-	if w < side+60 {
-		panic(fmt.Sprintf("agent: ToolCall Width %d is under %d", w, side+60))
-	}
-	h, said := pixel.LineHeight+6, word
+	now := ui.NewMemo(func() card {
+		out := out()
+		if out < Casting || out > Failed {
+			panic(fmt.Sprintf("agent: ToolCall %q with outcome %d", tool, out))
+		}
+		// The outcome takes the right; the spell keeps some room.
+		v := card{word: k.Msg("casting"), ink: pixel.Info, side: 13}
+		switch out {
+		case OK:
+			v.word, v.ink, v.mark = k.Msg("ok"), pixel.Good, icon.Check
+		case Failed:
+			v.word, v.ink, v.mark = k.Msg("failed"), pixel.Bad, icon.Close
+		}
+		if v.mark != nil {
+			v.side = 16 + pixel.Measure(v.word)
+		}
+		if w < v.side+60 {
+			panic(fmt.Sprintf("agent: ToolCall Width %d is under %d", w, v.side+60))
+		}
+		return v
+	})
+	h := pixel.LineHeight + 6
 	if o.Args != "" {
-		h, said = h+pixel.LineHeight, o.Args+", "+word
+		h += pixel.LineHeight
 	}
-	return ui.Box(c).Size(k.D(w), k.D(h)).Role(ui.RoleImage).Label(spell).Description(said).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := ui.Box().Style(style.Width(k.D(w)), style.Height(k.D(h))).Role(ui.RoleImage).Label(spell).Description(func() string {
+		if o.Args != "" {
+			return o.Args + ", " + now.Get().word
+		}
+		return now.Get().word
+	})
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		v := now.Peek()
+		word, ink, mark := v.word, v.ink, v.mark
 		g.Frame(0, 0, w, h, pixel.Raised, pixel.Face)
 		g.Rect(2, 2, 2, h-4, ink)
-		x, rune := w-4-side, pixel.Magic
+		x, rune := w-4-v.side, pixel.Magic
 		if mark == nil {
 			// The rune and dots glow in turn while it casts.
 			step := g.Busy(8)
@@ -79,5 +100,6 @@ func ToolCall(c *ui.Context, tool string, out Outcome, o ToolCallOptions) ui.Ele
 		if o.Args != "" {
 			g.Text(22, 3+pixel.LineHeight, pixel.Wrap(o.Args, w-26, 1)[0], pixel.Faint, 1)
 		}
-	})
+	}, func() { now.Get() })
+	return el
 }

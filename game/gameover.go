@@ -3,41 +3,41 @@ package game
 import (
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/navigation"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type GameOverOptions struct {
-	Disabled bool
-}
-
-type GameOverResult struct {
-	Element        ui.Element
-	Continue, Quit bool
-}
-
 // GameOver dithers GAME OVER in, above CONTINUE and QUIT.
-func GameOver(c *ui.Context, o GameOverOptions) GameOverResult {
-	k := pixel.K(c)
+func GameOver(onContinue, onQuit func()) ui.Element {
+	k, c := pixel.K(), ui.Current()
+	need("GameOver", "", "non-nil onContinue", onContinue)
+	need("GameOver", "", "non-nil onQuit", onQuit)
 	s := k.Msg("game_over")
-	col := ui.Column(c).Gap(k.D(10)).AlignItems(ui.Center).Role(ui.RoleGroup).Label(s)
-	res := GameOverResult{Element: col}
-	col.Children(func() {
-		e := ui.Box(c).Role(ui.RoleText).Label(s).Size(k.D(3*pixel.Measure(s)), k.D(3*pixel.LineHeight))
-		level := 16
+	col := ui.Column().Style(style.Gap(k.D(10)), style.Align(style.Center)).Role(ui.RoleGroup).Label(s)
+	return col.Children(func() {
+		e := ui.Box().Role(ui.RoleText).Label(s)
+		sized(k, e, func() int { return 3 * pixel.Measure(s) }, func() int { return 3 * pixel.LineHeight })
 		// It starts as it appears, dithering in for 2 s.
-		if !k.Reduce() {
-			level = k.Since(c, start(k, e, 0).at, 8, 16)
-		}
-		e.Draw(func(p *ui.Painter, r ui.Rect) { k.Canvas(p, r).TextVeil(0, 0, s, pixel.Bad, level, 3) })
-		items := []navigation.MenuItem{{Label: k.Msg("continue_game")}, {Label: k.Msg("quit")}}
-		r := navigation.CommandMenu(c, s, items, navigation.CommandMenuOptions{AutoFocus: true, Disabled: o.Disabled})
-		res.Continue, res.Quit = r.Chosen == 0, r.Chosen == 1
+		shown := c.Now()
+		pixel.Paint(k, e, func(g pixel.Canvas) {
+			level := 16
+			if !g.Reduce() {
+				level = since(g, shown, 8, 16)
+			}
+			g.TextVeil(0, 0, s, pixel.Bad, level, 3)
+		}, func() {})
+		items := []navigation.MenuItem{{ID: "continue", Label: k.Msg("continue_game")}, {ID: "quit", Label: k.Msg("quit")}}
+		navigation.CommandMenu(s, items, navigation.CommandMenuOptions{AutoFocus: true, OnChoose: func(id string) {
+			again := id == "continue"
+			slog.Debug("8bit: game over", "continue", again)
+			if again {
+				onContinue()
+				return
+			}
+			onQuit()
+		}})
 	})
-	if res.Continue || res.Quit {
-		slog.Debug("8bit: game over", "continue", res.Continue)
-	}
-	return res
 }

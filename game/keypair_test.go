@@ -12,11 +12,9 @@ import (
 
 func TestSpaceAfterEnterPicksTheCursor(t *testing.T) {
 	gear := []data.Item{{Sprite: icon.Crown, Name: "Crown"}, {}, {Sprite: icon.Sword, Name: "Sword"}, {}, {}}
-	sel, picks := game.Head, []int{}
-	tt := view(400, 200, &world{clk: newClock()}, func(c *ui.Context) {
-		if r := game.Equipment(c, "Gear", gear, &sel, game.EquipmentOptions{}); r.Picked >= 0 {
-			picks = append(picks, r.Picked)
-		}
+	sel, picks := ui.NewSignal(game.Head), []int{}
+	tt := view(t, 400, 200, &world{clk: newClock()}, func() {
+		game.Equipment("Gear", gear, sel, game.EquipmentOptions{OnPick: func(i int) { picks = append(picks, i) }})
 	})
 	r := find(t, tt, "Gear")
 	// The pointer rests over the doll's lower row.
@@ -24,47 +22,45 @@ func TestSpaceAfterEnterPicksTheCursor(t *testing.T) {
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
 	tt.Key(0, ui.KeySpace)
-	if len(picks) != 2 || picks[0] != game.Head || picks[1] != game.Head || sel != game.Head {
-		t.Fatalf("Enter then Space picked %v, cursor %d", picks, sel)
+	if len(picks) != 2 || picks[0] != game.Head || picks[1] != game.Head || sel.Peek() != game.Head {
+		t.Fatalf("Enter then Space picked %v, cursor %d", picks, sel.Peek())
 	}
 }
 
 func TestSpaceLearnsTheCursorNotThePointer(t *testing.T) {
 	skills := []game.Skill{
-		{Name: "Root", Sprite: icon.Star},
-		{Name: "Slash", Sprite: icon.Sword, At: game.Spot{X: 1}, Needs: []int{0}},
+		{ID: "r", Name: "Root", Sprite: icon.Star},
+		{ID: "s", Name: "Slash", Sprite: icon.Sword, At: game.Spot{X: 1}, Needs: []int{0}},
 	}
-	cur, points, learned := 0, 2, -1
-	tt := view(400, 200, &world{clk: newClock()}, func(c *ui.Context) {
-		if r := game.SkillTree(c, "Skills", skills, &cur, &points, game.SkillTreeOptions{}); r.Learned >= 0 {
-			learned = r.Learned
-		}
+	cur, points, learned := ui.NewSignal("r"), ui.NewSignal(2), ""
+	tt := view(t, 400, 200, &world{clk: newClock()}, func() {
+		game.SkillTree("Skills", ui.NewSignalFunc(skills, nil), cur, points, game.SkillTreeOptions{OnLearn: func(id string) { learned = id }})
 	})
 	r := find(t, tt, "Skills")
 	// The pointer rests on Slash; the cursor is on Root.
 	tt.Move(r.X+2*(28+10), r.Y+2*(20+10))
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeySpace)
-	if learned != 0 || cur != 0 {
-		t.Fatalf("Space learned %d, cursor %d", learned, cur)
+	if learned != "r" || cur.Peek() != "r" {
+		t.Fatalf("Space learned %s, cursor %s", learned, cur.Peek())
 	}
 }
 
 func TestHotbarWheelAsAVeilFallsMovesNothing(t *testing.T) {
-	wd, slot := &world{clk: newClock()}, 0
-	tt := view(400, 200, wd, func(c *ui.Context) {
-		game.Hotbar(c, "Slots", []data.Item{{Name: "A"}, {Name: "B"}}, &slot, game.HotbarOptions{})
+	wd, slot := &world{clk: newClock()}, ui.NewSignal(0)
+	tt := view(t, 400, 200, wd, func() {
+		game.Hotbar("Slots", []data.Item{{Name: "A"}, {Name: "B"}}, slot, game.HotbarOptions{})
 	})
 	r := find(t, tt, "Slots")
 	wd.inert = true
 	tt.Scroll(r.X+r.W/2, r.Y+r.H/2, 0, 40)
-	if slot != 0 {
-		t.Fatalf("the wheel moved a veiled bar to %d", slot)
+	if slot.Peek() != 0 {
+		t.Fatalf("the wheel moved a veiled bar to %d", slot.Peek())
 	}
 	wd.inert = false
 	tt.Frame()
 	tt.Scroll(r.X+r.W/2, r.Y+r.H/2, 0, 40)
-	if slot != 1 {
-		t.Fatalf("the wheel did not move the bar: %d", slot)
+	if slot.Peek() != 1 {
+		t.Fatalf("the wheel did not move the bar: %d", slot.Peek())
 	}
 }

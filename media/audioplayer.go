@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/layout"
@@ -20,46 +21,78 @@ type Player struct {
 }
 
 type AudioPlayerOptions struct {
-	Disabled bool
-}
-
-type AudioPlayerResult struct {
-	Element ui.Element
-	// Changed is play, seek or volume; others are presses.
-	Changed, Stopped, Previous, Next bool
+	// OnStop, OnPrevious and OnNext hear ■, ⏮ and ⏭.
+	OnStop, OnPrevious, OnNext func()
 }
 
 // AudioPlayer shows a track over transport, scrubber and volume.
-func AudioPlayer(c *ui.Context, text string, t Track, pl *Player, o AudioPlayerOptions) AudioPlayerResult {
-	k := pixel.K(c)
-	var res AudioPlayerResult
-	res.Element = layout.Panel(c, layout.PanelOptions{Style: pixel.Raised}, func() {
+func AudioPlayer(text string, t func() Track, pl *ui.Signal[Player], o AudioPlayerOptions) ui.Element {
+	need("AudioPlayer", text, "t", t)
+	need("AudioPlayer", text, "pl", pl)
+	k, track := pixel.K(), ui.NewMemo(t)
+	playing := part(pl, func(p Player) bool { return p.Playing })
+	at := part(pl, func(p Player) time.Duration { return p.At })
+	level := part(pl, func(p Player) int { return p.Level })
+	muted := part(pl, func(p Player) bool { return p.Muted })
+	var root ui.Element
+	logged := func() {
+		p := pl.Peek()
+		slog.Debug("8bit: audio player", "label", text, "track", ui.Untrack(track.Get).Title, "playing", p.Playing, "at", p.At)
+	}
+	// put edits the player, once per change.
+	put := func(edit func(p *Player)) {
+		p := pl.Peek()
+		edit(&p)
+		if p != pl.Peek() {
+			pl.Set(p)
+			logged()
+			root.SetChanged()
+		}
+	}
+	skip := func(fn func()) func() {
+		return func() {
+			logged()
+			if fn != nil {
+				fn()
+			}
+		}
+	}
+	root = layout.Panel(layout.PanelOptions{Style: pixel.Raised}, func() {
 		// An LCD shows what plays, ♪ while it does.
-		ui.Box(c).FillWidth().Height(k.D(2*pixel.LineHeight + 6)).Role(ui.RoleText).Label(t.Title + ", " + t.Artist).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+		lcd := ui.Box().Style(style.Width(style.Fill), style.Height(k.D(2*pixel.LineHeight+6))).Role(ui.RoleText)
+		lcd.Label(func() string { return track.Get().Title + ", " + track.Get().Artist })
+		pixel.Paint(k, lcd, func(g pixel.Canvas) {
+			now := ui.Untrack(track.Get)
 			g.Frame(0, 0, g.W, g.H, pixel.Sunken, pixel.Well)
 			x := 4
-			if pl.Playing {
+			if pl.Peek().Playing {
 				g.Text(x, 3, "♪", pixel.Accent, 1)
 				x += 10
 			}
-			g.Text(x, 3, pixel.Wrap(t.Title, g.W-x-4, 1)[0], pixel.Ink, 1)
-			g.Text(4, 3+pixel.LineHeight, pixel.Wrap(t.Artist, g.W-8, 1)[0], pixel.Faint, 1)
+			g.Text(x, 3, pixel.Wrap(now.Title, g.W-x-4, 1)[0], pixel.Ink, 1)
+			g.Text(4, 3+pixel.LineHeight, pixel.Wrap(now.Artist, g.W-8, 1)[0], pixel.Faint, 1)
+		}, func() {
+			track.Get()
+			pl.Get()
 		})
-		seek := Scrubber(c, k.Msg("seek"), &pl.At, t.Length, ScrubberOptions{Disabled: o.Disabled}).Changed
-		ui.Row(c).Gap(k.D(8)).AlignItems(ui.Center).Children(func() {
-			tr := Transport(c, text, &pl.Playing, TransportOptions{Disabled: o.Disabled})
-			// Stop goes back to the start.
-			if tr.Stopped {
-				pl.At = 0
-			}
-			vol := Volume(c, k.Msg("volume"), &pl.Level, &pl.Muted, VolumeOptions{Disabled: o.Disabled}).Changed
-			res.Changed = seek || tr.Changed || vol || tr.Stopped
-			res.Stopped, res.Previous, res.Next = tr.Stopped, tr.Previous, tr.Next
+		seek := Scrubber(k.Msg("seek"), at, func() time.Duration { return track.Get().Length }, ScrubberOptions{})
+		seek.OnChange(func() { put(func(p *Player) { p.At = at.Peek() }) })
+		ui.Row().Style(style.Gap(k.D(8)), style.Align(style.Center)).Children(func() {
+			deck := Transport(text, playing, TransportOptions{
+				// Stop goes back to the start.
+				OnStop: func() {
+					put(func(p *Player) { p.Playing, p.At = false, 0 })
+					if o.OnStop != nil {
+						o.OnStop()
+					}
+				},
+				OnPrevious: skip(o.OnPrevious),
+				OnNext:     skip(o.OnNext),
+			})
+			deck.OnChange(func() { put(func(p *Player) { p.Playing = playing.Peek() }) })
+			vol := Volume(k.Msg("volume"), level, muted, VolumeOptions{})
+			vol.OnChange(func() { put(func(p *Player) { p.Level, p.Muted = level.Peek(), muted.Peek() }) })
 		})
-	}).Gap(k.D(4)).Role(ui.RoleGroup).Label(text)
-	if res.Changed || res.Previous || res.Next {
-		slog.Debug("8bit: audio player", "label", text, "track", t.Title, "playing", pl.Playing, "at", pl.At)
-	}
-	return res
+	})
+	return root.Style(style.Gap(k.D(4))).Role(ui.RoleGroup).Label(text)
 }

@@ -6,52 +6,43 @@ import (
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type wakeKey struct{}
-
-// wake is input between frames; from is the first pointer.
-type wake struct {
-	woke, seen bool
-	from       [2]float32
-}
-
 // cover fills the window; keys, clicks, long moves end it.
-func cover(c *ui.Context, k pixel.Kit, text string, open *bool, moves bool, draw func(g pixel.Canvas)) (anchor, panel ui.Element, woke bool) {
-	anchor = ui.Box(c).Role(ui.RoleNone)
-	st := ui.Local(anchor, wakeKey{}, func() wake { return wake{} })
-	was := *open
-	if st.woke {
-		*open = false
-	}
-	if !*open {
-		*st = wake{}
-	}
-	panel = ui.DialogBase(c, open, func(back, panel ui.Element) {
-		back.Draw(func(p *ui.Painter, r ui.Rect) { draw(k.Canvas(p, r)) })
-		back.HandleInput(func(ev ui.InputEvent) bool {
-			// Any button and the wheel end it, as keys do.
-			if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputScroll {
-				st.woke = true
+func cover(k pixel.Kit, text string, open *ui.Signal[bool], onClose func(), moves bool, said *ui.Memo[string], draw func(g pixel.Canvas), reads func()) {
+	shown := pixel.Dismissed(open, onClose)
+	pixel.DialogBase(shown, func(back, panel ui.Element) {
+		// Posted: the press that wakes reaches nothing below.
+		wake := func() { ui.Current().Post(func() { shown.Set(false) }) }
+		pixel.Paint(k, back, draw, reads)
+		// The first move marks the spot; eight dots away wakes.
+		var from ui.Point
+		seen := false
+		// Any button and the wheel end it, as keys do.
+		back.OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerPress {
+				wake()
 			}
-			if !moves || ev.Kind != ui.InputPointerMove {
-				return false
-			}
-			// The first move marks the spot; eight dots away wakes.
-			at := [2]float32{ev.X / k.Dot(), ev.Y / k.Dot()}
-			if !st.seen {
-				st.from, st.seen = at, true
-			}
-			if dx, dy := at[0]-st.from[0], at[1]-st.from[1]; dx*dx+dy*dy > 64 {
-				st.woke = true
-			}
+		})
+		back.OnScroll(func(ui.ScrollEvent) bool {
+			wake()
 			return false
 		})
-		panel.Focusable().FocusRing(false).Label(text).HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind == ui.InputKeyDown {
-				st.woke = true
-				return ev.Key != ui.KeyUnknown // Alt stays the menu bar's
-			}
-			return false
+		if moves {
+			back.OnPointerMove(func(x, y float32) {
+				at := ui.Point{X: x / k.Dot(), Y: y / k.Dot()}
+				if !seen {
+					from, seen = at, true
+				}
+				if dx, dy := at.X-from.X, at.Y-from.Y; dx*dx+dy*dy > 64 {
+					wake()
+				}
+			})
+		}
+		panel.Focusable().FocusRing(false).Label(text).OnKey(func(ev ui.KeyEvent) bool {
+			wake()
+			return ev.Key != ui.KeyUnknown // Alt stays the menu bar's
 		})
+		if said != nil {
+			panel.Description(said)
+		}
 	})
-	return anchor, panel, was && !*open
 }

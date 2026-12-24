@@ -3,35 +3,29 @@ package game
 import (
 	"log/slog"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/input"
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
-type MissionBriefOptions struct {
-	Disabled bool
-}
-
-type MissionBriefResult struct {
-	Element ui.Element
-	Start   bool
-}
-
 // MissionBrief sets the map beside the objectives and START.
-func MissionBrief(c *ui.Context, q Quest, area []string, at Spot, marks []Marker, o MissionBriefOptions) MissionBriefResult {
-	k := pixel.K(c)
-	row := ui.Row(c).Gap(k.D(10)).AlignItems(ui.Start).Role(ui.RoleGroup).Label(q.Title)
-	res := MissionBriefResult{Element: row}
-	row.Children(func() {
-		Minimap(c, q.Title, area, nil, at, marks, MinimapOptions{Cell: 5})
-		ui.Column(c).Gap(k.D(8)).Children(func() {
-			QuestTracker(c, q, QuestTrackerOptions{})
-			res.Start = input.Button(c, k.Msg("start"), input.ButtonOptions{Variant: input.Primary, Disabled: o.Disabled}).Clicked
+func MissionBrief[R ui.ListValue[string], M ui.ListValue[Marker]](q func() Quest, area R, at func() Spot, marks M, onStart func()) ui.Element {
+	k := pixel.K()
+	need("MissionBrief", "", "non-nil q", q)
+	need("MissionBrief", "", "non-nil onStart", onStart)
+	title := func() string { return q().Title }
+	row := ui.Row().Style(style.Gap(k.D(10)), style.Align(style.Start)).Role(ui.RoleGroup).Label(title)
+	return row.Children(func() {
+		// The map's name follows the quest's title.
+		Minimap(ui.Untrack(title), area, nil, at, marks, MinimapOptions{Cell: 5}).Label(title)
+		ui.Column().Style(style.Gap(k.D(8))).Children(func() {
+			QuestTracker(q, QuestTrackerOptions{})
+			input.Button(k.Msg("start"), func() {
+				slog.Debug("8bit: mission start", "quest", title())
+				onStart()
+			}, input.ButtonOptions{Variant: pixel.Fixed(input.Primary)})
 		})
 	})
-	if res.Start {
-		slog.Debug("8bit: mission start", "quest", q.Title)
-	}
-	return res
 }

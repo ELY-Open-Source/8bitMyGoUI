@@ -1,120 +1,143 @@
 package desk
 
 import (
-	"fmt"
 	"log/slog"
-	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
 )
 
+// TaskWindow is an open window's button.
+type TaskWindow struct{ ID, Title string }
+
 type TaskbarOptions struct {
 	// Programs fill the START menu; none leaves START out.
-	Programs []Program
+	Programs func() []Program
 	// Tray icons sit by the clock.
-	Tray []TrayIcon
+	Tray func() []TrayIcon
 	// Width is in dots; zero means 320.
-	Width    int
-	Disabled bool
+	Width int
+	// OnLaunch hears a program run; OnTray a tray icon pressed.
+	OnLaunch func(path string)
+	OnTray   func(id string)
 }
-
-type TaskbarResult struct {
-	Element ui.Element
-	// Changed is a window button pressed; Launched a program.
-	Changed  bool
-	Launched string
-	// Tray is the tray icon pressed this frame, else -1.
-	Tray int
-}
-
-type barKey struct{}
-
-type slideKey struct{}
 
 const taskW = 72
 
 // Taskbar: START, a button per window, tray and clock.
-func Taskbar(c *ui.Context, text string, windows []string, active *int, o TaskbarOptions) TaskbarResult {
-	k := pixel.K(c)
-	if *active < -1 || *active >= len(windows) {
-		panic(fmt.Sprintf("desk: Taskbar active %d of %d windows", *active, len(windows)))
+func Taskbar[V ui.ListValue[TaskWindow]](text string, windows V, active *ui.Signal[string], o TaskbarOptions) ui.Element {
+	k := pixel.K()
+	need(active != nil, "Taskbar", text, "non-nil active signal")
+	all := listed("Taskbar", text, windows, func(w TaskWindow) string { return w.ID }, func([]TaskWindow) {})
+	index := func(id string) int {
+		for i, w := range all.Peek() {
+			if w.ID == id {
+				return i
+			}
+		}
+		return -1
 	}
 	w := pixel.Or("Taskbar Width", o.Width, 320)
-	row := ui.Row(c).Width(k.D(w)).Height(k.D(pixel.LineHeight + 10)).Padding(k.D(3)).Gap(k.D(3)).AlignItems(ui.Center).Role(ui.RoleToolbar).Label(text)
-	cur := ui.Local(row, barKey{}, func() int { return max(0, *active) })
-	first := ui.Local(row, slideKey{}, func() int { return 0 })
-	res := TaskbarResult{Tray: -1}
-	res.Element = row.Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	row := ui.Row().Style(style.Width(k.D(w)), style.Height(k.D(pixel.LineHeight+10)), style.Padding(k.D(3)), style.Gap(k.D(3)), style.Align(style.Center)).
+		Role(ui.RoleToolbar).Label(text)
+	cur := ui.NewSignal(max(0, index(active.Peek())))
+	programs := func() bool { return o.Programs != nil && len(o.Programs()) > 0 }
+	tray := func() bool { return o.Tray != nil && len(o.Tray()) > 0 }
+	now := minute(func() bool { return true })
+	pixel.Paint(k, row, func(g pixel.Canvas) {
 		g.Rect(0, 0, g.W, g.H, pixel.Face)
 		g.HLine(0, 0, g.W, pixel.Lit)
-	}).Children(func() {
-		if len(o.Programs) > 0 {
-			res.Launched = StartMenu(c, k.Msg("start"), o.Programs, StartMenuOptions{Disabled: o.Disabled}).Launched
-		}
-		// Window buttons share the room; arrows reach any past it.
-		room := ui.Box(c).Key("windows").Grow(1).Height(k.D(pixel.LineHeight + 4)).Clip()
-		free, check := pixel.WrapWidth(c, room)
-		room.Draw(func(p *ui.Painter, r ui.Rect) { check(r) }).Children(func() {
-			if len(windows) == 0 {
-				return
-			}
-			bw := max(24, min(taskW, free/len(windows)))
-			*cur = min(*cur, len(windows)-1)
-			was := *active
-			shell, base, st, picked := pixel.Pad(c, k.Msg("open_windows"), len(windows), len(windows), bw, pixel.LineHeight+4, cur, o.Disabled)
-			// Pressing the active window's button minimizes it.
-			if picked >= 0 {
-				*active, res.Changed = picked, true
-				if picked == was {
-					*active = -1
+	}, nil)
+	return row.Children(func() {
+		pixel.Show(programs, func() {
+			StartMenu(k.Msg("start"), o.Programs, func(path string) {
+				if o.OnLaunch != nil {
+					o.OnLaunch(path)
 				}
-			}
-			// Past the room, the buttons slide so the cursor shows.
-			fit := max(1, free/bw)
-			*first = max(0, min(*first, *cur, len(windows)-fit))
-			if *cur >= *first+fit {
-				*first = *cur - fit + 1
-			}
-			shell.Absolute().Left(-k.D(*first * bw)).Top(0)
-			at, on := *cur, *active
-			base.Description(windows[at])
-			shell.Draw(func(p *ui.Painter, r ui.Rect) {
-				g := k.Canvas(p, r)
-				for i, name := range windows {
-					x, style := i*bw, pixel.Raised
-					if i == on {
-						style = pixel.Sunken
-					}
-					g.Frame(x+1, 0, bw-2, g.H, style, pixel.Face)
-					if i == on {
-						g.Checker(x+3, 2, bw-6, g.H-4, pixel.Lit)
-					}
-					if i == at && st.Focus {
-						g.Cursor(x+3, 3, bw-6, g.H-6)
-					}
-					g.Text(x+5, 2, pixel.Wrap(name, bw-10, 1)[0], pixel.Ink, 1)
-				}
-				g.Finish(st)
 			})
 		})
-		// Keyed: the tray keeps focus as START comes and goes.
-		ui.Row(c).Key("tray").Gap(k.D(4)).Padding(k.D(2), k.D(4)).AlignItems(ui.Center).Draw(func(p *ui.Painter, r ui.Rect) {
-			g := k.Canvas(p, r)
+		// Window buttons share the room; arrows reach any past it.
+		room := ui.Box().Style(style.Grow(1), style.Height(k.D(pixel.LineHeight+4)), style.Overflow(style.Clip))
+		room.Children(func() {
+			pixel.Show(func() bool { return len(all.Get()) > 0 }, func() {
+				free := func() int {
+					width := room.Size().Get().Width
+					return int(width / k.Dot())
+				}
+				bw := func() int { return max(24, min(taskW, free()/max(1, len(all.Get())))) }
+				// Past the room, the buttons slide so the cursor shows.
+				first := 0
+				slid := ui.NewMemo(func() int {
+					at, fit := max(0, min(cur.Get(), len(all.Get())-1)), max(1, free()/bw())
+					first = max(0, min(first, at, len(all.Get())-fit))
+					if at >= first+fit {
+						first = at - fit + 1
+					}
+					return first
+				})
+				el := pixel.Pad(k.Msg("open_windows"), func() pixel.Cells {
+					n := max(1, len(all.Get()))
+					return pixel.Cells{Cols: n, N: len(all.Get()), W: bw(), H: pixel.LineHeight + 4}
+				}, cur, func(i int) {
+					// Pressing the active window's button minimizes it.
+					id := all.Peek()[i].ID
+					if id == active.Peek() {
+						id = ""
+					}
+					active.Set(id)
+					slog.Debug("8bit: taskbar window", "label", text, "active", id)
+					row.SetChanged()
+				})
+				el.Style(style.Position(style.Absolute), style.Left(func() float32 { return -k.D(slid.Get() * bw()) }), style.Top(0))
+				el.Description(ui.NewMemo(func() string {
+					list := all.Get()
+					if len(list) == 0 {
+						return ""
+					}
+					return list[max(0, min(cur.Get(), len(list)-1))].Title
+				}))
+				pixel.Paint(k, el, func(g pixel.Canvas) {
+					st := g.State(el)
+					list := all.Peek()
+					each := bw()
+					for i, win := range list {
+						x, look := i*each, pixel.Raised
+						on := win.ID == active.Peek()
+						if on {
+							look = pixel.Sunken
+						}
+						g.Frame(x+1, 0, each-2, g.H, look, pixel.Face)
+						if on {
+							g.Checker(x+3, 2, each-6, g.H-4, pixel.Lit)
+						}
+						if i == max(0, min(cur.Peek(), len(list)-1)) && st.Focus {
+							g.Cursor(x+3, 3, each-6, g.H-6)
+						}
+						g.Text(x+5, 2, pixel.Wrap(win.Title, each-10, 1)[0], pixel.Ink, 1)
+					}
+					g.Finish(st)
+				}, func() {
+					all.Get()
+					cur.Get()
+					active.Get()
+				})
+			})
+		})
+		box := ui.Row().Style(style.Gap(k.D(4)), style.Padding(k.D(2), k.D(4)), style.Align(style.Center))
+		pixel.Paint(k, box, func(g pixel.Canvas) {
 			g.Frame(0, 0, g.W, g.H, pixel.Sunken, pixel.Face)
-		}).Children(func() {
-			if len(o.Tray) > 0 {
-				res.Tray = TrayIcons(c, k.Msg("tray"), o.Tray, TrayIconsOptions{Disabled: o.Disabled}).Clicked
-			}
-			now := k.Now()
-			k.At(c, now.Truncate(time.Minute).Add(time.Minute))
-			pixel.Text(c, now.Format("15:04"), pixel.TextOptions{})
+		}, nil)
+		box.Children(func() {
+			pixel.Show(tray, func() {
+				TrayIcons(k.Msg("tray"), o.Tray, func(id string) {
+					if o.OnTray != nil {
+						o.OnTray(id)
+					}
+				})
+			})
+			pixel.Text(ui.NewMemo(func() string { return now.Get().Format("15:04") }), pixel.TextOptions{})
 		})
 	})
-	if res.Changed {
-		slog.Debug("8bit: taskbar window", "label", text, "active", *active)
-	}
-	return res
 }

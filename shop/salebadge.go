@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/pixel"
@@ -114,14 +115,15 @@ var (
 )
 
 // SaleBadge is a SALE -n% starburst whose rim flashes.
-func SaleBadge(c *ui.Context, percent int, o SaleBadgeOptions) ui.Element {
-	k := pixel.K(c)
+func SaleBadge(percent int, o SaleBadgeOptions) ui.Element {
+	k := pixel.K()
 	if percent < 1 || percent > 99 {
 		panic(fmt.Sprintf("shop: SaleBadge of %d%%", percent))
 	}
 	sale, off := k.Msg("sale"), "-"+strconv.Itoa(percent)+"%"
-	return ui.Box(c).Size(k.D(burst.W), k.D(burst.H)).Role(ui.RoleImage).Label(sale + " " + off).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := ui.Box().Role(ui.RoleImage).Label(sale + " " + off)
+	el.Style(style.Width(k.D(burst.W)), style.Height(k.D(burst.H)))
+	pixel.Paint(k, el, func(g pixel.Canvas) {
 		g.Sprite(0, 0, burst, 0, pixel.Bad, 1)
 		// Each second the rim turns gold, unless motion is reduced.
 		if g.Step(4)/4%2 == 1 {
@@ -129,5 +131,6 @@ func SaleBadge(c *ui.Context, percent int, o SaleBadgeOptions) ui.Element {
 		}
 		g.Text((burst.W-pixel.Measure(sale))/2, 8, sale, pixel.Lit, 1)
 		g.Text((burst.W-pixel.Measure(off))/2, 24, off, pixel.Lit, 1)
-	})
+	}, nil)
+	return el
 }

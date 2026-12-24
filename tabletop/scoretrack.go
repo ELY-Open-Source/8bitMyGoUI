@@ -2,9 +2,11 @@ package tabletop
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/ELY-Open-Source/8bitMyGoUI/icon"
@@ -19,19 +21,39 @@ type ScoreTrackOptions struct {
 const space = 20
 
 // ScoreTrack winds a path; player meeples mark their scores.
-func ScoreTrack(c *ui.Context, text string, scores []int, o ScoreTrackOptions) ui.Element {
-	k := pixel.K(c)
+func ScoreTrack[V ui.ListValue[int]](text string, scores V, o ScoreTrackOptions) ui.Element {
+	need("ScoreTrack", text, "scores", scores)
+	k, read := pixel.K(), items[int](scores)
 	n := pixel.Or("ScoreTrack Spaces", o.Spaces, 30)
 	// A space prints three digits at most.
-	if len(scores) == 0 || len(scores) > len(players) || n > 999 {
-		panic(fmt.Sprintf("tabletop: ScoreTrack for %d players on %d spaces", len(scores), n))
+	bad := func(count int) {
+		panic(fmt.Sprintf("tabletop: ScoreTrack for %d players on %d spaces", count, n))
 	}
-	said := make([]string, len(scores))
-	for i, s := range scores {
-		if s < 0 {
-			panic(fmt.Sprintf("tabletop: ScoreTrack score %d", s))
+	// Pending scores are not yet empty.
+	_, pending := any(scores).(*ui.Async[[]int])
+	if first := ui.Untrack(read); n > 999 || !pending && len(first) == 0 {
+		bad(len(first))
+	}
+	seats := ui.NewMemoFunc(func() []int {
+		list := read()
+		if len(list) > len(players) {
+			bad(len(list))
 		}
-		said[i] = fmt.Sprintf(k.Msg("player_score"), i+1, s)
+		for _, v := range list {
+			if v < 0 {
+				panic(fmt.Sprintf("tabletop: ScoreTrack score %d", v))
+			}
+		}
+		return slices.Clone(list)
+	}, nil)
+	ui.Untrack(seats.Get)
+	ui.Effect(func() { seats.Get() })
+	said := func() string {
+		var all []string
+		for i, v := range seats.Get() {
+			all = append(all, fmt.Sprintf(k.Msg("player_score"), i+1, v))
+		}
+		return strings.Join(all, ", ")
 	}
 	cols := min(n, 10)
 	rows := (n + cols - 1) / cols
@@ -43,8 +65,9 @@ func ScoreTrack(c *ui.Context, text string, scores []int, o ScoreTrackOptions) u
 		}
 		return x * space, y * space
 	}
-	return ui.Box(c).Size(k.D(cols*space), k.D(rows*space)).Role(ui.RoleImage).Label(text).Description(strings.Join(said, ", ")).Draw(func(p *ui.Painter, r ui.Rect) {
-		g := k.Canvas(p, r)
+	el := ui.Box().Style(s.Width(k.D(cols*space)), s.Height(k.D(rows*space))).Role(ui.RoleImage).Label(text).Description(said)
+	pixel.Paint(k, el, func(g pixel.Canvas) {
+		scores := seats.Peek()
 		for i := range n {
 			x, y := at(i)
 			fill := pixel.Face
@@ -72,5 +95,6 @@ func ScoreTrack(c *ui.Context, text string, scores []int, o ScoreTrackOptions) u
 			g.Rect(x+2+j%3*6, y+8+j/3*6, 5, 5, pixel.Edge)
 			g.Rect(x+3+j%3*6, y+9+j/3*6, 3, 3, players[i])
 		}
-	})
+	}, func() { seats.Get() })
+	return el
 }
