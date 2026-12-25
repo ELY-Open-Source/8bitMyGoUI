@@ -326,6 +326,19 @@ test('the budget: first frame, p95 frame, wasm with brotli', async ({ page, requ
   expect(errors).toEqual([])
 })
 
+test('the build keeps its size flags', async ({ page, request }) => {
+  await open(page)
+  const urls = await page.evaluate(() => performance.getEntriesByType('resource')
+    .map(e => e.name).filter(n => n.endsWith('.wasm')))
+  expect(urls.length).toBeGreaterThan(0)
+  const wasm = Buffer.concat(await Promise.all(urls.map(async u => (await request.get(u)).body())))
+  // nojsonv2 keeps the second JSON engine out.
+  expect(wasm.includes('encoding/json/v2.')).toBe(false)
+  // Without build.sh's -gcflags it is 10 MB.
+  const br = brotliCompressSync(wasm, { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } }).length
+  expect(br).toBeLessThanOrEqual(9e6)
+})
+
 test('frame times count the drawing', async ({ page }) => {
   // A slow canvas must show in p95, not hide.
   await page.addInitScript(() => {

@@ -4,8 +4,7 @@ package gallery
 import (
 	"embed"
 	"fmt"
-	"go/ast"
-	"go/parser"
+	"go/scanner"
 	"go/token"
 	"reflect"
 	"runtime"
@@ -80,15 +79,24 @@ func (e Entry) Path() string {
 //go:embed demos_*.go
 var demoFiles embed.FS
 
-var codes = sources()
-
 // Code is the source of the entry's demo function.
 func (e Entry) Code() string {
-	src, ok := codes[funcName(e.Demo)]
-	if !ok {
-		panic("gallery: no source for " + funcName(e.Demo))
+	name := funcName(e.Demo)
+	files, err := demoFiles.ReadDir(".")
+	if err != nil {
+		panic(err)
 	}
-	return src
+	for _, f := range files {
+		b, err := demoFiles.ReadFile(f.Name())
+		if err != nil {
+			panic(err)
+		}
+		// A Windows checkout may bring CRLF.
+		if src, ok := declaration(strings.ReplaceAll(string(b), "\r\n", "\n"), name); ok {
+			return src
+		}
+	}
+	panic("gallery: no source for " + name)
 }
 
 func funcName(f any) string {
@@ -96,31 +104,32 @@ func funcName(f any) string {
 	return n[strings.LastIndex(n, ".")+1:]
 }
 
-// sources indexes every top-level demo function by name.
-func sources() map[string]string {
-	files, err := demoFiles.ReadDir(".")
-	if err != nil {
-		panic(err)
+// declaration cuts the top-level func name out of src.
+func declaration(src, name string) (string, bool) {
+	// Scans one func only: parsing all delayed startup.
+	at := strings.Index(src, "\nfunc "+name+"(")
+	if at < 0 {
+		return "", false
 	}
-	out := map[string]string{}
-	for _, f := range files {
-		b, err := demoFiles.ReadFile(f.Name())
-		if err != nil {
-			panic(err)
-		}
-		// A Windows checkout may bring CRLF.
-		src := strings.ReplaceAll(string(b), "\r\n", "\n")
-		fset := token.NewFileSet()
-		file, err := parser.ParseFile(fset, f.Name(), src, 0)
-		if err != nil {
-			panic(err)
-		}
-		// One-line helpers are funcs too: the parser finds their ends.
-		for _, d := range file.Decls {
-			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil {
-				out[fn.Name.Name] = src[fset.Position(fn.Pos()).Offset:fset.Position(fn.End()).Offset]
+	src = src[at+1:]
+	file := token.NewFileSet().AddFile("", -1, len(src))
+	var sc scanner.Scanner
+	sc.Init(file, []byte(src), nil, 0)
+	depth, end := 0, 0
+	for {
+		pos, tok, _ := sc.Scan()
+		switch tok {
+		case token.LPAREN, token.LBRACK, token.LBRACE:
+			depth++
+		case token.RPAREN, token.RBRACK, token.RBRACE:
+			depth--
+			end = file.Offset(pos) + 1
+		case token.SEMICOLON:
+			if depth == 0 {
+				return src[:end], sc.ErrorCount == 0
 			}
+		case token.EOF:
+			return "", false
 		}
 	}
-	return out
 }

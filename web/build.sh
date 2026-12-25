@@ -5,7 +5,14 @@ cd "$(dirname "$0")/.."
 d=web/dist
 rm -rf $d
 mkdir -p $d/a
-GOOS=js GOARCH=wasm go build -trimpath -tags mygo_noinspector -ldflags="-s -w" -o $d/app.wasm ./cmd/web
+# Inlining costs 1.2 MB brotli; hot packages keep it.
+gc=-gcflags=all=-l
+for p in runtime image image/color github.com/egoist/mygo/internal/raster \
+  github.com/egoist/mygo/internal/scene github.com/ELY-Open-Source/8bitMyGoUI/pixel; do
+  gc="$gc -gcflags=$p="
+done
+# encoding/json v2 adds 160 kB brotli over v1.
+GOEXPERIMENT=nojsonv2 GOOS=js GOARCH=wasm go build -trimpath -tags mygo_noinspector -ldflags="-s -w" $gc -o $d/app.wasm ./cmd/web
 cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" $d/
 size=$(wc -c < $d/app.wasm | tr -d ' ')
 sed "s/__SIZE__/$size/g" web/main.js > $d/main.js

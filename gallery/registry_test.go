@@ -5,8 +5,10 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -34,6 +36,57 @@ func TestRegistry(t *testing.T) {
 		if !strings.HasPrefix(e.Code(), "func "+funcName(e.Demo)+"(") {
 			t.Fatalf("%s: code snippet %q", e.Slug(), e.Code()[:min(40, len(e.Code()))])
 		}
+	}
+}
+
+// The parser is the reference for every snippet.
+func TestCodeIsTheWholeFunc(t *testing.T) {
+	want := map[string]string{}
+	files, err := filepath.Glob("demos_*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := strings.ReplaceAll(string(b), "\r\n", "\n")
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, f, src, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range file.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil {
+				want[fn.Name.Name] = src[fset.Position(fn.Pos()).Offset:fset.Position(fn.End()).Offset]
+			}
+		}
+	}
+	compared := 0
+	for _, e := range Entries() {
+		compared++
+		if got := e.Code(); got != want[funcName(e.Demo)] {
+			t.Errorf("%s: code %q, want %q", e.Slug(), got, want[funcName(e.Demo)])
+		}
+	}
+	if compared == 0 {
+		t.Fatal("no entry compared")
+	}
+}
+
+// go/parser would bloat the wasm and startup.
+func TestGalleryLinksNoParser(t *testing.T) {
+	out, err := exec.Command("go", "list", "-deps", ".").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps := strings.Fields(string(out))
+	if !slices.Contains(deps, "go/scanner") {
+		t.Fatalf("no dependency list: %d packages", len(deps))
+	}
+	if slices.Contains(deps, "go/parser") {
+		t.Error("gallery links go/parser")
 	}
 }
 
