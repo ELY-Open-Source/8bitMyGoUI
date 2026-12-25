@@ -331,7 +331,12 @@ test('the build keeps its size flags', async ({ page, request }) => {
   const urls = await page.evaluate(() => performance.getEntriesByType('resource')
     .map(e => e.name).filter(n => n.endsWith('.wasm')))
   expect(urls.length).toBeGreaterThan(0)
-  const wasm = Buffer.concat(await Promise.all(urls.map(async u => (await request.get(u)).body())))
+  const wasm = Buffer.concat(await Promise.all(urls.map(async u => {
+    const part = await request.get(u)
+    expect(part.ok()).toBe(true)
+    return part.body()
+  })))
+  expect(WebAssembly.validate(wasm)).toBe(true)
   // nojsonv2 keeps the second JSON engine out.
   expect(wasm.includes('encoding/json/v2.')).toBe(false)
   // Without build.sh's -gcflags it is 10 MB.
